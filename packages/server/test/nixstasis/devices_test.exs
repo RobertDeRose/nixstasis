@@ -945,8 +945,8 @@ defmodule Nixstasis.DevicesTest do
   end
 
   defp restart_remote_access_leases! do
-    :ok = Supervisor.terminate_child(Nixstasis.Supervisor, Devices)
-    {:ok, _} = Supervisor.restart_child(Nixstasis.Supervisor, Devices)
+    :ok = Supervisor.terminate_child(Nixstasis.Supervisor, Devices.RemoteAccessLeases)
+    {:ok, _} = Supervisor.restart_child(Nixstasis.Supervisor, Devices.RemoteAccessLeases)
   end
 
   defp eventually(fun, attempts \\ 100)

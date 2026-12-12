@@ -4,6 +4,7 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   import Ecto.Query, only: [from: 2]
   require Ash.Query
 
+  alias Nixstasis.CommandAllowlists
   alias Nixstasis.CommandAllowlists.Audit
   alias Nixstasis.CommandAllowlists.Category
   alias Nixstasis.CommandAllowlists.CommandEntry
@@ -158,14 +159,12 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   def handle_event("duplicate_entry", %{"id" => id}, socket) do
     if socket.assigns.can_manage do
       with %{entry: entry, categories: categories} <- Enum.find(socket.assigns.entries, &(&1.entry.id == id)),
-           name <- duplicate_name(entry.name),
+           attrs = %{name: duplicate_name(entry.name), description: entry.description, command_path: entry.command_path},
            {:ok, duplicate} <-
-             Domain.create_command_allowlist_entry(%{
-               name: name,
-               description: entry.description,
-               command_path: entry.command_path
-             }),
-           :ok <- attach_categories(duplicate.id, categories) do
+             CommandAllowlists.save_entry(
+               fn -> Domain.create_command_allowlist_entry(attrs) end,
+               Enum.map(categories, & &1.id)
+             ) do
         {:noreply,
          socket
          |> put_flash(:info, "Command entry duplicated")
@@ -249,7 +248,7 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
 
   def handle_event("revoke_all", %{"device-id" => device_id}, socket) do
     if Enum.any?(socket.assigns.devices, &(&1.id == device_id)) do
-      case queue_revoke_all(device_id) do
+      case CommandAllowlists.queue_revoke_all(device_id) do
         {:ok, _} -> {:noreply, put_flash(socket, :info, "Revoke-all policy queued")}
         _ -> {:noreply, put_flash(socket, :error, "Failed to queue revoke-all policy")}
       end
@@ -294,8 +293,6 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
         {:noreply, put_flash(socket, :error, "Category has active assignments")}
 
       true ->
-        remove_category_tags(category.id)
-
         case Domain.destroy_command_allowlist_category(category) do
           :ok ->
             Audit.emit(:category_deleted, %{category_id: category.id, slug: category.slug})
@@ -697,143 +694,11 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
     form["device_ids"]
     |> Enum.filter(&MapSet.member?(allowed_device_ids, &1))
     |> Enum.reduce({0, 0}, fn device_id, {ok_count, error_count} ->
-      case queue_assignment(device_id, form, preview) do
+      case CommandAllowlists.queue_assignment(device_id, form, preview) do
         {:ok, _} -> {ok_count + 1, error_count}
         _ -> {ok_count, error_count + 1}
       end
     end)
-  end
-
-  defp queue_assignment(device_id, form, preview) do
-    revision = next_revision(device_id)
-
-    with {:ok, assignment} <-
-           Domain.create_command_policy_assignment(%{
-             device_id: device_id,
-             revision: revision,
-             version: "policy-#{revision}",
-             status: :queued,
-             resolved_policy: %{"commands" => resolved_commands_for_device(preview, device_id)},
-             source_snapshot: %{
-               entries: form["entry_ids"],
-               categories: form["category_ids"],
-               catalog_commands: selected_catalog_source_ids(preview, device_id),
-               catalog_categories: form["catalog_category_ids"],
-               catalog_version: preview.catalog.catalog_version,
-               catalog_resolution: catalog_resolution_snapshot(preview, device_id)
-             },
-             queued_at: DateTime.utc_now() |> DateTime.truncate(:second)
-           }),
-         :ok <- create_assignment_sources(assignment, form, preview, device_id),
-         {:ok, _command} <- Devices.queue_command_policy_assignment(assignment) do
-      Audit.emit(:assignment_queued, %{assignment_id: assignment.id, device_id: device_id})
-      {:ok, assignment}
-    end
-  end
-
-  defp queue_revoke_all(device_id) do
-    revision = next_revision(device_id)
-
-    with {:ok, assignment} <-
-           Domain.create_command_policy_assignment(%{
-             device_id: device_id,
-             revision: revision,
-             version: "policy-#{revision}",
-             status: :queued,
-             resolved_policy: %{"commands" => %{}},
-             source_snapshot: %{entries: [], categories: []},
-             queued_at: DateTime.utc_now() |> DateTime.truncate(:second)
-           }),
-         {:ok, _command} <- Devices.queue_command_policy_assignment(assignment) do
-      Audit.emit(:assignment_revoked, %{assignment_id: assignment.id, device_id: device_id})
-      {:ok, assignment}
-    end
-  end
-
-  defp resolved_commands_for_device(preview, device_id) do
-    Map.merge(preview.commands, Map.get(preview.catalog_commands, device_id, %{}))
-  end
-
-  defp selected_catalog_source_ids(preview, device_id) do
-    preview.catalog.devices
-    |> Map.get(device_id, %{commands: %{}})
-    |> Map.get(:commands)
-    |> Enum.filter(fn {_name, result} -> result.status == :command_path_resolved end)
-    |> Enum.map(fn {_name, result} -> result.catalog_command_id end)
-  end
-
-  defp create_assignment_sources(assignment, form, preview, device_id) do
-    entry_sources = Enum.map(form["entry_ids"], &{:command_entry, &1})
-    category_sources = Enum.map(form["category_ids"], &{:category, &1})
-    catalog_command_sources = Enum.map(form["catalog_command_ids"], &{:catalog_command, &1})
-    catalog_category_sources = Enum.map(form["catalog_category_ids"], &{:catalog_category, &1})
-
-    Enum.reduce_while(
-      entry_sources ++ category_sources ++ catalog_command_sources ++ catalog_category_sources,
-      :ok,
-      fn {kind, source_id}, :ok ->
-        case Domain.create_command_policy_assignment_source(%{
-               assignment_id: assignment.id,
-               source_kind: Atom.to_string(kind),
-               source_id: source_id,
-               source_version: 1,
-               source_snapshot: source_snapshot(kind, source_id, preview, device_id)
-             }) do
-          {:ok, _} -> {:cont, :ok}
-          _ -> {:halt, {:error, :source_failed}}
-        end
-      end
-    )
-  end
-
-  defp source_snapshot(kind, source_id, preview, device_id) when kind in [:catalog_command, :catalog_category] do
-    snapshot = %{
-      catalog_version: preview.catalog.catalog_version,
-      device_id: device_id,
-      resolved_commands: catalog_resolution_snapshot(preview, device_id)
-    }
-
-    case kind do
-      :catalog_command -> Map.put(snapshot, :catalog_command_id, source_id)
-      :catalog_category -> Map.put(snapshot, :catalog_category_id, source_id)
-    end
-  end
-
-  defp source_snapshot(_kind, _source_id, _preview, _device_id), do: %{}
-
-  defp catalog_resolution_snapshot(preview, device_id) do
-    preview.catalog.devices
-    |> Map.get(device_id, %{commands: %{}})
-    |> Map.get(:commands)
-    |> Enum.filter(fn {_name, result} -> result.status == :command_path_resolved end)
-    |> Map.new(fn {name, result} ->
-      {name,
-       %{
-         status: Atom.to_string(result.status),
-         catalog_command_id: result.catalog_command_id,
-         os_family: result.os_family,
-         package_manager: result.package_manager,
-         package_name: result.package_name,
-         command_path: result.command_path
-       }}
-    end)
-  end
-
-  defp next_revision(device_id) do
-    revision =
-      DevicePolicyAssignment
-      |> Ash.Query.filter(device_id == ^device_id)
-      |> Ash.Query.sort(revision: :desc)
-      |> Ash.Query.limit(1)
-      |> Ash.Query.select([:revision])
-      |> Ash.read!(domain: Domain)
-      |> List.first()
-      |> case do
-        nil -> 0
-        assignment -> assignment.revision
-      end
-
-    revision + 1
   end
 
   defp latest_result(delivery_results, assignment_id), do: Map.get(delivery_results, assignment_id)
@@ -961,21 +826,5 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
     DevicePolicyAssignmentSource
     |> Ash.Query.filter(source_kind == "category" and source_id == ^category_id)
     |> Ash.count!(domain: Domain)
-  end
-
-  defp remove_category_tags(category_id) do
-    Domain.list_command_allowlist_entry_categories()
-    |> elem(1)
-    |> Enum.filter(&(&1.category_id == category_id))
-    |> Enum.each(&Domain.destroy_command_allowlist_entry_category/1)
-  end
-
-  defp attach_categories(entry_id, categories) do
-    Enum.reduce_while(categories, :ok, fn category, :ok ->
-      case Domain.create_command_allowlist_entry_category(%{command_entry_id: entry_id, category_id: category.id}) do
-        {:ok, _} -> {:cont, :ok}
-        {:error, _} -> {:halt, {:error, :category_attach_failed}}
-      end
-    end)
   end
 end

@@ -1,75 +1,56 @@
 defmodule Nixstasis.CommandAllowlists do
   @moduledoc """
-  Command policy workflow helpers.
+  Saves command entries and queues versioned policies for individual devices.
   """
 
   alias Nixstasis.CommandAllowlists.Audit
   alias Nixstasis.CommandAllowlists.DevicePolicyAssignment
+  alias Nixstasis.CommandAllowlists.CommandEntryCategory
   alias Nixstasis.Devices
-  alias Nixstasis.Devices.Device
   alias Nixstasis.Domain
+  alias Nixstasis.Repo
 
-  def ingest_command_results(%Device{} = device, results) when is_list(results) do
-    Enum.each(results, &ingest_result(device, &1))
-  end
+  require Ash.Query
 
-  def ingest_command_results(_device, _results), do: :ok
+  @doc "Records the delivery result and assignment status together before publishing the outcome."
+  def ingest_command_result(assignment_id, result) do
+    {status, failure_reason} = delivery_status(result)
 
-  defp ingest_result(%Device{} = device, result) when is_map(result) do
-    with {:ok, payload} <- Devices.command_payload_for_result(device, result),
-         true <- apply_command_policy_payload?(payload),
-         assignment_id when is_binary(assignment_id) <- payload_assignment_id(payload),
-         {:ok, assignment} <- Domain.get_command_policy_assignment(assignment_id) do
-      {delivery_status, failure_reason} = delivery_status(result)
+    attrs = %{
+      assignment_id: assignment_id,
+      pending_command_id: result["command_id"] || result[:command_id],
+      status: status,
+      command_ref: "apply_command_policy",
+      client_payload: result,
+      failure_reason: failure_reason
+    }
 
-      {:ok, _delivery_result} =
-        Domain.create_command_policy_delivery_result(%{
-          assignment_id: assignment.id,
-          pending_command_id: Map.get(result, "command_id") || Map.get(result, :command_id),
-          status: delivery_status,
-          command_ref: "apply_command_policy",
-          client_payload: result,
-          failure_reason: failure_reason
-        })
-
-      update_assignment_status(assignment, delivery_status)
-      Audit.emit(:assignment_delivery_result, %{assignment_id: assignment.id, status: delivery_status})
-    else
-      _ -> :ok
+    with {:ok, assignment} <- Domain.get_command_policy_assignment(assignment_id),
+         {:ok, updated} <-
+           Ash.transact(DevicePolicyAssignment, fn ->
+             with {:ok, _} <- Domain.create_command_policy_delivery_result(attrs),
+                  {:ok, updated} <- update_assignment_status(assignment, status) do
+               updated
+             end
+           end) do
+      event = if updated.status == :acknowledged, do: :assignment_acknowledged, else: :assignment_failed
+      Audit.emit(event, %{assignment_id: updated.id, device_id: updated.device_id})
+      Audit.emit(:assignment_delivery_result, %{assignment_id: updated.id, status: status})
+      :ok
     end
   end
 
-  defp ingest_result(_device, _result), do: :ok
-
-  defp update_assignment_status(%DevicePolicyAssignment{} = assignment, :acknowledged) do
-    Audit.emit(:assignment_acknowledged, %{assignment_id: assignment.id, device_id: assignment.device_id})
-
-    assignment
-    |> Ash.Changeset.for_update(:update, %{
-      status: :acknowledged,
-      acknowledged_at: DateTime.utc_now(),
-      failed_at: nil
-    })
-    |> Ash.update(domain: Domain)
-  end
-
-  defp update_assignment_status(%DevicePolicyAssignment{} = assignment, _delivery_status) do
-    Audit.emit(:assignment_failed, %{assignment_id: assignment.id, device_id: assignment.device_id})
+  defp update_assignment_status(assignment, status) do
+    attrs =
+      if status == :acknowledged do
+        %{status: :acknowledged, acknowledged_at: DateTime.utc_now(), failed_at: nil}
+      else
+        %{status: :failed, failed_at: DateTime.utc_now(), acknowledged_at: nil}
+      end
 
     assignment
-    |> Ash.Changeset.for_update(:update, %{
-      status: :failed,
-      failed_at: DateTime.utc_now()
-    })
+    |> Ash.Changeset.for_update(:update, attrs)
     |> Ash.update(domain: Domain)
-  end
-
-  defp apply_command_policy_payload?(payload) do
-    (payload["type"] || payload[:type]) == "apply_command_policy"
-  end
-
-  defp payload_assignment_id(payload) do
-    payload["payload_ref"] || payload[:payload_ref]
   end
 
   defp delivery_status(result) do
@@ -80,8 +61,7 @@ defmodule Nixstasis.CommandAllowlists do
   end
 
   defp failed_delivery_status(error) when is_binary(error) do
-    # ponytail: client/server currently share failure meaning by stable error substrings;
-    # switch to explicit error codes when the client result contract grows.
+    # Clients report policy failure categories through stable error messages.
     cond do
       String.contains?(error, "unsupported command") ->
         {:unsupported, error}
@@ -102,4 +82,190 @@ defmodule Nixstasis.CommandAllowlists do
   end
 
   defp failed_delivery_status(_error), do: {:failed, nil}
+
+  @doc """
+  Saves an entry and replaces its category links in one transaction.
+
+  The callback returns the entry or a validation error from the caller's form.
+  """
+  def save_entry(save, category_ids) do
+    Repo.transact(fn ->
+      with {:ok, entry} <- save.(),
+           :ok <- replace_categories(entry.id, category_ids) do
+        {:ok, entry}
+      end
+    end)
+  end
+
+  @doc "Loads the category links for a single entry."
+  def entry_categories(entry_id) do
+    CommandEntryCategory
+    |> Ash.Query.filter(command_entry_id == ^entry_id)
+    |> Ash.read!(domain: Domain)
+  end
+
+  defp replace_categories(entry_id, category_ids) do
+    existing = entry_categories(entry_id)
+    existing_ids = MapSet.new(Enum.map(existing, & &1.category_id))
+    wanted_ids = MapSet.new(Enum.filter(category_ids, &is_binary/1))
+
+    removals = Enum.filter(existing, &(not MapSet.member?(wanted_ids, &1.category_id)))
+    additions = MapSet.difference(wanted_ids, existing_ids) |> Enum.to_list()
+
+    with :ok <- remove_categories(removals) do
+      add_categories(entry_id, additions)
+    end
+  end
+
+  defp remove_categories(removals) do
+    Enum.reduce_while(removals, :ok, fn join, :ok ->
+      case Domain.destroy_command_allowlist_entry_category(join) do
+        :ok -> {:cont, :ok}
+        _ -> {:halt, {:error, :destroy_failed}}
+      end
+    end)
+  end
+
+  defp add_categories(entry_id, additions) do
+    Enum.reduce_while(additions, :ok, fn category_id, :ok ->
+      case Domain.create_command_allowlist_entry_category(%{
+             command_entry_id: entry_id,
+             category_id: category_id
+           }) do
+        {:ok, _} -> {:cont, :ok}
+        _ -> {:halt, {:error, :create_failed}}
+      end
+    end)
+  end
+
+  @doc "Queues the previewed revision, source rows and command atomically for one device."
+  def queue_assignment(device_id, form, preview) do
+    resolution = catalog_resolution_snapshot(preview, device_id)
+
+    snapshot = %{
+      entries: form["entry_ids"],
+      categories: form["category_ids"],
+      catalog_commands: Enum.map(resolution, fn {_name, value} -> value.catalog_command_id end),
+      catalog_categories: form["catalog_category_ids"],
+      catalog_version: preview.catalog.catalog_version,
+      catalog_resolution: resolution
+    }
+
+    commands = Map.merge(preview.commands, Map.get(preview.catalog_commands, device_id, %{}))
+
+    queue_revision(device_id, commands, snapshot, :assignment_queued, fn assignment ->
+      create_assignment_sources(assignment, form, snapshot, device_id)
+    end)
+  end
+
+  @doc "Queues a new empty policy revision for one device."
+  def queue_revoke_all(device_id) do
+    queue_revision(device_id, %{}, %{entries: [], categories: []}, :assignment_revoked, fn _ -> :ok end)
+  end
+
+  defp queue_revision(device_id, commands, snapshot, event, save_sources) do
+    Repo.transact(fn ->
+      Devices.lock_policy_device(device_id)
+      revision = next_revision(device_id)
+
+      attrs = %{
+        device_id: device_id,
+        revision: revision,
+        version: "policy-#{revision}",
+        status: :queued,
+        resolved_policy: %{"commands" => commands},
+        source_snapshot: snapshot,
+        queued_at: DateTime.utc_now() |> DateTime.truncate(:second)
+      }
+
+      with {:ok, assignment} <- Domain.create_command_policy_assignment(attrs),
+           :ok <- save_sources.(assignment) do
+        {_command, notifications} = Devices.replace_command_policy(assignment)
+        {:ok, {assignment, notifications}}
+      end
+    end)
+    |> case do
+      {:ok, {assignment, notifications}} ->
+        Ash.Notifier.notify(notifications)
+        Audit.emit(event, %{assignment_id: assignment.id, device_id: device_id})
+        {:ok, assignment}
+
+      error ->
+        error
+    end
+  end
+
+  defp create_assignment_sources(assignment, form, snapshot, device_id) do
+    entry_sources = Enum.map(form["entry_ids"], &{:command_entry, &1})
+    category_sources = Enum.map(form["category_ids"], &{:category, &1})
+    catalog_command_sources = Enum.map(form["catalog_command_ids"], &{:catalog_command, &1})
+    catalog_category_sources = Enum.map(form["catalog_category_ids"], &{:catalog_category, &1})
+
+    Enum.reduce_while(
+      entry_sources ++ category_sources ++ catalog_command_sources ++ catalog_category_sources,
+      :ok,
+      fn {kind, source_id}, :ok ->
+        case Domain.create_command_policy_assignment_source(%{
+               assignment_id: assignment.id,
+               source_kind: Atom.to_string(kind),
+               source_id: source_id,
+               source_version: 1,
+               source_snapshot: source_snapshot(kind, source_id, snapshot, device_id)
+             }) do
+          {:ok, _} -> {:cont, :ok}
+          _ -> {:halt, {:error, :source_failed}}
+        end
+      end
+    )
+  end
+
+  defp source_snapshot(kind, source_id, snapshot, device_id) when kind in [:catalog_command, :catalog_category] do
+    snapshot = %{
+      catalog_version: snapshot.catalog_version,
+      device_id: device_id,
+      resolved_commands: snapshot.catalog_resolution
+    }
+
+    case kind do
+      :catalog_command -> Map.put(snapshot, :catalog_command_id, source_id)
+      :catalog_category -> Map.put(snapshot, :catalog_category_id, source_id)
+    end
+  end
+
+  defp source_snapshot(_kind, _source_id, _preview, _device_id), do: %{}
+
+  defp catalog_resolution_snapshot(preview, device_id) do
+    preview.catalog.devices
+    |> Map.get(device_id, %{commands: %{}})
+    |> Map.get(:commands)
+    |> Enum.filter(fn {_name, result} -> result.status == :command_path_resolved end)
+    |> Map.new(fn {name, result} ->
+      {name,
+       %{
+         status: Atom.to_string(result.status),
+         catalog_command_id: result.catalog_command_id,
+         os_family: result.os_family,
+         package_manager: result.package_manager,
+         package_name: result.package_name,
+         command_path: result.command_path
+       }}
+    end)
+  end
+
+  defp next_revision(device_id) do
+    revision =
+      DevicePolicyAssignment
+      |> Ash.Query.filter(device_id == ^device_id)
+      |> Ash.Query.sort(revision: :desc)
+      |> Ash.Query.limit(1)
+      |> Ash.Query.select([:revision])
+      |> Ash.read!(domain: Domain)
+      |> List.first()
+      |> case do
+        nil -> 0
+        assignment -> assignment.revision
+      end
+
+    revision + 1
+  end
 end

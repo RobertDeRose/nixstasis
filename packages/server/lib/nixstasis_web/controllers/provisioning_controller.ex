@@ -7,7 +7,6 @@ defmodule NixstasisWeb.ProvisioningController do
   require Logger
 
   @read_chunk_size 64 * 1024
-  @max_artifact_size 32 * 1024 * 1024
 
   def create(conn, %{"device_id" => device_id}) do
     with :ok <- require_artifact_content_type(conn),
@@ -85,7 +84,7 @@ defmodule NixstasisWeb.ProvisioningController do
       {:ok, chunk, _conn} ->
         size = total + byte_size(chunk)
 
-        if size > @max_artifact_size do
+        if size > Provisioning.max_artifact_size() do
           {:error, :artifact_too_large}
         else
           {:ok, IO.iodata_to_binary(Enum.reverse([chunk | chunks]))}
@@ -94,7 +93,7 @@ defmodule NixstasisWeb.ProvisioningController do
       {:more, chunk, next_conn} ->
         new_total = total + byte_size(chunk)
 
-        if new_total > @max_artifact_size do
+        if new_total > Provisioning.max_artifact_size() do
           {:error, :artifact_too_large}
         else
           read_artifact(next_conn, [chunk | chunks], new_total)

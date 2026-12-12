@@ -1,11 +1,12 @@
 defmodule Nixstasis.Scripts do
   @moduledoc """
-  Script workbench context.
+  Validates drafts and coordinates atomic test and deployment runs across target devices.
   """
 
   alias Nixstasis.Devices
   alias Nixstasis.Devices.Device
   alias Nixstasis.Domain
+  alias Nixstasis.Repo
   alias Nixstasis.Scripts.Audit
   alias Nixstasis.Scripts.Authorization
   require Ash.Query
@@ -240,26 +241,16 @@ defmodule Nixstasis.Scripts do
     |> trim_binary(budget)
   end
 
-  def ingest_command_results(%Device{} = device, results) when is_list(results) do
-    results
-    |> Enum.group_by(&command_result_ref(device, &1))
-    |> Enum.each(fn
-      {{:test, run_id}, grouped_results} ->
-        with %ScriptTestRun{} = run <- get_test_run(run_id) do
-          ingest_test_results_from_device(device, run, attach_device_id(device, grouped_results))
-        end
-
-      {{:deploy, run_id}, grouped_results} ->
-        with %ScriptDeploymentRun{} = run <- get_deployment_run(run_id) do
-          ingest_deployment_results_from_device(device, run, attach_device_id(device, grouped_results))
-        end
-
-      _ ->
-        :ok
-    end)
+  @doc "Records authenticated results for one script command and ignores results after the run closes."
+  def ingest_command_result(%Device{} = device, %{"type" => type, "payload_ref" => id}, result)
+      when type in ["run_script", "install_script"] do
+    resource = if type == "run_script", do: ScriptTestRun, else: ScriptDeploymentRun
+    # Standalone script commands can use an opaque payload reference with no workbench run.
+    case Ecto.UUID.cast(id) do
+      {:ok, run_id} -> ingest_results(resource, run_id, [Map.put(result, "device_id", device.id)], :device, device.id)
+      :error -> :ok
+    end
   end
-
-  def ingest_command_results(_device, _results), do: :ok
 
   def create_draft(session, attrs) do
     with true <- Authorization.can_create?(session),
@@ -415,7 +406,7 @@ defmodule Nixstasis.Scripts do
   def retry_deployment_devices(session, run_id), do: retry_devices(session, ScriptDeploymentRun, run_id, :deploy)
 
   defp retry_devices(session, resource, run_id, capability) do
-    with :ok <- retry_capability(session, capability),
+    with :ok <- check_capability(session, capability),
          {:ok, target_count} <- retry_target_count(resource, run_id),
          :ok <- ensure_target_limit(target_count),
          {:ok, target_ids} <- retry_target_ids(resource, run_id),
@@ -424,11 +415,11 @@ defmodule Nixstasis.Scripts do
     end
   end
 
-  defp retry_capability(session, :test) do
+  defp check_capability(session, :test) do
     if Authorization.can_test?(session), do: :ok, else: {:error, :unauthorized}
   end
 
-  defp retry_capability(session, :deploy) do
+  defp check_capability(session, :deploy) do
     if Authorization.can_deploy?(session), do: :ok, else: {:error, :unauthorized}
   end
 
@@ -458,10 +449,6 @@ defmodule Nixstasis.Scripts do
     end
   end
 
-  defp valid_device_id?(device_id) do
-    match?({:ok, _}, Ecto.UUID.cast(device_id))
-  end
-
   defp ensure_target_limit(count) when is_integer(count) and count <= @script_target_limit, do: :ok
   defp ensure_target_limit(_count), do: {:error, :too_many_targets}
 
@@ -481,317 +468,219 @@ defmodule Nixstasis.Scripts do
   end
 
   @doc """
-  Queues a `run_script` test of a validated script version on the given devices.
+  Queues a test of a validated version for every authorized target.
 
-  The session must be allowed to test scripts and to target every device. Targets
-  are deduplicated and must be valid, existing device IDs within the script target
-  limit. The version is reloaded and must still be validated, and its encoded
-  device payload must fit the 1 MiB download limit.
-
-  On success, creates a running test run, queues the command and a client action
-  for each device, emits a `:test_queued` audit event, broadcasts the draft
-  update, and returns `{:ok, test_run}`. Returns `{:error, :too_many_targets}`,
-  `{:error, :unvalidated_version}`, or `{:error, :payload_too_large}` for those
-  checks, an error from resolving the session actor, and otherwise
-  `{:error, :unauthorized}`.
+  Returns the running test or an error. Run, commands and client actions commit
+  together. Duplicate targets count once toward the target limit.
   """
   def queue_test_run(session, %ScriptDraft{} = draft, %ScriptVersion{} = version, devices)
-      when is_list(devices) do
-    with true <- Authorization.can_test?(session),
-         {:ok, actor_id} <- Authorization.actor_id(session),
-         device_ids <- devices |> Enum.map(&device_id/1) |> Enum.map(&to_string/1) |> Enum.uniq(),
-         :ok <- ensure_target_limit(length(device_ids)),
-         true <- Enum.all?(device_ids, &valid_device_id?/1),
-         true <- Authorization.can_target_devices?(session, device_ids),
-         devices <-
-           Devices.list_devices(
-             authorized_device_ids: device_ids,
-             limit: @script_target_limit,
-             select: [:id]
-           ),
-         true <- length(devices) == length(device_ids),
-         {:ok, version} <- reload_script_version(version),
-         :ok <- require_validated_version(version),
-         :ok <- ensure_downloadable_payload(draft.name, version.rendered_content) do
-      rendered = version.rendered_content
+      when is_list(devices), do: queue_run(session, draft, version, devices, :test)
 
-      {:ok, test_run} =
-        Domain.create_script_test_run(%{
-          script_draft_id: draft.id,
-          script_version_id: version.id,
-          status: :running,
-          started_at: DateTime.utc_now(),
-          target_device_ids: device_ids,
-          command_payload: %{},
-          notes: %{}
-        })
-
-      command_payload = script_command_payload("run_script", draft.name, test_run.id, rendered)
-      {:ok, test_run} = Domain.update_script_test_run(test_run, %{command_payload: command_payload})
-
-      Enum.each(devices, fn device ->
-        Devices.queue_command(device, command_payload)
-
-        Domain.create_script_client_action(%{
-          device_id: device.id,
-          script_test_run_id: test_run.id,
-          kind: :test,
-          status: :queued,
-          payload_ref: test_run.id,
-          payload: command_payload["payload"]
-        })
-      end)
-
-      Audit.emit(
-        :test_queued,
-        actor_id,
-        %{
-          script_draft_id: draft.id,
-          script_version_id: version.id,
-          target_device_ids: device_ids
-        }
-      )
-
-      broadcast_script(draft.id)
-      {:ok, test_run}
-    else
-      {:error, :unvalidated_version} -> {:error, :unvalidated_version}
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :unauthorized}
-    end
-  end
-
-  def ingest_test_results(session, %ScriptTestRun{} = test_run, results) when is_list(results) do
-    with true <- Authorization.can_test?(session),
-         {:ok, actor_id} <- Authorization.actor_id(session) do
-      ingest_test_results_with_actor(test_run, results, :operator, actor_id)
-    else
-      false -> {:error, :unauthorized}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp ingest_test_results_from_device(%Device{} = device, test_run, results) do
-    ingest_test_results_with_actor(test_run, results, :device, device.id)
-  end
-
-  defp ingest_test_results_with_actor(%ScriptTestRun{} = test_run, results, actor_type, actor_id)
-       when is_list(results) do
-    with %ScriptTestRun{status: :running} = current_run <- latest_test_run_by_id(test_run.id) do
-      Enum.each(results, fn result ->
-        device_id = Map.get(result, "device_id") || Map.get(result, :device_id)
-        status = result_status(result)
-
-        attrs =
-          timestamp_client_result(%{
-            device_id: device_id,
-            script_test_run_id: test_run.id,
-            kind: :test,
-            status: status,
-            command_ref: Map.get(result, "command_id") || Map.get(result, :command_id),
-            result_payload: result,
-            payload_ref: test_run.id
-          })
-
-        upsert_client_action(attrs)
-
-        emit_result_audit(actor_type, :test_client_result, actor_id, %{
-          script_test_run_id: test_run.id,
-          device_id: device_id,
-          status: status
-        })
-      end)
-
-      final_status = test_run_status(current_run)
-      attrs = run_update_attrs(final_status)
-      result = Domain.update_script_test_run(current_run, attrs)
-
-      if final_status != :running do
-        emit_result_audit(actor_type, :test_completed, actor_id, %{
-          script_test_run_id: test_run.id,
-          status: final_status
-        })
-      end
-
-      broadcast_script(test_run.script_draft_id)
-      result
-    else
-      %ScriptTestRun{} = run -> {:ok, run}
-      _ -> ingest_result_error(actor_type)
-    end
-  end
-
-  @doc """
-  Queues an `install_script` deployment of a validated script version on the
-  given devices.
-
-  Requires deploy permission and applies the same target, validation, and
-  payload-size checks as `queue_test_run/4`, returning the same errors. On
-  success, creates a running deployment run, queues the command and a client
-  action for each device, emits a `:deployment_queued` audit event, broadcasts
-  the draft update, and returns `{:ok, deployment_run}`.
-  """
+  @doc "Queues an installation with the same atomicity and limits as `queue_test_run/4`."
   def queue_deployment(session, %ScriptDraft{} = draft, %ScriptVersion{} = version, devices)
-      when is_list(devices) do
-    with true <- Authorization.can_deploy?(session),
+      when is_list(devices), do: queue_run(session, draft, version, devices, :deploy)
+
+  defp queue_run(session, draft, version, targets, kind) do
+    with :ok <- check_capability(session, kind),
          {:ok, actor_id} <- Authorization.actor_id(session),
-         device_ids <- devices |> Enum.map(&device_id/1) |> Enum.map(&to_string/1) |> Enum.uniq(),
-         :ok <- ensure_target_limit(length(device_ids)),
-         true <- Enum.all?(device_ids, &valid_device_id?/1),
-         true <- Authorization.can_target_devices?(session, device_ids),
-         devices <-
-           Devices.list_devices(
-             authorized_device_ids: device_ids,
-             limit: @script_target_limit,
-             select: [:id]
-           ),
-         true <- length(devices) == length(device_ids),
+         ids <- targets |> Enum.map(&device_id/1) |> Enum.uniq(),
+         :ok <- ensure_target_limit(length(ids)),
+         {:ok, devices} <- reload_authorized_target_devices(session, ids),
          {:ok, version} <- reload_script_version(version),
          :ok <- require_validated_version(version),
-         :ok <- ensure_downloadable_payload(draft.name, version.rendered_content) do
-      rendered = version.rendered_content
-
-      {:ok, deployment_run} =
-        Domain.create_script_deployment_run(%{
-          script_draft_id: draft.id,
-          script_version_id: version.id,
-          status: :running,
-          started_at: DateTime.utc_now(),
-          target_device_ids: device_ids,
-          command_payload: %{},
-          notes: %{}
-        })
-
-      command_payload = script_command_payload("install_script", draft.name, deployment_run.id, rendered)
-
-      {:ok, deployment_run} =
-        Domain.update_script_deployment_run(deployment_run, %{command_payload: command_payload})
-
-      Enum.each(devices, fn device ->
-        Devices.queue_command(device, command_payload)
-
-        Domain.create_script_client_action(%{
-          device_id: device.id,
-          script_deployment_run_id: deployment_run.id,
-          kind: :deploy,
-          status: :queued,
-          payload_ref: deployment_run.id,
-          payload: command_payload["payload"]
-        })
-      end)
-
-      Audit.emit(
-        :deployment_queued,
-        actor_id,
-        %{
-          script_draft_id: draft.id,
-          script_version_id: version.id,
-          target_device_ids: device_ids
-        }
-      )
-
+         :ok <- ensure_downloadable_payload(draft.name, version.rendered_content),
+         attrs = %{script_draft_id: draft.id, script_version_id: version.id, target_device_ids: ids},
+         {:ok, run} <- run_transaction(fn -> persist_run(kind, attrs, draft, version, devices) end) do
+      Audit.emit(if(kind == :test, do: :test_queued, else: :deployment_queued), actor_id, attrs)
       broadcast_script(draft.id)
-      {:ok, deployment_run}
-    else
-      {:error, :unvalidated_version} -> {:error, :unvalidated_version}
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :unauthorized}
+      {:ok, run}
     end
   end
 
-  def ingest_deployment_results(session, %ScriptDeploymentRun{} = run, results) when is_list(results) do
-    with true <- Authorization.can_deploy?(session),
-         {:ok, actor_id} <- Authorization.actor_id(session) do
-      ingest_deployment_results_with_actor(run, results, :operator, actor_id)
-    else
-      false -> {:error, :unauthorized}
-      {:error, reason} -> {:error, reason}
-    end
+  # Ash defers resource notifications until the outer transaction commits.
+  defp run_transaction(fun) do
+    Ash.transact(ScriptClientAction, fn ->
+      case fun.() do
+        {:ok, value} -> value
+        error -> error
+      end
+    end)
   end
 
-  defp ingest_deployment_results_from_device(%Device{} = device, run, results) do
-    ingest_deployment_results_with_actor(run, results, :device, device.id)
-  end
+  defp persist_run(kind, attrs, draft, version, devices) do
+    attrs = Map.merge(attrs, %{status: :running, started_at: DateTime.utc_now(), command_payload: %{}, notes: %{}})
+    type = if kind == :test, do: "run_script", else: "install_script"
 
-  defp ingest_deployment_results_with_actor(%ScriptDeploymentRun{} = run, results, actor_type, actor_id)
-       when is_list(results) do
-    with %ScriptDeploymentRun{status: :running} = current_run <- latest_deployment_run_by_id(run.id) do
-      Enum.each(results, fn result ->
-        device_id = Map.get(result, "device_id") || Map.get(result, :device_id)
-        status = result_status(result)
-
-        attrs =
-          timestamp_client_result(%{
-            device_id: device_id,
-            script_deployment_run_id: run.id,
-            kind: :deploy,
-            status: status,
-            command_ref: Map.get(result, "command_id") || Map.get(result, :command_id),
-            result_payload: result,
-            payload_ref: run.id
+    with {:ok, run} <- create_run(kind, attrs),
+         payload = script_command_payload(type, draft.name, run.id, version.rendered_content),
+         {:ok, run} <- update_run(run, %{command_payload: payload}) do
+      Enum.each(devices, fn device ->
+        action =
+          Map.merge(run_ref(run), %{
+            device_id: device.id,
+            kind: kind,
+            status: :queued,
+            payload_ref: run.id,
+            payload: payload["payload"]
           })
 
-        upsert_client_action(attrs)
-
-        emit_result_audit(actor_type, :deployment_client_result, actor_id, %{
-          script_deployment_run_id: run.id,
-          device_id: device_id,
-          status: status
-        })
+        with {:ok, _} <- Devices.queue_command(device, payload),
+             {:ok, _} <- Domain.create_script_client_action(action) do
+          :ok
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
       end)
 
-      final_status = deployment_run_status(current_run)
-      attrs = run_update_attrs(final_status)
-      result = Domain.update_script_deployment_run(current_run, attrs)
+      {:ok, run}
+    end
+  end
 
-      if final_status != :running do
-        emit_result_audit(actor_type, :deployment_completed, actor_id, %{
-          script_deployment_run_id: run.id,
-          status: final_status
+  defp create_run(:test, attrs), do: Domain.create_script_test_run(attrs)
+  defp create_run(:deploy, attrs), do: Domain.create_script_deployment_run(attrs)
+  defp update_run(%ScriptTestRun{} = run, attrs), do: Domain.update_script_test_run(run, attrs)
+  defp update_run(%ScriptDeploymentRun{} = run, attrs), do: Domain.update_script_deployment_run(run, attrs)
+  defp run_ref(%ScriptTestRun{id: id}), do: %{script_test_run_id: id}
+  defp run_ref(%ScriptDeploymentRun{id: id}), do: %{script_deployment_run_id: id}
+
+  @doc "Applies operator results to an active test. A closed run is returned unchanged."
+  def ingest_test_results(session, %ScriptTestRun{} = run, results) when is_list(results) do
+    with :ok <- check_capability(session, :test),
+         {:ok, actor_id} <- Authorization.actor_id(session) do
+      ingest_results(ScriptTestRun, run.id, results, :operator, actor_id)
+    end
+  end
+
+  @doc "Applies operator results to an active deployment, allowing partial success."
+  def ingest_deployment_results(session, %ScriptDeploymentRun{} = run, results) when is_list(results) do
+    with :ok <- check_capability(session, :deploy),
+         {:ok, actor_id} <- Authorization.actor_id(session) do
+      ingest_results(ScriptDeploymentRun, run.id, results, :operator, actor_id)
+    end
+  end
+
+  # Serialize result aggregation with cancellation and other devices finishing the same run.
+  defp locked_run(resource, id) do
+    resource
+    |> Ash.Query.filter(id == ^id)
+    |> Ash.Query.lock(:for_update)
+    |> Ash.read_one!(domain: Domain)
+  end
+
+  defp ingest_results(resource, id, results, actor_type, actor_id) do
+    run_transaction(fn ->
+      case locked_run(resource, id) do
+        nil -> ingest_result_error(actor_type)
+        %{status: :running} = run -> record_results(run, results)
+        run -> {:ok, {:unchanged, run}}
+      end
+    end)
+    |> case do
+      {:ok, {:unchanged, run}} ->
+        {:ok, run}
+
+      {:ok, run} ->
+        audit_results(run, results, actor_type, actor_id)
+        broadcast_script(run.script_draft_id)
+        {:ok, run}
+
+      error ->
+        error
+    end
+  end
+
+  defp record_results(run, results) do
+    ids = Enum.map(results, &(&1["device_id"] || &1[:device_id]))
+    unless Enum.all?(ids, &(&1 in run.target_device_ids)), do: Repo.rollback(:unknown_target)
+
+    actions =
+      run
+      |> run_actions()
+      |> Ash.Query.filter(device_id in ^ids)
+      |> Ash.Query.select([:id, :device_id])
+      |> Ash.read!(domain: Domain)
+      |> Map.new(&{&1.device_id, &1})
+
+    Enum.each(results, fn result ->
+      device_id = result["device_id"] || result[:device_id]
+      action = Map.get(actions, device_id) || Repo.rollback(:unknown_target)
+
+      attrs =
+        timestamp_client_result(%{
+          status: result_status(result),
+          command_ref: result["command_id"] || result[:command_id],
+          result_payload: result
         })
+
+      case Domain.update_script_client_action(action, attrs) do
+        {:ok, _} -> :ok
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+
+    update_run(run, run_update_attrs(run_status(run)))
+  end
+
+  defp audit_results(run, results, actor_type, actor_id) do
+    {client_event, complete_event} =
+      case run do
+        %ScriptTestRun{} -> {:test_client_result, :test_completed}
+        %ScriptDeploymentRun{} -> {:deployment_client_result, :deployment_completed}
       end
 
-      broadcast_script(run.script_draft_id)
-      result
-    else
-      %ScriptDeploymentRun{} = run -> {:ok, run}
-      _ -> ingest_result_error(actor_type)
+    Enum.each(results, fn result ->
+      attrs =
+        Map.merge(run_ref(run), %{device_id: result["device_id"] || result[:device_id], status: result_status(result)})
+
+      emit_result_audit(actor_type, client_event, actor_id, attrs)
+    end)
+
+    if run.status != :running do
+      emit_result_audit(actor_type, complete_event, actor_id, Map.put(run_ref(run), :status, run.status))
     end
   end
 
-  def cancel_test_run(session, %ScriptTestRun{} = run) do
-    with true <- Authorization.can_test?(session),
+  @doc "Withdraws unclaimed test commands and closes unfinished actions."
+  def cancel_test_run(session, %ScriptTestRun{} = run), do: cancel_run(session, run, :test, :test_cancelled)
+
+  @doc "Withdraws unclaimed installs. An already claimed installation can still complete on the device."
+  def cancel_deployment_run(session, %ScriptDeploymentRun{} = run),
+    do: cancel_run(session, run, :deploy, :deployment_cancelled)
+
+  defp cancel_run(session, run, kind, event) do
+    with :ok <- check_capability(session, kind),
          {:ok, actor_id} <- Authorization.actor_id(session),
-         %ScriptTestRun{} = current_run <- latest_test_run_by_id(run.id),
-         true <- current_run.status in [:pending, :running] do
-      result = Domain.update_script_test_run(current_run, %{status: :failed, completed_at: DateTime.utc_now()})
-      mark_client_actions_failed(:test, current_run.id)
-      audit_result(result, :test_cancelled, %{script_test_run_id: run.id}, actor_id)
-      broadcast_script(run.script_draft_id)
-      result
+         {:ok, %{} = cancelled} <- run_transaction(fn -> withdraw_run(run) end) do
+      audit_result({:ok, cancelled}, event, run_ref(run), actor_id)
+      broadcast_script(cancelled.script_draft_id)
+      {:ok, cancelled}
     else
-      false -> {:error, :not_running}
-      %ScriptTestRun{} -> {:error, :not_running}
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :unauthorized}
+      {:ok, :not_running} -> {:error, :not_running}
+      error -> error
     end
   end
 
-  def cancel_deployment_run(session, %ScriptDeploymentRun{} = run) do
-    with true <- Authorization.can_deploy?(session),
-         {:ok, actor_id} <- Authorization.actor_id(session),
-         %ScriptDeploymentRun{} = current_run <- latest_deployment_run_by_id(run.id),
-         true <- current_run.status in [:pending, :running] do
-      result = Domain.update_script_deployment_run(current_run, %{status: :failed, completed_at: DateTime.utc_now()})
-      mark_client_actions_failed(:deploy, current_run.id)
-      audit_result(result, :deployment_cancelled, %{script_deployment_run_id: run.id}, actor_id)
-      broadcast_script(run.script_draft_id)
-      result
-    else
-      false -> {:error, :not_running}
-      %ScriptDeploymentRun{} -> {:error, :not_running}
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :unauthorized}
+  defp withdraw_run(run) do
+    case locked_run(run.__struct__, run.id) do
+      %{status: status} = current when status in [:pending, :running] ->
+        Devices.withdraw_script_commands(current.id, current.target_device_ids)
+
+        current
+        |> run_actions()
+        |> Ash.Query.filter(status in [:queued, :delivered])
+        |> Ash.Query.select([:id])
+        |> Ash.read!(domain: Domain)
+        |> Enum.each(fn action ->
+          case Domain.update_script_client_action(action, %{status: :failed, failed_at: DateTime.utc_now()}) do
+            {:ok, _} -> :ok
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
+
+        update_run(current, run_update_attrs(:failed))
+
+      _ ->
+        {:ok, :not_running}
     end
   end
 
@@ -852,8 +741,8 @@ defmodule Nixstasis.Scripts do
   defp run_update_attrs(:running), do: %{status: :running, completed_at: nil}
   defp run_update_attrs(status), do: %{status: status, completed_at: DateTime.utc_now()}
 
-  defp test_run_status(%ScriptTestRun{} = run) do
-    statuses = run_statuses(:test, run.id, run.target_device_ids)
+  defp run_status(%ScriptTestRun{} = run) do
+    statuses = run_statuses(run)
 
     cond do
       Enum.any?(statuses, &pending_status?/1) -> :running
@@ -862,8 +751,8 @@ defmodule Nixstasis.Scripts do
     end
   end
 
-  defp deployment_run_status(%ScriptDeploymentRun{} = run) do
-    statuses = run_statuses(:deploy, run.id, run.target_device_ids)
+  defp run_status(%ScriptDeploymentRun{} = run) do
+    statuses = run_statuses(run)
 
     cond do
       Enum.any?(statuses, &pending_status?/1) -> :running
@@ -875,56 +764,25 @@ defmodule Nixstasis.Scripts do
 
   defp pending_status?(status), do: status in [:queued, :delivered]
 
-  defp run_statuses(kind, run_id, target_device_ids) do
+  defp run_actions(%ScriptTestRun{id: id}), do: Ash.Query.filter(ScriptClientAction, script_test_run_id == ^id)
+
+  defp run_actions(%ScriptDeploymentRun{id: id}),
+    do: Ash.Query.filter(ScriptClientAction, script_deployment_run_id == ^id)
+
+  defp run_statuses(run) do
     actions =
-      Domain.list_script_client_actions()
-      |> elem(1)
-      |> Enum.filter(fn action ->
-        (kind == :test and action.kind == :test and action.script_test_run_id == run_id) or
-          (kind == :deploy and action.kind == :deploy and action.script_deployment_run_id == run_id)
-      end)
+      run
+      |> run_actions()
+      |> Ash.Query.select([:device_id, :status])
+      |> Ash.read!(domain: Domain)
       |> Map.new(&{&1.device_id, &1.status})
 
-    Enum.map(target_device_ids, &Map.get(actions, &1, :queued))
+    Enum.map(run.target_device_ids, &Map.get(actions, &1, :queued))
   end
 
   defp device_id(%Device{id: id}), do: id
   defp device_id(%{id: id}), do: id
   defp device_id(id) when is_binary(id), do: id
-
-  defp command_result_ref(device, result) do
-    case Devices.command_payload_for_result(device, result) do
-      {:ok, %{} = payload} ->
-        case {payload["type"] || payload[:type], payload["payload_ref"] || payload[:payload_ref]} do
-          {"run_script", run_id} when is_binary(run_id) -> {:test, run_id}
-          {"install_script", run_id} when is_binary(run_id) -> {:deploy, run_id}
-          _ -> :ignore
-        end
-
-      _ ->
-        :ignore
-    end
-  end
-
-  defp get_test_run(id) do
-    Domain.list_script_test_runs()
-    |> elem(1)
-    |> Enum.find(&(&1.id == id))
-  end
-
-  defp latest_test_run_by_id(id), do: get_test_run(id)
-
-  defp get_deployment_run(id) do
-    Domain.list_script_deployment_runs()
-    |> elem(1)
-    |> Enum.find(&(&1.id == id))
-  end
-
-  defp latest_deployment_run_by_id(id), do: get_deployment_run(id)
-
-  defp attach_device_id(%Device{id: device_id}, results) do
-    Enum.map(results, &Map.put(&1, "device_id", device_id))
-  end
 
   defp timestamp_client_result(%{status: :acknowledged} = attrs) do
     Map.put(attrs, :acknowledged_at, DateTime.utc_now())
@@ -932,45 +790,6 @@ defmodule Nixstasis.Scripts do
 
   defp timestamp_client_result(%{status: :failed} = attrs) do
     Map.put(attrs, :failed_at, DateTime.utc_now())
-  end
-
-  defp upsert_client_action(attrs) do
-    case find_client_action(attrs) do
-      nil -> Domain.create_script_client_action(attrs)
-      action -> Domain.update_script_client_action(action, Map.take(attrs, client_action_update_keys()))
-    end
-  end
-
-  defp client_action_update_keys do
-    [:status, :command_ref, :payload_ref, :payload, :result_payload, :delivered_at, :acknowledged_at, :failed_at]
-  end
-
-  defp mark_client_actions_failed(:test, run_id) do
-    Domain.list_script_client_actions()
-    |> elem(1)
-    |> Enum.filter(&(&1.kind == :test and &1.script_test_run_id == run_id))
-    |> Enum.each(&Domain.update_script_client_action(&1, %{status: :failed}))
-  end
-
-  defp mark_client_actions_failed(:deploy, run_id) do
-    Domain.list_script_client_actions()
-    |> elem(1)
-    |> Enum.filter(&(&1.kind == :deploy and &1.script_deployment_run_id == run_id))
-    |> Enum.each(&Domain.update_script_client_action(&1, %{status: :failed}))
-  end
-
-  defp mark_client_actions_failed(_kind, _run_id), do: :ok
-
-  defp find_client_action(%{kind: :test, script_test_run_id: run_id, device_id: device_id}) do
-    Domain.list_script_client_actions()
-    |> elem(1)
-    |> Enum.find(&(&1.kind == :test and &1.script_test_run_id == run_id and &1.device_id == device_id))
-  end
-
-  defp find_client_action(%{kind: :deploy, script_deployment_run_id: run_id, device_id: device_id}) do
-    Domain.list_script_client_actions()
-    |> elem(1)
-    |> Enum.find(&(&1.kind == :deploy and &1.script_deployment_run_id == run_id and &1.device_id == device_id))
   end
 
   defp result_status(result) do

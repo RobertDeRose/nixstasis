@@ -19,8 +19,8 @@ here.
   [Data Flow](../data-flow.md).
 - `evaluate_telemetry/2` and `RuleEvaluator`, which turn telemetry into alerts.
 - `check_offline_devices/1`, run periodically by `OfflineChecker` using the offline window from settings.
-- Alert rule management: `list_rules/0`, `create_rule/1`, `update_rule/2`, `delete_rule/1`, and
-  `list_rules_for_product/1`, used by the `/alerts/rules` LiveView.
+- The `/alerts/rules` LiveView pages through `AlertRule` with Ash queries and submits changes through Ash forms.
+  Monitoring owns evaluation and alert delivery. Its rule helpers also serve callers outside the UI.
 
 ## Boundaries
 

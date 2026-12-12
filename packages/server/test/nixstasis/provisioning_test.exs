@@ -183,13 +183,59 @@ defmodule Nixstasis.ProvisioningTest do
     refute Devices.get_device!(device.id).remote_access_requested
   end
 
+  test "caps a poll request and sleep at the remaining deadline" do
+    device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:38"})
+    parent = self()
+    clock = :atomics.new(1, [])
+
+    assert {:ok, delivery} =
+             Provisioning.deliver(operator_session(device), device.id, "bundle",
+               readiness_fun: readiness_success_fun(),
+               poll_timeout_ms: 200,
+               poll_interval_ms: 300,
+               poll_clock_fun: fn -> :atomics.get(clock, 1) end,
+               sleep_fun: fn ms -> :atomics.add(clock, 1, ms) end,
+               submit_fun: fn _, _, _ -> {:ok, %{job_id: "job-1", job_url: "/api/jobs/job-1", state: "submitted"}} end,
+               get_job_fun: fn _, opts ->
+                 send(parent, {:poll, opts[:request_timeout_ms]})
+                 {:ok, %{"id" => "job-1", "state" => "running"}}
+               end
+             )
+
+    assert delivery.state == :indeterminate
+    assert :atomics.get(clock, 1) == 200
+    assert_received {:poll, 200}
+    refute_received {:poll, _}
+  end
+
+  test "rejects a successful response that arrives after the deadline" do
+    device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:39"})
+    clock = :atomics.new(1, [])
+
+    assert {:ok, delivery} =
+             Provisioning.deliver(operator_session(device), device.id, "bundle",
+               readiness_fun: readiness_success_fun(),
+               poll_timeout_ms: 200,
+               poll_clock_fun: fn -> :atomics.get(clock, 1) end,
+               submit_fun: fn _, _, _ -> {:ok, %{job_id: "job-1", job_url: "/api/jobs/job-1", state: "submitted"}} end,
+               get_job_fun: fn _, _ ->
+                 :atomics.add(clock, 1, 201)
+                 {:ok, %{"id" => "job-1", "state" => "succeeded", "result" => %{"reapply" => false}}}
+               end
+             )
+
+    assert delivery.state == :indeterminate
+    assert is_nil(delivery.lease_withdrawn_at)
+  end
+
   test "fails an oversized polling 404 instead of treating it as unknown" do
     device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:34"})
 
     assert {:ok, delivery} =
              Provisioning.deliver(operator_session(device), device.id, "bundle",
                filename: "config-bundle.tar.gz",
-               poll_timeout_ms: 0,
+               poll_timeout_ms: 100,
+               poll_interval_ms: 100,
                readiness_fun: readiness_success_fun(),
                submit_fun: fn _url, _body, _filename ->
                  {:ok, %{job_id: "job-gone", job_url: "/api/jobs/job-gone", state: "submitted"}}
@@ -233,7 +279,8 @@ defmodule Nixstasis.ProvisioningTest do
     assert {:ok, delivery} =
              Provisioning.deliver(operator_session(device), device.id, "bundle",
                filename: "config-bundle.tar.gz",
-               poll_timeout_ms: 0,
+               poll_timeout_ms: 100,
+               poll_interval_ms: 100,
                readiness_fun: readiness_success_fun(),
                submit_fun: fn _url, _body, _filename ->
                  {:ok, %{job_id: "job-missing-id", job_url: "/api/jobs/job-missing-id", state: "submitted"}}
@@ -260,7 +307,8 @@ defmodule Nixstasis.ProvisioningTest do
     assert {:ok, delivery} =
              Provisioning.deliver(operator_session(device), device.id, "bundle",
                filename: "config-bundle.tar.gz",
-               poll_timeout_ms: 0,
+               poll_timeout_ms: 100,
+               poll_interval_ms: 100,
                readiness_fun: readiness_success_fun(),
                submit_fun: fn _url, _body, _filename ->
                  {:ok, %{job_id: "job-expected", job_url: "/api/jobs/job-expected", state: "submitted"}}
@@ -408,6 +456,43 @@ defmodule Nixstasis.ProvisioningTest do
 
     assert :ok = Provisioning.withdraw_delivery(operator_session(device), delivery.id)
     refute Devices.get_device!(device.id).remote_access_requested
+  end
+
+  test "withdrawal of a retained lease does not wait behind another delivery" do
+    first = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:46"})
+    second = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:47"})
+
+    {:ok, retained} =
+      Provisioning.deliver(operator_session(first), first.id, "bundle",
+        readiness_fun: readiness_success_fun(),
+        submit_fun: fn _, _, _ -> {:error, {:transport, :timeout}} end
+      )
+
+    parent = self()
+
+    task =
+      Task.async(fn ->
+        Provisioning.deliver(operator_session(second), second.id, "bundle",
+          readiness_fun: readiness_success_fun(),
+          submit_fun: fn _, _, _ -> {:ok, %{job_id: "job-1", job_url: "/api/jobs/job-1", state: "submitted"}} end,
+          get_job_fun: fn _, _ ->
+            send(parent, {:polling, self()})
+
+            receive do
+              :finish_poll -> {:ok, %{"id" => "job-1", "state" => "failed"}}
+            after
+              2000 -> {:error, {:http, 404, "gone"}}
+            end
+          end
+        )
+      end)
+
+    assert_receive {:polling, worker}, 2000
+    assert :ok = Provisioning.withdraw_delivery(operator_session(first), retained.id)
+    refute Devices.get_device!(first.id).remote_access_requested
+    assert Devices.get_device!(second.id).remote_access_requested
+    send(worker, :finish_poll)
+    assert {:ok, _} = Task.await(task)
   end
 
   test "withdrawal after restart closes the original delivery lease" do
@@ -598,9 +683,8 @@ defmodule Nixstasis.ProvisioningTest do
   end
 
   defp restart_process(name) do
-    child = if name == Devices.RemoteAccessLeases, do: Devices, else: name
-    :ok = Supervisor.terminate_child(Nixstasis.Supervisor, child)
-    {:ok, _} = Supervisor.restart_child(Nixstasis.Supervisor, child)
+    :ok = Supervisor.terminate_child(Nixstasis.Supervisor, name)
+    {:ok, _} = Supervisor.restart_child(Nixstasis.Supervisor, name)
   end
 
   defp readiness_success_fun do

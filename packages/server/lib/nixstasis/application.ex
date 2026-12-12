@@ -19,7 +19,7 @@ defmodule Nixstasis.Application do
           {Phoenix.PubSub, name: Nixstasis.PubSub},
           # Start a worker by calling: Nixstasis.Worker.start_link(arg)
           # {Nixstasis.Worker, arg},
-          {Nixstasis.Devices, :remote_access_leases},
+          Nixstasis.Devices.RemoteAccessLeases,
           Nixstasis.Provisioning,
           {Nixstasis.Devices.SshKeyManager, :terminal_sessions},
           NixstasisWeb.RateLimiterStore,

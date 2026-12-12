@@ -13,6 +13,9 @@ each device, and remote access. The rules for remote-access leases are described
 - Remote-access leases, FRPS device credentials (`frps_token.ex`), SSH host keys, and ephemeral terminal keys
   (`ssh_key_manager.ex`).
 
+The supervised `Devices.RemoteAccessLeases` process restores leases, tracks expiry timers and monitors session
+owners. `Devices.RemoteAccess` selects the applicable lease from the database. The public API stays in `Devices`.
+
 ## Entry points
 
 - **Registration:** `register_runtime_device/1`, called by both the `/api/v1` and generated registration routes.
@@ -23,7 +26,7 @@ each device, and remote access. The rules for remote-access leases are described
 - **Authentication:** `authenticate_device/2` checks the runtime token sent as `Authorization: Bearer`.
 - **Fleet queries:** `list_devices/1` applies search, `authorized_device_ids`, `group_id`, sorting, and `limit` in SQL.
   Search covers product name, MAC address, account number, and IPv4 address, and `:select` limits the loaded fields.
-- **Commands:** `queue_command/2`, `queue_command_policy_assignment/2`, and `queue_terminal_revoke/2` enqueue work;
+- **Commands:** `queue_command/2`, `queue_command_policy_assignment/1`, and `queue_terminal_revoke/2` enqueue work;
   `pop_pending_commands/1` hands it to a heartbeat; `acknowledge_command_results/2` records results; and
   `get_command_payload/2` serves large payloads by reference.
 - **Remote access:** `open_remote_access_lease/2`, `close_remote_access_lease/2`, `set_remote_access/2`, and

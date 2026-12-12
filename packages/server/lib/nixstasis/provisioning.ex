@@ -69,7 +69,20 @@ defmodule Nixstasis.Provisioning do
   @doc "Withdraws a retained indeterminate lease without submitting another artifact."
   def withdraw_delivery(session, delivery_id) do
     with {:ok, delivery} <- get_delivery(session, delivery_id) do
-      GenServer.call(@name, {:withdraw, delivery})
+      # A retained lease belongs to the delivery. An unrelated upload must
+      # never hold up its withdrawal in the serialized delivery process.
+      cond do
+        delivery.lease_withdrawn_at ->
+          :ok
+
+        delivery.state in @active_states ->
+          {:error, {:existing_delivery, delivery}}
+
+        true ->
+          updated = close_lease(delivery)
+          Audit.emit(:bootstrap_lease_withdrawn, delivery.actor_id, delivery_attributes(updated))
+          :ok
+      end
     end
   end
 
@@ -121,29 +134,11 @@ defmodule Nixstasis.Provisioning do
   end
 
   @impl true
-  def init(_opts), do: {:ok, %{leases: %{}}}
+  def init(_opts), do: {:ok, nil}
 
   @impl true
   def handle_call({:deliver, session, device_id, bytes, opts}, _from, state) do
-    {reply, state} = deliver_request(session, device_id, bytes, opts, state)
-    {:reply, reply, state}
-  end
-
-  def handle_call({:withdraw, %Delivery{} = delivery}, _from, state) do
-    if delivery.lease_withdrawn_at do
-      {:reply, :ok, state}
-    else
-      lease_ref = delivery_lease_ref(delivery.id)
-      state = %{state | leases: Map.delete(state.leases, delivery.id)}
-
-      if lease_ref do
-        :ok = Devices.close_remote_access_lease(lease_ref)
-      end
-
-      updated = update_delivery(delivery, %{lease_withdrawn_at: DateTime.utc_now()})
-      Audit.emit(:bootstrap_lease_withdrawn, delivery.actor_id, delivery_attributes(updated))
-      {:reply, :ok, state}
-    end
+    {:reply, deliver_request(session, device_id, bytes, opts), state}
   end
 
   def handle_call(:reset, _from, _state) do
@@ -151,14 +146,13 @@ defmodule Nixstasis.Provisioning do
       Devices.close_remote_access_lease(lease.id)
     end)
 
-    {:reply, :ok, %{leases: %{}}}
+    {:reply, :ok, nil}
   end
 
   @impl true
   def handle_info({:remote_access_lease_expired, lease_ref}, state) do
     case RemoteAccess.get(lease_ref) do
       %{owner_kind: "provisioning", owner_id: delivery_id} ->
-        state = %{state | leases: Map.delete(state.leases, delivery_id)}
         record_lease_expiry(delivery_id)
         {:noreply, state}
 
@@ -169,7 +163,7 @@ defmodule Nixstasis.Provisioning do
 
   def handle_info(_message, state), do: {:noreply, state}
 
-  defp deliver_request(session, device_id, bytes, opts, state) do
+  defp deliver_request(session, device_id, bytes, opts) do
     with {:ok, device} <- fetch_device(device_id),
          {:ok, _authorized_device} <- authorized_device(session, device.id),
          :ok <- ensure_approved(device),
@@ -177,22 +171,22 @@ defmodule Nixstasis.Provisioning do
          {:ok, actor_id} <- Permissions.actor_id(session),
          {:ok, artifact} <- Artifact.prepare(bytes, Keyword.get(opts, :filename, "config.toml")),
          {:ok, attempt_id} <- normalize_attempt_id(Keyword.get(opts, :attempt_id)) do
-      choose_delivery(device, artifact, attempt_id, actor_id, session, opts, state)
+      choose_delivery(device, artifact, attempt_id, actor_id, opts)
     else
       {:error, reason} ->
         Audit.emit(:bootstrap_rejected, actor_id(session), %{device_id: device_id, reason: inspect(reason)})
-        {{:error, reason}, state}
+        {:error, reason}
     end
   end
 
-  defp choose_delivery(device, artifact, attempt_id, actor_id, session, opts, state) do
+  defp choose_delivery(device, artifact, attempt_id, actor_id, opts) do
     deliveries = list_deliveries(device.id, artifact.sha256)
 
     case existing_action(deliveries, attempt_id) do
-      {:return, delivery} -> {{:ok, delivery}, state}
-      {:error, reason} -> {{:error, reason}, state}
-      {:resume, delivery} -> resume_delivery(delivery, device, actor_id, opts, state)
-      :new -> start_delivery(device, artifact, attempt_id, actor_id, session, opts, state)
+      {:return, delivery} -> {:ok, delivery}
+      {:error, reason} -> {:error, reason}
+      {:resume, delivery} -> resume_delivery(delivery, actor_id, opts)
+      :new -> start_delivery(device, artifact, attempt_id, actor_id, opts)
     end
   end
 
@@ -231,7 +225,7 @@ defmodule Nixstasis.Provisioning do
   defp require_new_attempt(_deliveries, nil), do: {:error, :new_attempt_required}
   defp require_new_attempt(_deliveries, _attempt_id), do: :new
 
-  defp start_delivery(device, artifact, attempt_id, actor_id, _session, opts, state) do
+  defp start_delivery(device, artifact, attempt_id, actor_id, opts) do
     attrs = %{
       device_id: device.id,
       attempt_id: attempt_id || Ecto.UUID.generate(),
@@ -246,71 +240,58 @@ defmodule Nixstasis.Provisioning do
     case Domain.create_provisioning_delivery(attrs) do
       {:ok, delivery} ->
         case open_bootstrap_lease(device, Keyword.put(opts, :audit_owner, actor_id), delivery.id) do
-          {:ok, _updated_device, lease_ref} ->
-            state = put_in(state.leases[delivery.id], lease_ref)
+          {:ok, _updated_device, _lease_ref} ->
             Audit.emit(:bootstrap_started, actor_id, delivery_attributes(delivery))
 
-            if lease_active?(state, delivery.id) do
-              execute_delivery(delivery, device, artifact, actor_id, opts, state)
+            if lease_active?(delivery.id) do
+              execute_delivery(delivery, device, artifact, actor_id, opts)
             else
-              finish_failed(state, delivery, actor_id, "remote-access lease expired before upload")
+              finish_failed(delivery, actor_id, "remote-access lease expired before upload")
             end
 
           {:error, reason} ->
-            finish_failed(state, delivery, actor_id, "could not open remote-access lease: #{inspect(reason)}")
+            finish_failed(delivery, actor_id, "could not open remote-access lease: #{inspect(reason)}")
         end
 
       {:error, reason} ->
         Audit.emit(:bootstrap_rejected, actor_id, %{device_id: device.id, reason: inspect(reason)})
-        {{:error, reason}, state}
+        {:error, reason}
     end
   end
 
-  defp resume_delivery(%Delivery{state: :succeeded} = delivery, _device, _actor_id, _opts, state),
-    do: {{:ok, delivery}, state}
+  defp resume_delivery(delivery, actor_id, opts) do
+    case ensure_lease(delivery) do
+      :ok when is_binary(delivery.job_url) ->
+        poll_delivery(delivery, actor_id, Keyword.get(opts, :get_job_fun, &HTTPClient.get_job/2), opts)
 
-  defp resume_delivery(%Delivery{state: :failed} = delivery, _device, _actor_id, _opts, state),
-    do: {{:ok, delivery}, state}
+      :ok ->
+        finish_indeterminate(delivery, actor_id, "delivery has no job URL to poll")
 
-  defp resume_delivery(%Delivery{state: :indeterminate} = delivery, _device, _actor_id, _opts, state),
-    do: {{:error, {:reconciliation_required, delivery}}, state}
-
-  defp resume_delivery(delivery, device, actor_id, opts, state) do
-    opts = Keyword.put(opts, :audit_owner, actor_id)
-
-    case ensure_lease(delivery, device, opts, state) do
-      {:ok, lease_state} when is_binary(delivery.job_url) ->
-        get_job_fun = Keyword.get(opts, :get_job_fun, default_get_job_fun(opts))
-        poll_delivery(delivery, actor_id, get_job_fun, opts, lease_state)
-
-      {:ok, lease_state} ->
-        finish_indeterminate(lease_state, delivery, actor_id, "delivery has no job URL to poll")
-
-      {:error, reason, lease_state} ->
-        {{:error, reason}, lease_state}
+      error ->
+        error
     end
   end
 
-  defp execute_delivery(delivery, device, artifact, actor_id, opts, state) do
+  defp execute_delivery(delivery, device, artifact, actor_id, opts) do
     base_url = Keyword.get(opts, :base_url, route_url(device))
     post_url = join_url(base_url, "/api/config")
     submit_fun = Keyword.get(opts, :submit_fun, default_submit_fun(opts))
-    get_job_fun = Keyword.get(opts, :get_job_fun, default_get_job_fun(opts))
+    get_job_fun = Keyword.get(opts, :get_job_fun, &HTTPClient.get_job/2)
 
     case wait_for_route_readiness(base_url, opts) do
       :ok ->
-        if lease_active?(state, delivery.id) do
-          submit_delivery(delivery, artifact, actor_id, post_url, base_url, submit_fun, get_job_fun, opts, state)
+        if lease_active?(delivery.id) do
+          submit_delivery(delivery, artifact, actor_id, post_url, base_url, submit_fun, get_job_fun, opts)
         else
-          finish_failed(state, delivery, actor_id, "remote-access lease expired before upload")
+          finish_failed(delivery, actor_id, "remote-access lease expired before upload")
         end
 
       {:error, reason} ->
-        finish_failed(state, delivery, actor_id, "bootstrap route readiness failed: #{inspect(reason)}")
+        finish_failed(delivery, actor_id, "bootstrap route readiness failed: #{inspect(reason)}")
     end
   end
 
-  defp submit_delivery(delivery, artifact, actor_id, post_url, base_url, submit_fun, get_job_fun, opts, state) do
+  defp submit_delivery(delivery, artifact, actor_id, post_url, base_url, submit_fun, get_job_fun, opts) do
     case submit_with_conflict_retries(submit_fun, post_url, artifact, opts) do
       {:ok, response} ->
         case normalize_submission(response, base_url) do
@@ -325,21 +306,20 @@ defmodule Nixstasis.Provisioning do
               })
 
             if is_binary(submission.job_url) do
-              poll_delivery(delivery, actor_id, get_job_fun, opts, state)
+              poll_delivery(delivery, actor_id, get_job_fun, opts)
             else
               case submission.state do
-                "failed" -> finish_failed(state, delivery, actor_id, submission_error(submission.payload))
-                _ -> finish_indeterminate(state, delivery, actor_id, "accepted response did not include job_url")
+                "failed" -> finish_failed(delivery, actor_id, submission_error(submission.payload))
+                _ -> finish_indeterminate(delivery, actor_id, "accepted response did not include job_url")
               end
             end
 
           {:error, reason} ->
-            finish_indeterminate(state, delivery, actor_id, "invalid accepted response: #{inspect(reason)}")
+            finish_indeterminate(delivery, actor_id, "invalid accepted response: #{inspect(reason)}")
         end
 
       {:error, {:response_too_large, status, max_bytes}} when status == 202 or status >= 500 ->
         finish_indeterminate(
-          state,
           delivery,
           actor_id,
           "ambiguous provisioning service HTTP #{status}: response exceeded #{max_bytes}-byte receive limit"
@@ -347,23 +327,22 @@ defmodule Nixstasis.Provisioning do
 
       {:error, {:response_too_large, status, max_bytes}} ->
         finish_failed(
-          state,
           delivery,
           actor_id,
           "provisioning service HTTP #{status} response exceeded #{max_bytes}-byte receive limit"
         )
 
       {:error, {:http, 409, message}} ->
-        finish_failed(state, delivery, actor_id, "provisioning service rejected the submission: #{message}")
+        finish_failed(delivery, actor_id, "provisioning service rejected the submission: #{message}")
 
       {:error, {:http, status, message}} when status >= 500 ->
-        finish_indeterminate(state, delivery, actor_id, "ambiguous provisioning service HTTP #{status}: #{message}")
+        finish_indeterminate(delivery, actor_id, "ambiguous provisioning service HTTP #{status}: #{message}")
 
       {:error, {:transport, reason}} ->
-        finish_indeterminate(state, delivery, actor_id, "ambiguous upload transport error: #{inspect(reason)}")
+        finish_indeterminate(delivery, actor_id, "ambiguous upload transport error: #{inspect(reason)}")
 
       {:error, reason} ->
-        finish_failed(state, delivery, actor_id, "submission failed: #{inspect(reason)}")
+        finish_failed(delivery, actor_id, "submission failed: #{inspect(reason)}")
     end
   end
 
@@ -426,21 +405,39 @@ defmodule Nixstasis.Provisioning do
     end
   end
 
-  defp poll_delivery(delivery, actor_id, get_job_fun, opts, state) do
-    deadline = monotonic_ms() + poll_timeout(opts)
-    poll_delivery_until_deadline(delivery, actor_id, get_job_fun, opts, state, deadline)
+  defp poll_delivery(delivery, actor_id, get_job_fun, opts) do
+    deadline = poll_now(opts) + poll_timeout(opts)
+    poll_delivery_until_deadline(delivery, actor_id, get_job_fun, opts, deadline, nil)
   end
 
-  defp poll_delivery_until_deadline(delivery, actor_id, get_job_fun, opts, state, deadline) do
-    if lease_active?(state, delivery.id) do
-      poll_delivery_request(delivery, actor_id, get_job_fun, opts, state, deadline)
+  defp poll_delivery_until_deadline(delivery, actor_id, get_job_fun, opts, deadline, reason) do
+    if lease_active?(delivery.id) do
+      remaining = deadline - poll_now(opts)
+
+      if remaining <= 0 do
+        poll_expired(delivery, actor_id, reason)
+      else
+        result = get_job_fun.(delivery.job_url, request_timeout_ms: min(request_timeout(opts), remaining))
+
+        if poll_now(opts) >= deadline do
+          poll_expired(delivery, actor_id, reason)
+        else
+          handle_poll_response(result, delivery, actor_id, get_job_fun, opts, deadline)
+        end
+      end
     else
-      finish_expired(state, delivery, actor_id, "remote-access lease expired while polling")
+      finish_expired(delivery, actor_id, "remote-access lease expired while polling")
     end
   end
 
-  defp poll_delivery_request(delivery, actor_id, get_job_fun, opts, state, deadline) do
-    case get_job_fun.(delivery.job_url, request_timeout_ms: request_timeout(opts)) do
+  defp poll_expired(delivery, actor_id, nil),
+    do: finish_indeterminate(delivery, actor_id, "job polling deadline exceeded")
+
+  defp poll_expired(delivery, actor_id, reason),
+    do: finish_indeterminate(delivery, actor_id, "job polling outcome is unknown: #{inspect(reason)}")
+
+  defp handle_poll_response(result, delivery, actor_id, get_job_fun, opts, deadline) do
+    case result do
       {:ok, payload} ->
         case normalize_job(payload, delivery.job_id) do
           {:ok, job} ->
@@ -455,65 +452,58 @@ defmodule Nixstasis.Provisioning do
 
             case job.state do
               "succeeded" ->
-                finish_succeeded(state, delivery, actor_id)
+                finish_succeeded(delivery, actor_id)
 
               "failed" ->
-                finish_failed(state, delivery, actor_id, job_error(job))
+                finish_failed(delivery, actor_id, job_error(job))
 
               job_state when job_state in ["submitted", "running"] ->
-                if monotonic_ms() >= deadline do
-                  finish_indeterminate(state, delivery, actor_id, "job polling deadline exceeded")
-                else
-                  sleep_fun(opts).(poll_delay(opts))
-                  poll_delivery_until_deadline(delivery, actor_id, get_job_fun, opts, state, deadline)
-                end
+                poll_again(delivery, actor_id, get_job_fun, opts, deadline, nil)
 
               _ ->
-                finish_indeterminate(state, delivery, actor_id, "provisioning service returned an unknown job state")
+                finish_indeterminate(delivery, actor_id, "provisioning service returned an unknown job state")
             end
 
           {:error, reason} ->
-            poll_or_mark_indeterminate(delivery, actor_id, get_job_fun, opts, state, deadline, reason)
+            poll_again(delivery, actor_id, get_job_fun, opts, deadline, reason)
         end
 
       {:error, {:http, 404, message}} ->
-        finish_failed(state, delivery, actor_id, "provisioning job was not found: #{message}")
+        finish_failed(delivery, actor_id, "provisioning job was not found: #{message}")
 
       {:error, {:response_too_large, 404, max_bytes}} ->
         finish_failed(
-          state,
           delivery,
           actor_id,
           "provisioning job was not found: response exceeded #{max_bytes}-byte receive limit"
         )
 
       {:error, reason} ->
-        poll_or_mark_indeterminate(delivery, actor_id, get_job_fun, opts, state, deadline, reason)
+        poll_again(delivery, actor_id, get_job_fun, opts, deadline, reason)
     end
   end
 
-  defp poll_or_mark_indeterminate(delivery, actor_id, get_job_fun, opts, state, deadline, reason) do
-    if monotonic_ms() >= deadline do
-      finish_indeterminate(state, delivery, actor_id, "job polling outcome is unknown: #{inspect(reason)}")
-    else
-      sleep_fun(opts).(poll_delay(opts))
-      poll_delivery_until_deadline(delivery, actor_id, get_job_fun, opts, state, deadline)
-    end
+  defp poll_again(delivery, actor_id, get_job_fun, opts, deadline, reason) do
+    delay = min(poll_delay(opts), max(0, deadline - poll_now(opts)))
+    sleep_fun(opts).(delay)
+    poll_delivery_until_deadline(delivery, actor_id, get_job_fun, opts, deadline, reason)
   end
 
-  defp lease_active?(_state, delivery_id) do
+  defp poll_now(opts), do: Keyword.get(opts, :poll_clock_fun, &monotonic_ms/0).()
+
+  defp lease_active?(delivery_id) do
     case delivery_lease_ref(delivery_id) do
       lease_ref when is_binary(lease_ref) -> Devices.remote_access_lease_active?(lease_ref)
       _ -> false
     end
   end
 
-  defp finish_expired(state, delivery, actor_id, message) do
+  defp finish_expired(delivery, actor_id, message) do
     updated = update_delivery(delivery, %{state: :indeterminate, error: truncate(message)})
-    {updated, state} = close_lease(state, updated)
+    updated = close_lease(updated)
     Audit.emit(:bootstrap_lease_expired, actor_id, delivery_attributes(updated))
     Audit.emit(:bootstrap_indeterminate, actor_id, delivery_attributes(updated))
-    {{:ok, updated}, state}
+    {:ok, updated}
   end
 
   defp record_lease_expiry(delivery_id) do
@@ -558,32 +548,31 @@ defmodule Nixstasis.Provisioning do
     Devices.open_remote_access_lease(device, lease_opts)
   end
 
-  defp ensure_lease(delivery, _device, _opts, state) do
+  defp ensure_lease(delivery) do
     case delivery_lease_ref(delivery.id) do
       ref when is_binary(ref) ->
         if Devices.remote_access_lease_active?(ref) do
-          {:ok, put_in(state.leases[delivery.id], ref)}
+          :ok
         else
           record_lease_expiry(delivery.id)
-          {:error, :inactive_authorization, state}
+          {:error, :inactive_authorization}
         end
 
       nil ->
-        {:error, :missing_authorization, state}
+        {:error, :missing_authorization}
     end
   end
 
-  defp finish_succeeded(state, delivery, actor_id) do
+  defp finish_succeeded(delivery, actor_id) do
     case initial_bootstrap_reapply(delivery.result) do
       :missing ->
-        finish_succeeded_with_valid_result(state, delivery, actor_id)
+        finish_succeeded_with_valid_result(delivery, actor_id)
 
       {:present, false} ->
-        finish_succeeded_with_valid_result(state, delivery, actor_id)
+        finish_succeeded_with_valid_result(delivery, actor_id)
 
       {:present, value} ->
         finish_indeterminate(
-          state,
           delivery,
           actor_id,
           "provisioning service returned invalid result.reapply value: #{inspect(value)}"
@@ -591,14 +580,14 @@ defmodule Nixstasis.Provisioning do
     end
   end
 
-  defp finish_succeeded_with_valid_result(state, delivery, actor_id) do
+  defp finish_succeeded_with_valid_result(delivery, actor_id) do
     updated = update_delivery(delivery, %{state: :succeeded, completed_at: DateTime.utc_now()})
-    {updated, state} = close_lease(state, updated)
+    updated = close_lease(updated)
     Audit.emit(:bootstrap_succeeded, actor_id, delivery_attributes(updated))
-    {{:ok, updated}, state}
+    {:ok, updated}
   end
 
-  defp finish_failed(state, delivery, actor_id, message) do
+  defp finish_failed(delivery, actor_id, message) do
     updated =
       update_delivery(delivery, %{
         state: :failed,
@@ -606,27 +595,25 @@ defmodule Nixstasis.Provisioning do
         completed_at: DateTime.utc_now()
       })
 
-    {updated, state} = close_lease(state, updated)
+    updated = close_lease(updated)
     Audit.emit(:bootstrap_failed, actor_id, delivery_attributes(updated))
-    {{:ok, updated}, state}
+    {:ok, updated}
   end
 
-  defp finish_indeterminate(state, delivery, actor_id, message) do
+  defp finish_indeterminate(delivery, actor_id, message) do
     updated = update_delivery(delivery, %{state: :indeterminate, error: truncate(message)})
     Audit.emit(:bootstrap_indeterminate, actor_id, delivery_attributes(updated))
-    {{:ok, updated}, state}
+    {:ok, updated}
   end
 
-  defp close_lease(state, delivery) do
+  defp close_lease(delivery) do
     lease_ref = delivery_lease_ref(delivery.id)
-    state = %{state | leases: Map.delete(state.leases, delivery.id)}
 
     if lease_ref do
       :ok = Devices.close_remote_access_lease(lease_ref)
     end
 
-    updated = update_delivery(delivery, %{lease_withdrawn_at: DateTime.utc_now()})
-    {updated, state}
+    update_delivery(delivery, %{lease_withdrawn_at: DateTime.utc_now()})
   end
 
   defp fetch_device(device_id) do
@@ -855,12 +842,6 @@ defmodule Nixstasis.Provisioning do
   defp default_readiness_fun do
     fn url, request_opts ->
       HTTPClient.probe(url, request_opts)
-    end
-  end
-
-  defp default_get_job_fun(opts) do
-    fn url, request_opts ->
-      HTTPClient.get_job(url, Keyword.put(request_opts, :request_timeout_ms, request_timeout(opts)))
     end
   end
 

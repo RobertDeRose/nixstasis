@@ -244,8 +244,8 @@ defmodule Nixstasis.Devices.RemoteAccessLeasesTest do
   end
 
   defp restart_manager do
-    :ok = Supervisor.terminate_child(Nixstasis.Supervisor, Devices)
-    {:ok, _} = Supervisor.restart_child(Nixstasis.Supervisor, Devices)
+    :ok = Supervisor.terminate_child(Nixstasis.Supervisor, Devices.RemoteAccessLeases)
+    {:ok, _} = Supervisor.restart_child(Nixstasis.Supervisor, Devices.RemoteAccessLeases)
     Devices.sync_remote_access_leases()
   end
 end

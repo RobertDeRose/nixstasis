@@ -12,10 +12,8 @@ defmodule Nixstasis.Devices.Device do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
-  alias Nixstasis.CommandAllowlists
   alias Nixstasis.Devices
   alias Nixstasis.Monitoring
-  alias Nixstasis.Scripts
 
   @runtime_device_fields [
     id: [type: :uuid, allow_nil?: false],
@@ -321,8 +319,6 @@ defmodule Nixstasis.Devices.Device do
         case Devices.get_device(input.arguments.device_id) do
           {:ok, device} when is_map(device) ->
             results = input.arguments.results
-            Scripts.ingest_command_results(device, results)
-            CommandAllowlists.ingest_command_results(device, results)
 
             case Devices.acknowledge_command_results(device, results) do
               {:ok, count} -> {:ok, %{data: %{acknowledged_count: count}}}

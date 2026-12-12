@@ -1,6 +1,6 @@
 defmodule Nixstasis.Monitoring do
   @moduledoc """
-  The Monitoring context.
+  Validates device heartbeats, stores telemetry and evaluates alert rules.
   """
 
   import Ecto.Query, only: [from: 2, where: 3]
@@ -21,6 +21,11 @@ defmodule Nixstasis.Monitoring do
   alias Nixstasis.Notifications.Webhook
   alias Nixstasis.Settings
 
+  @doc """
+  Validates telemetry before refreshing last seen and claiming pending commands.
+
+  Oversized telemetry rejects the whole heartbeat without consuming any commands.
+  """
   def heartbeat(%Device{} = device, payload \\ %{}) do
     telemetry_payload = normalize_telemetry_payload(payload)
 
@@ -31,10 +36,8 @@ defmodule Nixstasis.Monitoring do
          {:ok, _inventory} <- persist_command_inventory(device, payload) do
       resolve_offline_alerts(device)
 
-      # Evaluate telemetry against rules
       evaluate_telemetry(device, telemetry_payload)
 
-      # Fetch pending commands
       commands = Devices.pop_pending_commands(device)
 
       {:ok, device, commands}

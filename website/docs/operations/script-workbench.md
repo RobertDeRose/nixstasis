@@ -76,8 +76,9 @@ If that payload is missing or invalid, the device reports a failure and runs or 
 | Deployment    | `pending`, `running`, `deployed`, `partial`, `failed`                               |
 | Device action | `queued`, `delivered`, `acknowledged`, `failed`, `missing_payload`                  |
 
-Commands reach devices with their heartbeats, so an offline device stays pending until it checks in. Cancelling a run
-marks it failed on the server, but a device that already received the command may still finish and report back.
+A run starts only if the server queues every target successfully. Offline devices stay pending until they check in.
+Cancelling marks the run failed and removes commands that a heartbeat has yet to claim. A device can still finish a
+command its heartbeat already claimed. Completed actions keep their results, and late results cannot reopen the run.
 
 Retrying an old run first checks how many devices it had, then reloads only devices you can still access. An old run
 over the 250-device limit can still be viewed, but retrying it fails without changing anything.

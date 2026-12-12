@@ -91,7 +91,8 @@ The guiding rule is that the server never risks creating the same provisioning j
 - **Only a `409` is retried**, at most twice, with a growing delay. A `202` is never sent again.
 - **An unclear upload becomes `indeterminate`.** That covers a network error, a 5xx, or an oversized `202` or 5xx
   response. A definite 4xx that is too large fails without the server reading the body.
-- **Polling never re-uploads.** It only reads, within the deadline. A `404` while polling counts as a failure.
+- **Polling never re-uploads.** Each wait and request timeout is capped at the remaining poll budget.
+  A late response leaves the outcome indeterminate. A `404` received within the deadline counts as a failure.
 - **If the device never becomes reachable**, the delivery fails before anything is posted, and the lease is withdrawn.
 
 Deliveries are identified by device, artifact SHA-256, and attempt ID. Asking again for an attempt that is still
@@ -99,8 +100,8 @@ running resumes polling its job, and asking again for a finished one returns the
 `indeterminate` delivery, the operator has to check what happened on the device or start a new attempt with a new
 attempt UUID. The server never quietly sends the same artifact again.
 
-The server records the final result before withdrawing the lease. Withdrawing can safely be repeated, is audited, and
-does not touch the provisioning job.
+Withdrawal releases a retained lease without waiting for another device's poll. It can safely be repeated and leaves
+the provisioning job untouched. A request to withdraw an active delivery returns `409`.
 
 ### Auditing
 

@@ -26,6 +26,31 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
     %{conn: conn, category: network, entry: entry}
   end
 
+  test "invalid category rolls back entry changes and removals", %{entry: entry, category: category} do
+    save = fn -> Domain.update_command_allowlist_entry(entry, %{description: "changed"}) end
+    assert {:error, _} = Nixstasis.CommandAllowlists.save_entry(save, [Ecto.UUID.generate()])
+    assert {:ok, saved} = Domain.get_command_allowlist_entry(entry.id)
+    assert saved.description == entry.description
+    assert [link] = Nixstasis.CommandAllowlists.entry_categories(entry.id)
+    assert link.category_id == category.id
+  end
+
+  test "a rejected policy command leaves the previous revision queued" do
+    {:ok, device} = Nixstasis.Devices.register_device(%{mac_address: "AA:BB:CC:DD:EE:F4", product_name: "device"})
+    {:ok, device} = Nixstasis.Devices.approve_device(device)
+    assert {:ok, previous} = Nixstasis.CommandAllowlists.queue_revoke_all(device.id)
+
+    Nixstasis.Repo.query!(
+      "ALTER TABLE pending_commands ADD CONSTRAINT reject_policy CHECK (status <> 'queued' OR command_payload->>'type' <> 'apply_command_policy') NOT VALID"
+    )
+
+    assert {:error, _} = Nixstasis.CommandAllowlists.queue_revoke_all(device.id)
+    assert {:ok, [saved]} = Domain.list_command_policy_assignments()
+    assert saved.id == previous.id
+    assert [command] = Nixstasis.Devices.pop_pending_commands(device)
+    assert command.command_payload["payload_ref"] == previous.id
+  end
+
   test "lists command entries and supports category filter", %{conn: conn, category: category, entry: entry} do
     {:ok, _view, html} = live(conn, ~p"/scripts/command-policies")
     assert html =~ entry.name

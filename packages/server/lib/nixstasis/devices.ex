@@ -1,9 +1,7 @@
 defmodule Nixstasis.Devices do
   @moduledoc """
-  The Devices context.
+  Registers devices, manages their access and groups, and delivers queued commands.
   """
-
-  use GenServer
 
   require Ash.Query
   require Logger
@@ -29,111 +27,6 @@ defmodule Nixstasis.Devices do
   @default_remote_access_profile "default"
   @remote_access_profile_pattern ~r/^[a-z][a-z0-9._-]{0,63}$/
   @remote_access_profile_version 1
-
-  @impl true
-  def init(:remote_access_leases) do
-    {:ok, %{leases: %{}, device_refs: %{}}, {:continue, :restore_remote_access_leases}}
-  end
-
-  def start_link(:remote_access_leases) do
-    GenServer.start_link(__MODULE__, :remote_access_leases, name: @remote_access_leases_name)
-  end
-
-  @impl true
-  def handle_continue(:restore_remote_access_leases, state) do
-    {:noreply, restore_remote_access_leases(state)}
-  end
-
-  @impl true
-  def handle_call({:open_remote_access_lease, device_id, owner, attrs}, _from, state) do
-    case RemoteAccess.open(device_id, attrs) do
-      {:ok, {updated, lease}} ->
-        state = cache_remote_access_lease(state, lease, owner)
-        broadcast_device(:device_remote_access_changed, updated)
-        {:reply, {:ok, updated, lease.id}, state}
-
-      {:error, _} = error ->
-        {:reply, error, state}
-    end
-  end
-
-  def handle_call({:close_remote_access_device, device_id}, _from, state) do
-    case RemoteAccess.close_device(device_id) do
-      {:ok, updated} ->
-        refs = Map.get(state.device_refs, device_id, MapSet.new())
-        state = Enum.reduce(refs, state, &drop_cached_remote_access_lease(&2, &1))
-        broadcast_device(:device_remote_access_changed, updated)
-        {:reply, {:ok, updated}, state}
-
-      {:error, _} = error ->
-        {:reply, error, state}
-    end
-  end
-
-  def handle_call({:close_remote_access_lease, lease_ref}, _from, state) do
-    {reply, state} = pop_remote_access_lease(state, lease_ref)
-    {:reply, reply, state}
-  end
-
-  def handle_call({:close_remote_access_leases_for, owner}, _from, state) do
-    lease_refs =
-      state.leases
-      |> Enum.filter(fn {_lease_ref, lease} -> lease.owner == owner end)
-      |> Enum.map(fn {lease_ref, _lease} -> lease_ref end)
-
-    {device_ids, state} =
-      Enum.reduce(lease_refs, {MapSet.new(), state}, fn lease_ref, {device_ids, state} ->
-        case pop_remote_access_lease(state, lease_ref) do
-          {{:ok, device_id, _owner, _authorization}, state} ->
-            {MapSet.put(device_ids, device_id), state}
-
-          {:ok, state} ->
-            {device_ids, state}
-        end
-      end)
-
-    replies = Enum.map(device_ids, &{&1, remote_access_authorization(state, &1)})
-    {:reply, replies, state}
-  end
-
-  def handle_call({:remote_access_lease_active?, lease_ref}, _from, state) do
-    {:reply, RemoteAccess.active?(lease_ref), state}
-  end
-
-  def handle_call(:sync_remote_access_leases, _from, state) do
-    {:reply, :ok, state}
-  end
-
-  @impl true
-  def handle_info({:remote_access_lease_expired, lease_ref}, state) do
-    case pop_remote_access_lease(state, lease_ref) do
-      {{:ok, device_id, owner, authorization}, state} ->
-        notify_remote_access_owner(owner, lease_ref)
-        reconcile_remote_access_device(device_id, authorization)
-        {:noreply, state}
-
-      {:ok, state} ->
-        {:noreply, state}
-    end
-  end
-
-  def handle_info({:DOWN, monitor, :process, _pid, _reason}, state) do
-    case find_remote_access_lease_by_monitor(state, monitor) do
-      {lease_ref, %{device_id: device_id}} -> handle_remote_access_owner_down(state, lease_ref, device_id)
-      nil -> {:noreply, state}
-    end
-  end
-
-  defp handle_remote_access_owner_down(state, lease_ref, device_id) do
-    case pop_remote_access_lease(state, lease_ref) do
-      {{:ok, ^device_id, _owner, authorization}, state} ->
-        reconcile_remote_access_device(device_id, authorization)
-        {:noreply, state}
-
-      {:ok, state} ->
-        {:noreply, state}
-    end
-  end
 
   @default_pending_command_limit 50
 
@@ -1319,7 +1212,7 @@ defmodule Nixstasis.Devices do
     ensure_remote_access_leases_manager!()
 
     case GenServer.call(@remote_access_leases_name, {:close_remote_access_lease, lease_ref}) do
-      {:ok, device_id, _owner, authorization} -> reconcile_remote_access_device(device_id, authorization)
+      {:ok, device_id, _owner} -> broadcast_remote_access_change(device_id)
       :ok -> :ok
     end
   end
@@ -1334,9 +1227,7 @@ defmodule Nixstasis.Devices do
 
     @remote_access_leases_name
     |> GenServer.call({:close_remote_access_leases_for, owner})
-    |> Enum.each(fn {device_id, authorization} ->
-      reconcile_remote_access_device(device_id, authorization)
-    end)
+    |> Enum.each(&broadcast_remote_access_change/1)
 
     :ok
   end
@@ -1362,16 +1253,7 @@ defmodule Nixstasis.Devices do
   @doc """
   Expires a remote-access lease. Intended for lease timeout messages.
   """
-  def expire_remote_access_lease(lease_ref) when is_binary(lease_ref) do
-    ensure_remote_access_leases_manager!()
-
-    case GenServer.call(@remote_access_leases_name, {:close_remote_access_lease, lease_ref}) do
-      {:ok, device_id, _owner, authorization} -> reconcile_remote_access_device(device_id, authorization)
-      :ok -> :ok
-    end
-  end
-
-  def expire_remote_access_lease(_lease_ref), do: :ok
+  def expire_remote_access_lease(lease_ref), do: close_remote_access_lease(lease_ref)
 
   @doc """
   Gets a single device.
@@ -1442,6 +1324,7 @@ defmodule Nixstasis.Devices do
   @command_policy_content_type "application/vnd.nixstasis.command-policy+json;version=1"
   @inline_command_policy_payload_limit 4096
 
+  @doc "Stores a command for the next available heartbeat and returns the queued record or a write error."
   def queue_command(%Device{} = device, payload) do
     Domain.create_pending_command(%{
       device_id: device.id,
@@ -1451,30 +1334,28 @@ defmodule Nixstasis.Devices do
     })
   end
 
+  @doc "Requeues a policy, replacing only commands that have not been claimed."
   def queue_command_policy_assignment(%Nixstasis.CommandAllowlists.DevicePolicyAssignment{} = assignment) do
-    with {:ok, device} <- Domain.get_device(assignment.device_id),
-         payload <- command_policy_command_payload(assignment) do
-      replace_queued_command_policy(device, payload)
-    end
-  end
-
-  defp replace_queued_command_policy(device, payload) do
-    Repo.transaction(fn -> create_replacement_command_policy(device, payload) end)
-    |> case do
+    case Repo.transaction(fn ->
+           lock_policy_device(assignment.device_id)
+           replace_command_policy(assignment)
+         end) do
       {:ok, {command, notifications}} ->
         Ash.Notifier.notify(notifications)
         {:ok, command}
 
-      {:error, reason} ->
-        {:error, reason}
+      error ->
+        error
     end
   end
 
-  defp create_replacement_command_policy(device, payload) do
-    :ok = supersede_queued_command_policies(device.id)
+  @doc "Replaces a queued policy inside the caller's transaction. Dispatch notifications after commit."
+  def replace_command_policy(assignment) do
+    payload = command_policy_command_payload(assignment)
+    :ok = supersede_queued_command_policies(assignment.device_id)
 
     pending_command_attrs = %{
-      device_id: device.id,
+      device_id: assignment.device_id,
       command_payload: payload,
       status: :queued,
       queued_at: DateTime.utc_now()
@@ -1486,6 +1367,19 @@ defmodule Nixstasis.Devices do
     |> case do
       {:ok, command, notifications} -> {command, notifications}
       {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  @doc "Serializes revision selection and command replacement, including a device's first assignment."
+  def lock_policy_device(device_id) do
+    Device
+    |> Ash.Query.filter(id == ^device_id)
+    |> Ash.Query.select([:id])
+    |> Ash.Query.lock(:for_update)
+    |> Ash.read_one!(domain: Domain)
+    |> case do
+      nil -> Repo.rollback(:device_not_found)
+      device -> device
     end
   end
 
@@ -1537,22 +1431,20 @@ defmodule Nixstasis.Devices do
   def terminal_authorization_status(_device_id, _command_id, _session_ref),
     do: {:error, :invalid_command_id}
 
-  def command_payload_for_result(%Device{} = device, result) when is_map(result) do
-    command_id = Map.get(result, "command_id") || Map.get(result, :command_id)
-
-    case fetch_pending_command(device.id, command_id) do
-      %{command_payload: %{} = payload} -> {:ok, payload}
-      _ -> {:error, :not_found}
-    end
+  @doc "Removes only unclaimed script commands for this run. Claimed commands are already in flight."
+  def withdraw_script_commands(run_id, device_ids) do
+    Repo.delete_all(
+      from(command in PendingCommand,
+        where: command.device_id in ^device_ids and command.status == :queued,
+        where: fragment("?->>'type' IN ('run_script','install_script')", command.command_payload),
+        where: fragment("?->>'payload_ref' = ?", command.command_payload, ^run_id)
+      )
+    )
   end
 
-  def command_payload_for_result(_device, _result), do: {:error, :not_found}
-
   @doc """
-  Queues a best-effort `ssh_revoke` command so the client can drop the in-memory
-  authorization for the given terminal session. Returns `:ok` even when the
-  device is no longer reachable or the queue insert fails; terminal cleanup
-  must not block on a revoke that the client may never see.
+  Queues a best-effort terminal revocation. Cleanup continues when a device
+  is unreachable or the command cannot be queued.
   """
   def queue_terminal_revoke(%Device{} = device, session_ref)
       when is_binary(session_ref) and session_ref != "" do
@@ -1611,6 +1503,12 @@ defmodule Nixstasis.Devices do
     :ok
   end
 
+  @doc """
+  Claims one bounded batch for delivery, skipping rows locked by another transaction.
+
+  Returns the delivered commands or an empty list when none could be claimed.
+  Cancellation can withdraw queued commands only until this claim commits.
+  """
   def pop_pending_commands(%Device{} = device) do
     Repo.transaction(fn ->
       ids = claim_pending_command_ids(device.id)
@@ -1657,23 +1555,56 @@ defmodule Nixstasis.Devices do
     Enum.map(rows, fn [id] -> id end)
   end
 
-  def acknowledge_command_results(%Device{} = device, results) when is_list(results) do
-    now = DateTime.utc_now()
-    acknowledged_count = Enum.reduce(results, 0, &acknowledge_command_result(device, &1, &2, now))
+  @doc """
+  Routes results using the stored commands owned by this device.
 
-    {:ok, acknowledged_count}
+  Returns the number acknowledged. Unknown and malformed command IDs are ignored.
+  """
+  def acknowledge_command_results(%Device{} = device, results) when is_list(results) do
+    pairs =
+      for result when is_map(result) <- results,
+          {:ok, id} <- [Ecto.UUID.cast(result["command_id"] || result[:command_id])],
+          do: {id, result}
+
+    ids = Enum.map(pairs, &elem(&1, 0))
+
+    commands =
+      PendingCommand
+      |> Ash.Query.filter(device_id == ^device.id and id in ^ids)
+      |> Ash.read!(domain: Domain)
+      |> Map.new(&{&1.id, &1})
+
+    now = DateTime.utc_now()
+
+    count =
+      Enum.reduce(pairs, 0, fn {id, result}, count ->
+        case commands[id] do
+          nil ->
+            count
+
+          command ->
+            case route_result(device, command.command_payload, result) do
+              {:error, _} -> count
+              _ -> update_acknowledged_command(command, result, count, now)
+            end
+        end
+      end)
+
+    {:ok, count}
   end
 
   def acknowledge_command_results(_device, _results), do: {:error, "results must be a list"}
 
-  defp acknowledge_command_result(device, result, count, now) do
-    command_id = Map.get(result, "command_id") || Map.get(result, :command_id)
-
-    case fetch_pending_command(device.id, command_id) do
-      nil -> count
-      command -> update_acknowledged_command(command, result, count, now)
-    end
+  defp route_result(device, %{"type" => type, "payload_ref" => ref} = payload, result)
+       when type in ["run_script", "install_script"] and is_binary(ref) do
+    Nixstasis.Scripts.ingest_command_result(device, payload, result)
   end
+
+  defp route_result(_device, %{"type" => "apply_command_policy", "payload_ref" => id}, result) do
+    Nixstasis.CommandAllowlists.ingest_command_result(id, result)
+  end
+
+  defp route_result(_device, _payload, _result), do: :ok
 
   defp update_acknowledged_command(command, result, count, now) do
     status = command_result_status(result)
@@ -1714,101 +1645,6 @@ defmodule Nixstasis.Devices do
     end
   end
 
-  defp restore_remote_access_leases(state) do
-    Enum.reduce(RemoteAccess.restore(), state, fn lease, state ->
-      state = cache_remote_access_lease(state, lease, nil)
-      reconcile_remote_access_device(lease.device_id, nil)
-      state
-    end)
-  end
-
-  defp cache_remote_access_lease(state, lease, owner) do
-    state = drop_cached_remote_access_lease(state, lease.id)
-
-    cached = %{
-      device_id: lease.device_id,
-      owner: owner,
-      owner_kind: lease.owner_kind,
-      owner_id: lease.owner_id,
-      timer: schedule_remote_access_expiry(lease.id, lease.expires_at),
-      monitor: if(lease.owner_kind == "session", do: monitor_remote_access_owner(owner))
-    }
-
-    put_remote_access_lease(state, lease.id, cached)
-  end
-
-  defp put_remote_access_lease(state, lease_ref, lease) do
-    device_refs = Map.update(state.device_refs, lease.device_id, MapSet.new([lease_ref]), &MapSet.put(&1, lease_ref))
-    leases = Map.put(state.leases, lease_ref, lease)
-    %{state | leases: leases, device_refs: device_refs}
-  end
-
-  defp pop_remote_access_lease(state, lease_ref) do
-    cached = Map.get(state.leases, lease_ref)
-
-    case RemoteAccess.close(lease_ref) do
-      {:ok, {_updated, lease}} ->
-        owner = %{pid: if(cached, do: cached.owner), kind: lease.owner_kind, id: lease.owner_id}
-        state = drop_cached_remote_access_lease(state, lease_ref)
-        {{:ok, lease.device_id, owner, nil}, state}
-
-      {:ok, nil} ->
-        {:ok, drop_cached_remote_access_lease(state, lease_ref)}
-    end
-  end
-
-  defp drop_cached_remote_access_lease(state, lease_ref) do
-    case Map.pop(state.leases, lease_ref) do
-      {nil, _} ->
-        state
-
-      {%{device_id: device_id, timer: timer, monitor: monitor}, leases} ->
-        Process.cancel_timer(timer)
-        demonitor_remote_access_owner(monitor)
-        %{state | leases: leases, device_refs: delete_remote_access_device_ref(state.device_refs, device_id, lease_ref)}
-    end
-  end
-
-  defp delete_remote_access_device_ref(device_refs, device_id, lease_ref) do
-    refs =
-      device_refs
-      |> Map.get(device_id, MapSet.new())
-      |> MapSet.delete(lease_ref)
-
-    if MapSet.size(refs) == 0 do
-      Map.delete(device_refs, device_id)
-    else
-      Map.put(device_refs, device_id, refs)
-    end
-  end
-
-  defp remote_access_authorization(_state, device_id), do: RemoteAccess.selected(device_id)
-
-  defp find_remote_access_lease_by_monitor(state, monitor) do
-    Enum.find(state.leases, fn {_lease_ref, lease} -> lease.monitor == monitor end)
-  end
-
-  defp monitor_remote_access_owner(owner) when is_pid(owner), do: Process.monitor(owner)
-  defp monitor_remote_access_owner(_owner), do: nil
-
-  defp demonitor_remote_access_owner(nil), do: false
-  defp demonitor_remote_access_owner(monitor), do: Process.demonitor(monitor, [:flush])
-
-  defp notify_remote_access_owner(%{kind: "provisioning"}, lease_ref) do
-    if pid = Process.whereis(Nixstasis.Provisioning), do: send(pid, {:remote_access_lease_expired, lease_ref})
-  end
-
-  defp notify_remote_access_owner(%{pid: pid}, lease_ref) when is_pid(pid) do
-    send(pid, {:remote_access_lease_expired, lease_ref})
-  end
-
-  defp notify_remote_access_owner(_owner, _lease_ref), do: :ok
-
-  defp schedule_remote_access_expiry(lease_ref, %DateTime{} = expires_at) do
-    delay_ms = max(DateTime.diff(expires_at, DateTime.utc_now(), :millisecond), 1)
-    Process.send_after(self(), {:remote_access_lease_expired, lease_ref}, delay_ms)
-  end
-
   defp remote_access_expiry(ttl_ms) do
     DateTime.add(DateTime.utc_now(), ttl_ms, :millisecond)
   end
@@ -1822,8 +1658,11 @@ defmodule Nixstasis.Devices do
 
   defp normalize_remote_access_audit_owner(_owner), do: nil
 
-  defp reconcile_remote_access_device(device_id, _authorization) do
-    if device = Repo.get(Device, device_id), do: broadcast_device(:device_remote_access_changed, device)
+  @doc false
+  def broadcast_remote_access_change(%Device{} = device), do: broadcast_device(:device_remote_access_changed, device)
+
+  def broadcast_remote_access_change(device_id) do
+    if device = Repo.get(Device, device_id), do: broadcast_remote_access_change(device)
     :ok
   end
 
@@ -2209,15 +2048,6 @@ defmodule Nixstasis.Devices do
       last_seen_at: device.last_seen_at,
       remote_access_requested: device.remote_access_requested
     }
-  end
-
-  defp fetch_pending_command(_device_id, command_id) when is_nil(command_id) or command_id == "", do: nil
-
-  defp fetch_pending_command(device_id, command_id) do
-    case Ecto.UUID.cast(command_id) do
-      {:ok, command_id} -> read_pending_command(device_id, command_id)
-      :error -> nil
-    end
   end
 
   defp read_pending_command(device_id, command_id) do

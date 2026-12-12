@@ -293,7 +293,7 @@ defmodule Nixstasis.ScriptsTest do
 
     [command] = Devices.pop_pending_commands(device)
 
-    Scripts.ingest_command_results(device, [
+    Devices.acknowledge_command_results(device, [
       %{"command_id" => command.id, "status" => "OK", "output" => %{"status" => "passed"}}
     ])
 
@@ -515,6 +515,7 @@ defmodule Nixstasis.ScriptsTest do
     assert {:ok, cancelled} = Scripts.cancel_test_run(%{"script_permissions" => %{"can_manage" => true}}, run)
     assert cancelled.status == :failed
     assert cancelled.completed_at
+    assert Devices.pop_pending_commands(device) == []
   end
 
   test "cancel_deployment_run marks running run failed", %{device: device, draft: draft, version: version} do
@@ -524,6 +525,52 @@ defmodule Nixstasis.ScriptsTest do
     assert {:ok, cancelled} = Scripts.cancel_deployment_run(%{"script_permissions" => %{"can_manage" => true}}, run)
     assert cancelled.status == :failed
     assert cancelled.completed_at
+    assert Devices.pop_pending_commands(device) == []
+  end
+
+  test "cancelling a partial deployment preserves successes and unrelated commands", ctx do
+    session = %{"script_permissions" => %{"can_manage" => true}}
+    {:ok, other} = Devices.register_device(%{mac_address: "AA:BB:CC:DD:EE:F2", product_name: "other"})
+    {:ok, other} = Devices.approve_device(other)
+    {:ok, run} = Scripts.queue_deployment(session, ctx.draft, ctx.version, [ctx.device, other])
+    {:ok, unrelated} = Scripts.queue_test_run(session, ctx.draft, ctx.version, [other])
+    [command] = Devices.pop_pending_commands(ctx.device)
+    assert {:ok, 1} = Devices.acknowledge_command_results(ctx.device, [%{"command_id" => command.id, "status" => "OK"}])
+    assert {:ok, _} = Scripts.cancel_deployment_run(session, run)
+    assert [remaining] = Devices.pop_pending_commands(other)
+    assert remaining.command_payload["payload_ref"] == unrelated.id
+    {:ok, actions} = Domain.list_script_client_actions()
+    statuses = actions |> Enum.filter(&(&1.script_deployment_run_id == run.id)) |> Map.new(&{&1.device_id, &1.status})
+    assert statuses == %{ctx.device.id => :acknowledged, other.id => :failed}
+  end
+
+  test "a rejected action rolls back the whole deployment", ctx do
+    session = %{"script_permissions" => %{"can_manage" => true}}
+    {:ok, other} = Devices.register_device(%{mac_address: "AA:BB:CC:DD:EE:F2", product_name: "other"})
+    {:ok, other} = Devices.approve_device(other)
+
+    Nixstasis.Repo.query!("""
+    ALTER TABLE script_client_actions ADD CONSTRAINT reject_second_target
+    CHECK (device_id <> '#{other.id}'::uuid)
+    """)
+
+    Audit.subscribe()
+    assert {:error, _} = Scripts.queue_deployment(session, ctx.draft, ctx.version, [ctx.device, other])
+    assert {:ok, []} = Domain.list_script_deployment_runs()
+    assert {:ok, []} = Domain.list_script_client_actions()
+    assert Devices.pop_pending_commands(ctx.device) == []
+    assert Devices.pop_pending_commands(other) == []
+    refute_received {:script_audit, %{action: :deployment_queued}}
+  end
+
+  test "a claimed command can report late without changing the cancelled deployment", ctx do
+    session = %{"script_permissions" => %{"can_manage" => true}}
+    {:ok, run} = Scripts.queue_deployment(session, ctx.draft, ctx.version, [ctx.device])
+    [command] = Devices.pop_pending_commands(ctx.device)
+    assert {:ok, _} = Scripts.cancel_deployment_run(session, run)
+    assert {:ok, 1} = Devices.acknowledge_command_results(ctx.device, [%{"command_id" => command.id, "status" => "OK"}])
+    assert {:ok, [%{status: :failed}]} = Domain.list_script_deployment_runs()
+    assert {:ok, [%{status: :failed}]} = Domain.list_script_client_actions()
   end
 
   test "late test results do not revive canceled test run", %{device: device, draft: draft, version: version} do

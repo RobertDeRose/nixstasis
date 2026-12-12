@@ -13,7 +13,8 @@ JSON:API routes for editing scripts directly. The original plan is in the [desig
 - A deployment sends `install_script` with the fixed, rendered version (`ScriptVersion.rendered_content`).
 - Chosen devices are checked against your access on the server. If the list is empty, or includes a device you
   cannot access, nothing is created.
-- Active and failed runs can be retried or cancelled, and devices that have not checked in yet show as pending.
+- Each run queues all targets together. Cancelling an active run withdraws unclaimed commands and preserves finished
+  results. A command already claimed by a heartbeat may still run. Operators can retry failed runs.
 - Audit events name the operator. Results are credited to the device that reported them.
 
 How to use it day to day is covered in [Stary Script Workbench](../../operations/script-workbench.md).

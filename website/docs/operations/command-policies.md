@@ -3,6 +3,10 @@
 By default, a device's Stary scripts cannot run any command with `exec_cmd`. Command policies are how you allow
 specific commands on specific devices.
 
+An entry and its category links are saved together. Each assignment or revocation stores its revision, source
+records and replacement command in one transaction per device. If queueing fails, that device keeps its previous
+queued command. Other devices in the same selection can still succeed.
+
 ## Manage entries and categories
 
 Open **Scripts → Command Policies**. There are two kinds of command:

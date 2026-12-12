@@ -60,6 +60,7 @@ func (req *PollRequest) fitEnvelope() (size, keys int, ok bool) {
 	}
 	if !ok {
 		req.Telemetry = telemetry.Payload{Scripts: map[string]telemetry.Report{}, Meta: telemetry.PollMeta{Errors: []string{telemetryOmitted}}}
+		size, keys, ok = base()
 	}
 	return size, keys, ok
 }

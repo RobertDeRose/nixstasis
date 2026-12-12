@@ -109,6 +109,22 @@ func TestBoundTelemetryReservesSpaceForOmission(t *testing.T) {
 	}
 }
 
+func TestBoundTelemetryOversizedIdentity(t *testing.T) {
+	req := PollRequest{}
+	req.Telemetry.Device.Identity.MACAddress = strings.Repeat("a", maxStringBytes+1)
+	req.Telemetry.Scripts = map[string]telemetry.Report{"good": {Data: "ok"}}
+	req.boundTelemetry()
+	if req.Telemetry.Scripts["good"].Data != "ok" {
+		t.Fatal("lost a healthy report when replacing oversized device metadata")
+	}
+	if req.Telemetry.Device.Identity.MACAddress != "" {
+		t.Fatal("oversized identity survived the fallback")
+	}
+	if len(req.Telemetry.Meta.Errors) != 1 || req.Telemetry.Meta.Errors[0] != telemetryOmitted {
+		t.Fatal("expected an omission notice in place of the oversized identity")
+	}
+}
+
 func TestBoundTelemetryFullEnvelope(t *testing.T) {
 	req := PollRequest{}
 	req.Telemetry.Scripts = map[string]telemetry.Report{}
@@ -119,6 +135,9 @@ func TestBoundTelemetryFullEnvelope(t *testing.T) {
 	id.UUID = strings.Repeat("b", maxTelemetryBytes-size)
 	req.Telemetry.Scripts["extra"] = telemetry.Report{Data: "ok"}
 	req.boundTelemetry()
+	if req.Telemetry.Scripts["extra"].Data != "ok" {
+		t.Fatal("lost the report when reserving space for the omission notice")
+	}
 	body, err := json.Marshal(req)
 	if err != nil || len(body) >= maxTelemetryBytes || len(req.Telemetry.Meta.Errors) != 1 {
 		t.Fatalf("omission notice overflowed the envelope (%d bytes, %v)", len(body), err)

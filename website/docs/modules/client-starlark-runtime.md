@@ -44,7 +44,9 @@ The server accepts at most 16,384 bytes per string and 65,536 bytes for the norm
 including connection status. The client budgets for the server's encoding of numbers in exponent notation.
 It considers reports in name order and replaces oversized results with a small error report when it fits.
 When a report must be omitted, the client reserves space for a notice in the poll metadata and retains
-the earlier reports that fit. The device can still check in and receive commands.
+the earlier reports that fit. If device metadata alone exceeds the limits, the client replaces it with
+an omission notice and uses the remaining space for script reports. The device can still check in and
+receive commands.
 See [Server Monitoring](server-monitoring.md#boundaries) for nesting and collection limits.
 
 ### Builtins

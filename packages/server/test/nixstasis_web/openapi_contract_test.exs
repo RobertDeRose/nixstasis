@@ -16,10 +16,43 @@ defmodule NixstasisWeb.OpenAPIContractTest do
     openapi = YamlElixir.read_from_file!(path)
     operation = get_in(openapi, ["paths", "/api/v1/reports/{id}/results", "get"])
 
+    field = get_in(operation, ~w(responses 200 content application/json schema properties data properties fields items))
+    assert field["type"] == "object"
+    assert Map.has_key?(field["properties"], "path")
+    assert Map.has_key?(field["properties"], "alias")
     assert operation["security"] == [%{"operatorBearer" => []}]
     assert get_in(openapi, ["components", "securitySchemes", "operatorBearer", "type"]) == "http"
     assert get_in(openapi, ["components", "securitySchemes", "operatorBearer", "scheme"]) == "bearer"
     assert Map.has_key?(operation["responses"], "401")
+  end
+
+  test "device registration requires a product schema and a proof or committed replacement" do
+    spec =
+      YamlElixir.read_from_file!(Path.expand("../../../../website/docs/reference/openapi/device-api.yaml", __DIR__))
+
+    paths = spec["paths"]
+    body = get_in(paths, ["/api/v1/devices/register", "post", "requestBody", "content", "application/json", "schema"])
+    assert "schema_definition" in body["required"]
+
+    assert Enum.map(body["oneOf"], & &1["required"]) == [
+             ["registration_token"],
+             ["registration_token", "replacement_token"],
+             ["replacement_token"]
+           ]
+
+    refute Map.has_key?(body["properties"], "schema")
+  end
+
+  test "delivery responses describe each polling outcome" do
+    spec =
+      YamlElixir.read_from_file!(Path.expand("../../../../website/docs/reference/openapi/device-api.yaml", __DIR__))
+
+    responses = get_in(spec, ["paths", "/api/v1/provisioning/deliveries/{id}", "get", "responses"])
+
+    for status <- ~w(200 202 422 503) do
+      assert get_in(responses, [status, "content", "application/json", "schema", "$ref"]) ==
+               "#/components/schemas/DeliveryResponse"
+    end
   end
 
   test "generated OpenAPI includes builder contract action routes" do

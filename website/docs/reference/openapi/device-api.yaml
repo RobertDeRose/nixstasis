@@ -6,7 +6,7 @@ info:
     The routes devices use to register, send heartbeats, report command results, and fetch large command payloads,
     plus the device list for operators and the check Caddy makes before issuing a device certificate. Heartbeats,
     command results, and payload fetches send the device's token as a bearer token (the deviceBearer scheme), never
-    in the URL. Registration needs no token, because it is how a device gets one. The device list needs a signed-in
+    in the URL. Registration uses a proof in the request body. The device list needs a signed-in
     operator and only shows devices they can access. The same device actions are also available as generated routes
     under /api/json/device_runtime/devices.
 paths:
@@ -77,7 +77,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [mac_address]
+              required: [mac_address, schema_definition]
               properties:
                 mac_address:
                   type: string
@@ -105,6 +105,9 @@ paths:
                   description: Optional direct IPv4 value; when absent, registration may use metadata.ip_address.
                 registration_token:
                   type: string
+                  minLength: 43
+                  maxLength: 43
+                  pattern: '^[A-Za-z0-9_-]{43}$'
                   description: Required for initial registration and proof-bearing re-registration. Initially generate 32 cryptographically random bytes encoded as 43 unpadded base64url characters and persist them before sending. After enrollment, use the current runtime API token for a new credential rotation.
                 replacement_token:
                   type: string
@@ -112,9 +115,18 @@ paths:
                   maxLength: 43
                   pattern: '^[A-Za-z0-9_-]{43}$'
                   description: Required for an approved credential exchange. Generate a distinct random 32-byte base64url token and persist it before sending. Reuse it across retries; possession of the committed replacement recovers the same api_token until another rotation supersedes it.
-              anyOf:
-                - required: [schema_definition]
-                - required: [schema]
+              oneOf:
+                - title: Initial registration or pending retry
+                  required: [registration_token]
+                  not:
+                    required: [replacement_token]
+                - title: Approved exchange or retry with both saved values
+                  required: [registration_token, replacement_token]
+                - title: Recover an exchange already committed by the server
+                  description: Only succeeds if the supplied replacement is already the active device token.
+                  required: [replacement_token]
+                  not:
+                    required: [registration_token]
       responses:
         "201":
           description: Registration accepted
@@ -414,23 +426,47 @@ paths:
               maxLength: 33554432
       responses:
         "200":
-          description: Previously completed successful delivery returned idempotently.
+          description: The delivery succeeded, including a repeated read of the same success.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryResponse'
         "202":
-          description: Delivery accepted or still being polled.
+          description: The delivery is active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryResponse'
         "401":
           description: Operator authorization is missing or invalid.
+        "404":
+          description: Delivery or device is unavailable.
         "409":
-          description: An indeterminate delivery requires reconciliation or an explicit new attempt.
+          description: An existing attempt requires reconciliation or an explicit new attempt.
         "413":
           description: Artifact exceeds 32 MiB.
         "415":
-          description: Content-Type is not exactly application/octet-stream.
+          description: Content-Type must be application/octet-stream.
         "422":
-          description: Device, filename, artifact, or provisioning validation failed.
+          description: The delivery failed or the device, artifact or request was invalid.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/DeliveryResponse'
+                  - type: object
+                    required: [error]
+                    properties:
+                      error:
+                        type: object
         "503":
-          description: The accepted job outcome is indeterminate after the bounded polling deadline.
+          description: The delivery outcome is indeterminate. Reconcile it before starting another attempt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryResponse'
         "429":
-          description: Provisioning request rate limit exceeded.
+          description: Provisioning rate limit exceeded.
   /api/v1/provisioning/deliveries/{id}:
     get:
       security:
@@ -445,11 +481,35 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Delivery record without artifact bytes.
+          description: The delivery succeeded, including a repeated read of the same success.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryResponse'
+        "202":
+          description: The delivery is active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryResponse'
         "401":
           description: Operator authorization is missing or invalid.
         "404":
-          description: Delivery or device is not visible to the operator.
+          description: Delivery or device is unavailable.
+        "422":
+          description: The delivery failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryResponse'
+        "503":
+          description: The delivery outcome is indeterminate. Reconcile it before starting another attempt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryResponse'
+        "429":
+          description: Provisioning rate limit exceeded.
   /api/v1/provisioning/deliveries/{id}/withdraw:
     post:
       security:
@@ -465,6 +525,8 @@ paths:
       responses:
         "200":
           description: Route lease withdrawn.
+        "409":
+          description: The delivery is still active.
         "401":
           description: Operator authorization is missing or invalid.
         "404":
@@ -481,6 +543,36 @@ components:
       bearerFormat: Device token
       description: Registration-issued device token used in the Authorization header by runtime heartbeat and command operations. Query-string credentials are rejected.
   schemas:
+    DeliveryResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, device_id, attempt_id, artifact_sha256, artifact_filename, artifact_size, state, started_at]
+          properties:
+            id: {type: string, format: uuid}
+            device_id: {type: string, format: uuid}
+            attempt_id: {type: string, format: uuid}
+            artifact_sha256: {type: string}
+            artifact_filename: {type: string}
+            artifact_size: {type: integer}
+            state:
+              type: string
+              enum: [submitting, submitted, running, succeeded, failed, indeterminate]
+            job_id: {type: string}
+            job_url: {type: string}
+            job_state: {type: string}
+            current_step: {type: string}
+            events:
+              type: array
+              items: {}
+            result: {type: object}
+            error: {type: string}
+            rollback_status: {type: string}
+            started_at: {type: string, format: date-time}
+            completed_at: {type: string, format: date-time}
+            lease_withdrawn_at: {type: string, format: date-time}
     CommandRequest:
       type: object
       properties:
@@ -488,7 +580,7 @@ components:
           type: string
         type:
           type: string
-          enum: [list_scripts, install_script, remove_script, ssh_authorize, ssh_revoke]
+          enum: [list_scripts, install_script, remove_script, run_script, apply_command_policy, ssh_authorize, ssh_revoke]
           description: Dynamic SSH authorization commands use the exact versioned payload below; `ssh_revoke` removes a terminal session from the client in-memory store.
         args:
           type: array

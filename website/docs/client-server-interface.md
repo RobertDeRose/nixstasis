@@ -644,7 +644,11 @@ device restriction sees the whole fleet.
 ```json
 {
   "data": {
-    "fields": ["device_id", "temperature_c", "created_at"],
+    "fields": [
+      {"path": "device.identity.uuid", "alias": "device_id"},
+      {"path": "scripts.sensor.data.output.temperature", "alias": "temperature_c"},
+      {"path": "meta.timestamp", "alias": "created_at"}
+    ],
     "rows": [
       {
         "device_id": "550e8400-e29b-41d4-a716-446655440000",

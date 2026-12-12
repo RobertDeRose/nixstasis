@@ -71,7 +71,9 @@ defmodule NixstasisWeb.ReportResultControllerTest do
       |> trusted_viewer()
       |> get(~p"/api/v1/reports/#{report.id}/results")
 
-    rows = json_response(conn, 200)["data"]["rows"]
+    data = json_response(conn, 200)["data"]
+    assert data["fields"] == [%{"path" => "marker", "alias" => "marker"}]
+    rows = data["rows"]
     assert MapSet.new(Enum.map(rows, & &1["marker"])) == MapSet.new(["allowed", "other"])
   end
 

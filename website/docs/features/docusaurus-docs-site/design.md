@@ -5,13 +5,11 @@
 - Feature slug: `docusaurus-docs-site`
 - Design path: `website/docs/features/docusaurus-docs-site/design.md`
 - Implemented record: `website/docs/features/docusaurus-docs-site/index.md`
-- Base branch: `dev`
-- Status: delivered
 
 ## Feature Summary
 
 Replace the mdBook documentation site with Docusaurus. Content stays in `website/docs`, existing `.md` pages keep plain
-CommonMark semantics, and the four OpenAPI specifications render as browsable API reference pages.
+CommonMark semantics, and the hand-written OpenAPI specifications render as browsable API reference pages.
 
 ## User Intent
 
@@ -51,8 +49,7 @@ edit links, and an API reference section generated from the specifications. Cont
 
 - The docs plugin reads `website/docs` and serves it at the site root path for docs.
 - `markdown.format` is `detect`: `.md` files use CommonMark and `.mdx` files use MDX.
-- The sidebar mirrors the current `website/docs/SUMMARY.md` hierarchy, including the feature design and implemented feature
-  lists.
+- `website/sidebars.ts` groups the reader guides and implemented feature records.
 - Mermaid code fences render through `@docusaurus/theme-mermaid`.
 - Broken internal links fail the build.
 - OpenAPI pages are generated from the specifications at build time; generation failures fail the build.
@@ -70,11 +67,8 @@ edit links, and an API reference section generated from the specifications. Cont
 
 ## Existing Context
 
-mdBook builds `website/docs` using `docs/book.toml`, a custom `theme/index.hbs`, brand CSS in `theme/nixstasis.css`, and a
-forked `mdbook-mermaid` preprocessor with vendored Mermaid scripts and a zoom modal. `website/docs/SUMMARY.md` defines
-navigation, including marker-delimited feature lists. hk runs `mdbook build docs` and `mdbook-lint` on documentation
-changes. `.github/workflows/docs.yml` builds the book on `main` and after E2E report runs, generates the E2E results page
-with `website/scripts/prepare_e2e_results.sh`, and uploads `book/` to Pages.
+The original site used mdBook, a custom Mermaid preprocessor and a Markdown navigation file.
+Docusaurus owns content rendering, diagram support and the navigation tree.
 
 ## Proposed Design
 
@@ -118,16 +112,11 @@ The docs build needs Node from mise and network access for `npm ci`. Pages deplo
 
 ## Documentation Impact
 
-| Documentation concern      | Exact page                                            | Create or update        | Planned change                                       | Owning Beads task |
-|----------------------------|-------------------------------------------------------|-------------------------|------------------------------------------------------|-------------------|
-| Architecture               | `website/docs/repository-structure.md`                | Update                  | Describe the Docusaurus `website/` layout            | `nixstasis-pdk.5` |
-| Development                | `website/docs/development/tooling.md`                 | Update                  | Docs commands, tools, and checks                     | `nixstasis-pdk.5` |
-| Development                | `website/docs/development/feature-lifecycle.md`       | Update                  | Register pages in `sidebars.ts`                      | `nixstasis-pdk.5` |
-| Development                | `website/docs/features/_template/design.md`           | Update                  | Navigation registration wording                      | `nixstasis-pdk.5` |
-| Reference                  | `website/docs/reference/tooling.md`                   | Update                  | Files table and docs workflow                        | `nixstasis-pdk.5` |
-| Reference                  | `website/docs/reference/openapi/index.md`             | Update                  | Link the rendered API reference                      | `nixstasis-pdk.3` |
-| Navigation                 | `website/sidebars.ts`                                 | Create                  | Replace `website/docs/SUMMARY.md`                    | `nixstasis-pdk.2` |
-| Implemented Feature Record | `website/docs/features/docusaurus-docs-site/index.md` | Create during close-out | Delivered capability and deviations from this design | `nixstasis-pdk`   |
+[Repository Structure](../../repository-structure.md) describes the site layout.
+[Tooling](../../development/tooling.md) and the [tooling reference](../../development/tooling-reference.md)
+cover the build and validation tasks. The [feature lifecycle](../../development/feature-lifecycle.md)
+describes feature registration. Navigation lives in `website/sidebars.ts`. The
+[OpenAPI reference](../../reference/openapi/index.md) links the rendered specifications.
 
 ## Validation Strategy
 
@@ -136,22 +125,6 @@ The docs build needs Node from mise and network access for `npm ci`. Pages deplo
 - Light and dark themes show brand colors.
 - `mise run check` passes.
 - `actionlint` passes on the docs workflow.
-
-## Implementation Decomposition
-
-1. `nixstasis-pdk.1`: this design.
-2. `nixstasis-pdk.2`: scaffold the site, sidebar, theme, Mermaid, and search.
-3. `nixstasis-pdk.3`: OpenAPI reference pages.
-4. `nixstasis-pdk.4`: tooling, hooks, and Pages workflow.
-5. `nixstasis-pdk.5`: documentation and guidance updates.
-
-## Dependencies and Parallelism
-
-Tasks 3 and 4 depend on 2 and can proceed in either order; task 5 follows task 4.
-
-## Rollout and Migration
-
-The site switches in one merge. The Pages URL is unchanged; individual page URLs change from `*.html` to clean paths.
 
 ## Risks and Tradeoffs
 
@@ -165,31 +138,3 @@ The site switches in one merge. The Pages URL is unchanged; individual page URLs
   rendering.
 - **MDX for every page:** requires escaping braces and angle brackets across all existing prose.
 - **Moving content to `docs/docs`:** invalidates every `website/docs` reference for no reader benefit.
-
-## Open Questions
-
-None.
-
-## Deferred Decisions
-
-- Redirects from old `*.html` URLs.
-
-## Planning Record
-
-### Questions Asked and Answers
-
-- Markdown parsing: CommonMark for `.md`, MDX opt-in.
-- OpenAPI rendering: included in this migration.
-- Content location: keep `website/docs`.
-
-### Assumptions
-
-- Docusaurus 3.10 with React 19, `docusaurus-plugin-openapi-docs` 5.2, and `@easyops-cn/docusaurus-search-local` 0.55.
-
-### Design Changes During Planning
-
-None. Changes made during implementation are recorded in the [implemented record](index.md).
-
-### Source Material
-
-- `docs/book.toml`, `website/docs/SUMMARY.md`, `docs/theme/`, `.github/workflows/docs.yml`, `hk.pkl`.

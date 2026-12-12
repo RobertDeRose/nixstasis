@@ -30,7 +30,18 @@ BASE_ENV = {
 
 
 def render(template: Path, env: dict[str, str]) -> tuple[subprocess.CompletedProcess, str | None]:
-    """Run the renderer and return the process result and the rendered text, if any."""
+    """Render a template in an isolated directory.
+
+    Args:
+        template: Path to the FRPS template.
+        env: Variables to pass alongside the inherited search path.
+
+    Returns:
+        The completed process and the rendered TOML, or None for missing output.
+
+    Raises:
+        subprocess.TimeoutExpired: The renderer takes more than 30 seconds.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "frps.toml"
         result = subprocess.run(

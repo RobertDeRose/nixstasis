@@ -894,7 +894,12 @@ defmodule NixstasisWeb.LiveDashboard.E2EPage do
   defp maybe_truncate_log(content) when byte_size(content) <= @log_preview_bytes, do: content
 
   defp maybe_truncate_log(content) do
-    binary_part(content, 0, @log_preview_bytes)
+    # A byte cutoff can split the final UTF-8 code point before JSON encoding.
+    case :unicode.characters_to_binary(binary_part(content, 0, @log_preview_bytes)) do
+      {:incomplete, preview, _} -> preview
+      {:error, preview, _} -> preview
+      preview -> preview
+    end
   end
 
   defp log_hint(path) do

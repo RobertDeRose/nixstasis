@@ -110,6 +110,13 @@ scripts/e2e/run_all_suites \
   --logs-dir tmp/e2e/logs
 ```
 
+To render the suite summaries and logs as static HTML, run the shared exporter from `packages/server`.
+
+```bash
+mise x -- mix e2e.export_static --reports-dir ../client/tmp/e2e/reports \
+  --logs-dir ../client/tmp/e2e/logs --pages-dir tmp/e2e/pages
+```
+
 The default config example also includes:
 
 ```yaml

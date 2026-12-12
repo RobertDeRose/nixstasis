@@ -72,6 +72,11 @@ defmodule Nixstasis.E2E do
     Repo.all(from result in RunResult, where: result.run_id == ^run_id, order_by: [asc: result.inserted_at])
   end
 
+  @doc """
+  Validates the runner protocol, environment and journey selection before starting or reusing a run.
+
+  Returns the run or a tagged error, including the conflicting run if the environment is locked.
+  """
   def create_run(attrs) when is_map(attrs) do
     attrs = normalize_attrs(attrs)
     emit_event([:run, :create, :attempt], %{count: 1}, %{environment_label: attrs.environment_label})
@@ -171,6 +176,11 @@ defmodule Nixstasis.E2E do
     end
   end
 
+  @doc """
+  Validates a journey batch and commits its results and run status together.
+
+  Returns the updated summary or a lookup, validation or database error.
+  """
   def submit_results(run_id, results) when is_list(results) do
     with {:ok, run} <- get_run(run_id),
          :ok <- validate_results_payload(run, results) do

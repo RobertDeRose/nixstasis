@@ -1,40 +1,11 @@
 # Ash API Contract Design Notes
 
-These notes define the Ash model/action shape, compatibility boundaries, and
-retained-controller rationale for the current endpoint inventory. The builder
-contract slice was rebaselined here, and the approved device-runtime conversion
-is an additive generated route family.
-
-## Usage Rule Consultation
-
-- Read in-repo usage rules from `packages/server/deps/ash/usage-rules.md`,
-  `packages/server/deps/ash_json_api/usage-rules.md`, and
-  `packages/server/deps/ash_phoenix/usage-rules.md` after fetching server
-  dependencies.
-- Ash guidance used here: organize around domains/resources, create
-  domain-specific actions instead of generic CRUD-only behavior, put business
-  logic inside actions, use action arguments for validated inputs, and prefer
-  domain code interfaces over direct `Ash.*` calls from web modules.
-- AshJsonApi guidance used here: expose resources through the domain `json_api`
-  block and resource `json_api` definitions; JSON:API route types include `get`,
-  `index`, `post`, `patch`, and `delete` with standard JSON:API filter/sort/page
-  semantics.
-- AshPhoenix guidance is mostly UI/form-oriented for this feature. It reinforces
-  using domain code interfaces and generated helpers rather than bypassing Ash
-  through direct web-module calls.
-- The in-repo usage rules are the authoritative guidance for this design.
+The [endpoint inventory](endpoint-inventory.md) identifies the generated Ash contracts and the protocols
+served by Phoenix controllers. This page describes the actions and their wire formats.
 
 ## Ash-Backed Endpoint Model
 
-### Builder APIs (existing implementation)
-
-Existing compatibility and generated endpoints:
-
-- `GET /api/v1/builder-schemas`
-- `GET /api/v1/builder-schemas/:schema_id/versions/:schema_version/options`
-- `POST /api/v1/builder-configurations/validate`
-
-Implemented model:
+### Builder APIs
 
 - Use the existing non-persisted Ash resource
   `Nixstasis.SchemaOptions.BuilderContract` for builder option and validation
@@ -48,64 +19,21 @@ Implemented model:
   `alert` or `report`. Successful output includes the
   `SchemaOptionsResponse` fields `schema_id`, `schema_version`, `builder`,
   `options`, and `load_time_ms`; each option preserves `key`, `label`,
-  `value_type`, `order_index`, and `selectable`. The legacy `/api/v1` wrapper
-  continues to expose that exact response body, while the generated Ash JSON:API
-  route exposes the same successful payload fields and uses JSON:API error
-  documents for missing or invalid requests.
-- Add an action `:validate_builder_configuration` with required request fields
+  `value_type`, `order_index`, and `selectable`. Errors use JSON:API error documents.
+- The action `:validate_builder_configuration` requires
   `builder`, `schema_id`, `schema_version`, and `selections`. Each selection
   preserves `slot_id` and `selected_key`. Output preserves `ValidationResponse`:
   `valid`, `issues`, and `cleared_slot_ids`; each issue preserves `issue_code`,
   `message`, `slot_id`, and `blocking`.
-- Expose these through generated Ash OpenAPI, preferring Ash JSON:API route/action
-  support when it can preserve the current wire shape.
-  If Ash JSON:API cannot preserve the wire shape, use Ash-backed actions behind a
-  thin controller and keep generated schemas as canonical while documenting the
-  controller transport wrapper.
-- Preserve the existing `/api/v1` response models from `builder-api.yaml`:
-  `SchemaReference`, `SchemaOptionsResponse`, `ValidationRequest`,
-  `ValidationResponse`, and `ValidationIssue`. Generated `/api/json` routes may
-  use JSON:API transport envelopes and error documents, but must keep the domain
-  fields and status-code semantics explicit.
-- Keep authorization/access-denied behavior explicit. The generated
-  `/api/json/builder_contract/*` routes run through the JSON API permission
-  pipeline and bearer security, while the `/api/v1` wrappers retain their
-  compatibility-pipeline behavior. Document and test these as separate contracts;
-  `404`, `422`, and generated `403` semantics must remain explicit.
 
-Implementation note: the first builder slice uses
-`Nixstasis.SchemaOptions.BuilderContract` as a non-persisted generic-action
-resource. Existing `/api/v1` routes remain the compatibility transport, while
-generated Ash JSON:API routes under `/api/json/builder_contract/*` publish the
-Ash-backed action contracts in `packages/server/priv/static/openapi.yaml`. The
-generated routes are Ash generic-action RPC endpoints hosted by the Ash JSON:API
-router: successful generic-action responses use raw action payloads, and POST
-generic actions use Ash JSON:API's generated `201` success status even when the
-action validates rather than creates data. `/api/v1` remains the compatibility
-surface for clients that require the original wrapper status/body shape.
-
-The builder slice is existing implementation, not a future conversion candidate.
-Its route-specific authorization, generated/static OpenAPI evidence, wrapper
-parity, and reader-facing documentation are reconciled alongside the
-device-runtime actions.
-
-### Builder Compatibility Matrix
-
-The generated and compatibility routes intentionally expose different transport
-contracts while sharing the same Ash/domain behavior:
+The generated routes use the report-view permission. Their action fields and schemas are published in
+`packages/server/priv/static/openapi.yaml`.
 
 | Surface                                                                              | Phoenix authorization boundary                                                | Success contract             | Error/status contract                                              |
 |--------------------------------------------------------------------------------------|-------------------------------------------------------------------------------|------------------------------|--------------------------------------------------------------------|
 | `GET /api/json/builder_contract/schema_references`                                   | `JsonApiPermissions` report-view policy; bearer security in generated OpenAPI | `200`, raw JSON array        | `403` JSON:API error when permission is denied                     |
 | `GET /api/json/builder_contract/schemas/:schema_id/versions/:schema_version/options` | `JsonApiPermissions` report-view policy; bearer security in generated OpenAPI | `200`, raw options object    | `400` invalid query, `403` permission denied, `404` missing schema |
 | `POST /api/json/builder_contract/builder_configurations/validate`                    | `JsonApiPermissions` report-view policy; bearer security in generated OpenAPI | `201`, raw validation object | `400` invalid JSON:API body, `403` permission denied               |
-| `GET /api/v1/builder-schemas`                                                        | `/api/v1` `:api` pipeline and rate limiter; no JSON:API permission plug       | `200`, `{"data": [...]}`     | Legacy wrapper behavior                                            |
-| `GET /api/v1/builder-schemas/:schema_id/versions/:schema_version/options`            | `/api/v1` `:api` pipeline and rate limiter; deployment-edge auth is separate  | `200`, `{"data": ...}`       | `404` `schema_not_found`, `422` invalid request                    |
-| `POST /api/v1/builder-configurations/validate`                                       | `/api/v1` `:api` pipeline and rate limiter; deployment-edge auth is separate  | `200`, raw validation object | `422` `invalid_validation_payload`                                 |
-
-The generated contract is canonical for Ash action fields and OpenAPI. The
-`/api/v1` wrappers remain a separate compatibility surface because their JSON
-shape, status codes, and Phoenix pipeline differ.
 
 ### Device Runtime APIs
 

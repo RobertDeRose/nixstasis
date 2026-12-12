@@ -3,11 +3,9 @@
 ## Authority and Scope
 
 - Feature slug: `server-provided-frps-token`
-- Feature root: `nixstasis-5hx`
-- Lifecycle correction: `nixstasis-n01`
-- Delivery history: [index.md](index.md)
+- Feature record: [index.md](index.md)
 
-This is the current intended contract for the unreleased application. The legacy
+The legacy
 shared-token design has been replaced by signed device/lease credentials and an
 internal FRPS authorization plugin. The user approved redesigning lease identity,
 ownership, recovery, and credential binding rather than patching an in-memory map.
@@ -128,7 +126,6 @@ not claim instantaneous teardown of established FRPS connections.
 
 - `deploy/compose/README.md`
 - `website/docs/operations/secret-rotation.md`
-- `website/docs/planned-features.md`
 - `website/docs/client-server-interface.md`
 - `website/docs/data-flow.md`
 - `website/docs/modules/server-devices.md`
@@ -152,7 +149,5 @@ neither persisted nor returned projections become stale; preference reconciliati
 must roll back with its parent update.
 Client tests must distinguish lease replacement from signature-only rotation.
 
-Generate named Ash migrations/snapshots, verify `mix ash.codegen --check`, regenerate
-OpenAPI, run focused server/client tests and repository checks, and obtain an
-isolated quality/security/maintainability review before committing. Beads retains
-validation evidence; feature delivery records reconcile the accepted design.
+When changing the resource schema, generate named Ash migrations and snapshots, check them with
+`mix ash.codegen --check`, and regenerate the OpenAPI contract.

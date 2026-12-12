@@ -8,11 +8,6 @@ calls, validation errors, authorization failures, conflict or lock behavior, and
 important edge cases across bespoke `/api/v1`, `/e2e`, generated Ash `/api/json`,
 and retained hand-maintained OpenAPI surfaces.
 
-## Source Of Intent
-
-This feature is planned in `website/docs/planned-features.md` as
-`rich-api-examples`.
-
 ## Goals
 
 - Document realistic example payloads for device registration, pending approval,
@@ -127,7 +122,7 @@ feature a behavior-changing implementation feature:
 - Compare examples against controller tests and client transport tests.
 - Inspect generated `packages/server/priv/static/openapi.yaml` for Ash-backed
   examples and route naming, including `/api/json/alert_rules`.
-- Run `mdbook build docs`.
+- Run `mise run docs:build`.
 - Run OpenAPI validation for edited hand-maintained YAML files where the project
   already has a practical validation command.
 
@@ -138,7 +133,7 @@ feature a behavior-changing implementation feature:
 - Error examples cover common validation, authorization, conflict, and missing
   resource failures that consumers must handle.
 - Generated Ash examples and hand-maintained examples are clearly separated.
-- `mdbook build docs` succeeds.
+- `mise run docs:build` succeeds.
 - OpenAPI references remain linked from the Reference section.
 
 ## Risks And Tradeoffs

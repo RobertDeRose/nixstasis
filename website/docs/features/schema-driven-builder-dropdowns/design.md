@@ -99,9 +99,8 @@ identity per explicit-scope request, and all-schema or all-version report mode m
 lookup that returns one canonical definition per requested identity rather than an unbounded full-schema request per
 reference. LiveView assigns should retain the normalized option list and derive display maps/lists as needed instead of
 retaining duplicate collections.
-Missing, unreadable, conflicting, or oversized schema state fails visibly without retaining invalid saved configuration. The HTTP
-compatibility wrapper records measured lookup time; the shared domain payload does not claim a synthetic performance value.
-The shared option service also emits the measured
+Missing, unreadable, conflicting, or oversized schema state fails visibly without retaining invalid saved configuration.
+The shared option service emits the measured
 `[:nixstasis, :builder, :schema_options, :load]` event with `duration_ms` and
 result metadata for bounded performance verification; it does not place that
 measurement in the shared payload.
@@ -110,9 +109,9 @@ measurement in the shared payload.
 
 Update builder contracts in `website/docs/client-server-interface.md`, generated OpenAPI references,
 `website/docs/modules/server-monitoring.md`, `website/docs/modules/server-reporting.md`, and `website/docs/modules/server-web.md`.
-Record schema-action/OpenAPI regeneration and validation guidance in
-`website/docs/development/tooling.md`; keep `website/docs/reference/openapi/builder-api.yaml` aligned with the retained
-compatibility wrapper.
+Use `website/docs/development/tooling.md` for regeneration and validation. The builder actions under
+`/api/json/builder_contract` are defined in `packages/server/lib/nixstasis/domain.ex`. Regenerate
+`packages/server/priv/static/openapi.yaml` when their contract changes.
 
 ## Validation Strategy
 
@@ -137,16 +136,6 @@ not alter the shared `load_time_ms` payload.
 - Limitation: automated LiveView/browser checks and synthetic timings are implementation evidence, not human-usability
   evidence. A future observation must record participant/sample details, procedure, elapsed time, and limitations before
   claiming a usability result.
-
-## Implementation Decomposition
-
-Beads retains the implementation task breakdown for the option, validation, alert/report integration, and contract
-slices. Do not duplicate those historical task boundaries with parallel implementation beads.
-
-## Dependencies and Parallelism
-
-Normalization and action contract tests can proceed independently from alert and report UI tests. Performance
-measurements depend on the integrated builders.
 
 ## Risks and Tradeoffs
 

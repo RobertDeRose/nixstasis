@@ -16,13 +16,6 @@ The device runtime used by Go clients is an explicit in-scope priority because i
 is an externally consumed protocol that benefits from a discoverable,
 contract-driven API.
 
-## Source Of Intent
-
-This spec is seeded from the `ash-api-contract-unification` entry in
-`website/docs/planned-features.md`. The intended boundary is externally consumed API
-contracts that benefit from generated OpenAPI and a well-defined Ash-backed
-contract model, not UI-only routes or every internal HTTP handler.
-
 ## Goals
 
 - Inventory every externally accessed non-UI endpoint under `/api/v1`,
@@ -36,7 +29,7 @@ contract model, not UI-only routes or every internal HTTP handler.
 - Prioritize the device runtime used by Go clients, preserving its wire,
   authentication, status, and side-effect contracts.
 - Preserve existing contracts for Caddy domain approval, the current E2E harness,
-  builder compatibility wrappers, and any deliberately retained workflow.
+  and workflows that retain their own protocol.
 - Make generated OpenAPI canonical for `ash-backed` routes and keep retained
   controller contracts documented under `website/docs/reference/` with explicit
   route-specific rationale.
@@ -60,7 +53,7 @@ contract model, not UI-only routes or every internal HTTP handler.
 ## Current Behavior
 
 - The builder generic-action resource and generated `/api/json/builder_contract/*`
-  routes already exist, alongside `/api/v1` compatibility wrappers.
+  routes handle schema lookups and validation.
 - Existing operator/developer Ash resource groups are exposed through `/api/json`
   and the generated `packages/server/priv/static/openapi.yaml` artifact. The six
   script-workbench persistence resources remain Ash-owned but are domain-only;
@@ -83,7 +76,7 @@ In scope:
 
 - A complete inventory of externally accessed non-UI routes and their consumers.
 - Reconciliation of the already-delivered builder Ash routes, generated artifact,
-  compatibility wrappers, authentication behavior, and documentation.
+  authentication behavior, and documentation.
 - Device runtime API resources/actions and generated contract coverage, preserving
   the Go client's existing wire and authentication behavior through compatibility
   wrappers or an explicitly versioned client migration.
@@ -124,8 +117,7 @@ Classify each endpoint into exactly one bucket before implementation:
 Initial classifications:
 
 - Existing externally consumed `/api/json` resource groups and the builder
-  generic-action routes are `ash-backed`; the builder `/api/v1` endpoints remain
-  retained compatibility wrappers. Script-workbench persistence resources are
+  generic-action routes are `ash-backed`. Script-workbench persistence resources are
   `ui-only` domain resources: they remain Ash-owned, but their generic JSON:API
   routes and generated OpenAPI paths are intentionally absent because no external
   consumer exists and generic CRUD would bypass workflow boundaries.
@@ -158,8 +150,7 @@ Initial classifications:
   idempotency behavior, and result submission contracts; this feature does not
   convert or redesign them.
 - Builder API validation and schema lookup behavior must preserve existing error
-  classes and response shapes. Generated `/api/json` authorization and legacy
-  `/api/v1` wrapper authorization must be documented separately.
+  classes and response shapes. The generated actions use the report-view permission.
 - Deferred report preview behavior must remain unchanged until a future external
   report/export contract is approved.
 - Auth and authorization semantics for device bearer tokens, bearer-protected Ash
@@ -168,76 +159,18 @@ Initial classifications:
 
 ## Implementation Approach
 
-1. Inventory routes from `packages/server/lib/nixstasis_web/router.ex` and map
-   them to controllers, Ash resources/actions, consumers, generated OpenAPI paths,
-   and reference docs. Include existing generated resource families and explicitly
-   disposition Ash-owned domain resources whose generic routes are not supported,
-   not only routes changed by this feature.
-2. Rebaseline the already-delivered builder Ash routes and their `/api/v1`
-   compatibility wrappers. Resolve generated-route authentication, wire-shape,
-   status, and OpenAPI artifact evidence before adding another conversion.
-3. Convert the device runtime one coherent group at a time. The approved target
-   is `/api/json/device_runtime/devices`: an operator-gated filtered list, a public
-   registration action, and bearer-token-gated heartbeat/command actions. Define the
-   Ash actions, device-runtime permission plug, route-level OpenAPI security, and
-   orchestration boundary first; preserve the existing device-authenticated
-   `/api/v1` compatibility transport while generated coverage and Go-client tests
-   are added.
-4. Generate or refresh OpenAPI from Ash after each converted API group and verify
-   that the served runtime specification and committed static artifact agree.
-5. Remove duplicate hand-maintained OpenAPI sections only when generated OpenAPI
-   covers the same external contract completely; retain wrapper-specific docs when
-   the compatibility shape differs.
-6. For retained controllers, document why the protocol remains outside Ash and
-   keep its current contract under `website/docs/reference/`. For deferred contracts,
-   record the future decision boundary without changing runtime behavior.
-7. Reconcile docs and tests before marking the feature complete. Report export and
-   E2E-contract redesign remain separate follow-up decisions.
-8. Before designing Ash route changes, consult the in-repo Ash, Ash JSON:API, and
-   Ash Phoenix usage rules under `packages/server/deps/*/usage-rules.md` so
-   generated route/schema work follows dependency guidance.
+Builder actions use the generated Ash API. The device runtime also exposes the JSON format used
+by installed clients. Both transports call the same domain operations. Compare the request body,
+authorization, errors, status codes and persisted effects when changing either transport.
+The [endpoint inventory](endpoint-inventory.md) identifies each route and its contract owner.
 
-## Docs And Pages Likely Affected
+## Contract ownership
 
-- `website/docs/client-server-interface.md`
-- `website/docs/reference/openapi/`
-- `website/docs/modules/server-web.md`
-- `website/docs/modules/server-devices.md`
-- `website/docs/modules/server-e2e.md`
-- `website/docs/modules/server-reporting.md`
-- `website/docs/modules/deployment-compose.md`
-- `website/docs/runtime-boundaries.md`
-- `website/docs/planned-features.md`
-- `packages/server/priv/static/openapi.yaml`
-
-Existing bespoke OpenAPI files that must be reconciled:
-
-- `website/docs/reference/openapi/device-api.yaml`
-- `website/docs/reference/openapi/builder-api.yaml`
-- `website/docs/reference/openapi/report-api.yaml`
-- `website/docs/reference/openapi/e2e-api.yaml`
-- `website/docs/reference/openapi/index.md`
-- `website/docs/reference/contracts.md`
-
-## Code Areas Likely Affected
-
-- `packages/server/lib/nixstasis_web/router.ex`
-- `packages/server/lib/nixstasis_web/controllers/device_controller.ex`
-- `packages/server/lib/nixstasis_web/controllers/heartbeat_controller.ex`
-- `packages/server/lib/nixstasis_web/controllers/device_command_controller.ex`
-- `packages/server/lib/nixstasis_web/controllers/e2e_run_controller.ex`
-- `packages/server/lib/nixstasis_web/controllers/e2e_run_result_controller.ex`
-- `packages/server/lib/nixstasis_web/controllers/builder_schema_controller.ex`
-- `packages/server/lib/nixstasis_web/controllers/builder_config_validation_controller.ex`
-- `packages/server/lib/nixstasis_web/controllers/tls_controller.ex`
-- `packages/server/lib/nixstasis/domain.ex`
-- `packages/server/lib/nixstasis/devices/`
-- `packages/server/lib/nixstasis/monitoring.ex`
-- Ash resources and actions under `packages/server/lib/nixstasis/`
-- `packages/client/internal/transport/`
-- Server controller, domain, OpenAPI, and compatibility tests under
-  `packages/server/test/`
-- Go transport and runtime contract tests under `packages/client/`
+- `packages/server/lib/nixstasis/domain.ex` declares the generated routes.
+- `packages/server/priv/static/openapi.yaml` describes the generated actions, including builder and device runtime.
+- `website/docs/reference/openapi/index.md` identifies the source for each API.
+- `website/docs/client-server-interface.md` covers request examples and device workflows.
+- `website/docs/development/e2e/server.md` describes the E2E service and its retained protocol.
 
 ## Validation
 
@@ -258,23 +191,9 @@ Existing bespoke OpenAPI files that must be reconciled:
 - Ash/Ash JSON:API usage rules are consulted before implementing route/schema
   changes.
 - `mix precommit` passes in `packages/server` after server changes.
-- `mdbook build docs` passes after reference docs are reconciled.
+- `mise run docs:build` passes after reference docs are reconciled.
 - A final search confirms retained hand-maintained OpenAPI sections have explicit
   rationale and converted sections are not duplicated.
-
-## Reconciliation Bookends
-
-- Before implementation, confirm this feature worktree is current with `dev` and
-  re-read `website/docs/reference/openapi/index.md`, `website/docs/reference/contracts.md`,
-  and `website/docs/client-server-interface.md` so the endpoint inventory starts from
-  current contract docs.
-- Before converting an endpoint group, capture the current generated OpenAPI and
-  relevant bespoke OpenAPI snippets so response schema changes are reviewable.
-- After each endpoint group conversion, update generated OpenAPI, tests, and docs
-  in the same unit of work.
-- Before completion, search for every converted route path across `website/docs/`,
-  `packages/server/priv/static/openapi.yaml`, and `website/docs/reference/openapi/` to
-  ensure the final docs identify exactly one canonical contract source.
 
 ## Risks And Tradeoffs
 
@@ -391,28 +310,6 @@ For each migrated group, diff generated OpenAPI and run focused Ash/domain,
 controller, authorization, Go transport, compatibility, and documentation checks.
 The device runtime must pass server and Go-client contract tests before its
 compatibility wrapper or canonical generated route is considered complete.
-
-## Implementation Decomposition
-
-1. Reconcile the existing builder slice, route inventory, auth matrix, and generated
-   OpenAPI artifact.
-2. Define the device runtime Ash action/resource and orchestration boundary using
-   `:list_runtime_devices`, `:register_runtime_device`, `:heartbeat`,
-   `:acknowledge_command_results`, and `:fetch_command_payload`, with explicit
-   route-level `deviceBearer` security and the existing JSON:API permission
-   pipeline dispatch.
-3. Migrate device registration, heartbeat, command result, and payload contracts in
-   bounded groups while preserving the existing client transport and observed
-   replay/malformed-input behavior.
-4. Regenerate OpenAPI, test server/Go compatibility, and reconcile docs after each
-   group.
-5. Keep Caddy/E2E/diagnostics retained and report export deferred.
-
-## Dependencies and Parallelism
-
-Inventory and documentation reconciliation can proceed after shared authentication
-and error-shape rules are fixed. Device endpoint groups may be reviewed separately,
-but generated OpenAPI, compatibility wrappers, and Go tests follow each group.
 
 ## Rejected Alternatives
 

@@ -22,7 +22,10 @@ The shared post-install hook preserves existing configuration. When `systemctl` 
 
 ## Differences from the design
 
-Release tooling was brought together under mise, with GoReleaser still building the artifacts.
+- GoReleaser builds the artifacts through mise.
+- The installer always preserves an existing configuration. It has no `--force-config` option.
+- Verification checks the archive contents and executable bits. It does not validate a file manifest.
+- The client and gateway builds use the version and checksums in `prod.env`.
 
 ## Not included
 

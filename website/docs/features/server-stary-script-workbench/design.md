@@ -11,7 +11,7 @@
 - Implementation repository: `nixstasis`
 - Implementation path: repository root (`packages/server` and `packages/client`)
 
-## Specification Reconciliation
+## Runtime Responsibilities
 
 - The server validator provides bounded front-matter, schema-shape, and
   conservative structural preflight; the Go client remains authoritative for
@@ -20,9 +20,8 @@
   LiveView's filtered device list.
 - Audit events carry trusted actor identity for operator actions; device result
   ingestion remains device-authenticated and separately attributable.
-- Inline `run_script` payloads remain the compatibility baseline. Deferred
-  `run_script` hydration is handled in the Go poll loop and is covered by
-  compatibility tests.
+- Inline `run_script` payloads remain the compatibility baseline. The Go command handler fetches
+  deferred payloads for both the poll loop and runtime journeys.
 - `ScriptVersion.rendered_content` is the immutable artifact boundary; validation
   runs must reference the version that produced the artifact and duplicate or
   failed validation paths must be deterministic.
@@ -298,17 +297,17 @@ collection policy, while the in-process PubSub event is not durable.
 
 ## User-Facing Documentation Impact
 
-| Documentation concern      | Exact page                                                     | Create or update        | Planned change                                                                                                                     |
-|----------------------------|----------------------------------------------------------------|-------------------------|------------------------------------------------------------------------------------------------------------------------------------|
-| Development / operations   | `website/docs/operations/script-workbench.md`                  | Create                  | Document authoring, validation, target authorization, audit, rollout, retries, cancellation, and failure handling.                 |
-| Architecture               | `website/docs/modules/server-scripts.md`                       | Create                  | Document Phoenix authoring/orchestration, Ash persistence, command delivery, and the client execution boundary.                    |
-| Architecture               | `website/docs/architecture.md`                                 | Update                  | Add the server authoring/client execution boundary and script-workbench flow.                                                      |
-| Reference                  | `website/docs/client-server-interface.md`                      | Update                  | Document `run_script`, inline/deferred payloads, result envelopes, and retained `/api/v1` behavior when the contract is finalized. |
-| Reference                  | `website/docs/reference/contracts.md`                          | Update                  | Link the durable script command boundary and state that internal Ash records have no generic JSON:API routes.                      |
-| Reference                  | `website/docs/modules/client-command-handler.md`               | Update                  | Add `run_script`, test-only execution, deferred hydration, and failure behavior.                                                   |
-| Architecture               | `website/docs/modules/client-starlark-runtime.md`              | Update                  | Clarify that server-managed tests still use the Go runtime and preserve local safeguards.                                          |
-| Navigation                 | `website/docs/SUMMARY.md`                                      | Update                  | Register both new reader-facing pages and the implemented feature record.                                                          |
-| Implemented feature record | `website/docs/features/server-stary-script-workbench/index.md` | Create during close-out | Preserve delivered behavior, evidence, decisions, limitations, and audit history.                                                  |
+| Documentation concern      | Exact page                                                     | Create or update  | Planned change                                                                                                                     |
+|----------------------------|----------------------------------------------------------------|-------------------|------------------------------------------------------------------------------------------------------------------------------------|
+| Development / operations   | `website/docs/operations/script-workbench.md`                  | Create            | Document authoring, validation, target authorization, audit, rollout, retries, cancellation, and failure handling.                 |
+| Architecture               | `website/docs/modules/server-scripts.md`                       | Create            | Document Phoenix authoring/orchestration, Ash persistence, command delivery, and the client execution boundary.                    |
+| Architecture               | `website/docs/architecture.md`                                 | Update            | Add the server authoring/client execution boundary and script-workbench flow.                                                      |
+| Reference                  | `website/docs/client-server-interface.md`                      | Update            | Document `run_script`, inline/deferred payloads, result envelopes, and retained `/api/v1` behavior when the contract is finalized. |
+| Reference                  | `website/docs/reference/contracts.md`                          | Update            | Link the durable script command boundary and state that internal Ash records have no generic JSON:API routes.                      |
+| Reference                  | `website/docs/modules/client-command-handler.md`               | Update            | Add `run_script`, test-only execution, deferred hydration, and failure behavior.                                                   |
+| Architecture               | `website/docs/modules/client-starlark-runtime.md`              | Update            | Clarify that server-managed tests still use the Go runtime and preserve local safeguards.                                          |
+| Navigation                 | `website/sidebars.ts`                                          | Update            | Register both new reader-facing pages and the implemented feature record.                                                          |
+| Implemented feature record | `website/docs/features/server-stary-script-workbench/index.md` | Describe behavior | Preserve delivered behavior, evidence, decisions, limitations, and audit history.                                                  |
 
 ## Validation
 
@@ -329,13 +328,12 @@ collection policy, while the in-process PubSub event is not durable.
 
 ## Implementation Notes
 
-### Starlark Validation Deferred
+### Starlark Validation
 
 The current server validator performs front-matter, schema-shape, and
 conservative structural preflight. It is intentionally not a complete Elixir
-Starlark parser and does not replace the Go runtime. A packaged, supervised
-Starlark parser/helper remains deferred; until then, the client performs final
-parse, schema, output, builtin, timeout, and execution enforcement.
+Starlark parser and does not replace the Go runtime. The client performs final parsing and enforces schema,
+output, builtin, timeout and execution limits.
 
 ### Render Value Encoding
 
@@ -426,27 +424,6 @@ this internal design page for usage or operations guidance.
 
 Run server resource, state transition, authorization, LiveView, validator, PubSub, and audit tests; run client command
 and runtime tests; finish with a Compose browser smoke test and documentation validation.
-
-## Implementation Decomposition
-
-The implementation decomposes into bounded, independently testable slices:
-
-- Device-scoped authorization at the script context boundary.
-- Trusted actor identity and the audit sink/retention boundary.
-- Deferred `run_script` payload delivery and compatibility tests.
-- Immutable artifact rendering, validation-run/version relationships, duplicate-version behavior, and failed-validation
-  records.
-
-Earlier slices cover persistence, editor UI, baseline validation, immutable versions, inline test/deployment dispatch,
-result display, retry, cancellation, and live refresh.
-
-## Dependencies and Parallelism
-
-All implementation children depended on specification reconciliation. Target
-authorization and audit identity were server-context work; deferred payloads
-spanned server transport and the Go command handler; artifact/validation
-alignment was server-domain work. They can proceed in parallel after specification
-reconciliation.
 
 ## Risks and Tradeoffs
 

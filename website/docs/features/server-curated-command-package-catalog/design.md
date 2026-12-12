@@ -147,18 +147,18 @@ Introduce a catalog layer above the existing command allowlist runtime contract.
 
 ## Documentation Impact
 
-| Documentation concern      | Exact page                                                              | Create or update        | Planned change                                                                                                   |
-|----------------------------|-------------------------------------------------------------------------|-------------------------|------------------------------------------------------------------------------------------------------------------|
-| Architecture               | `website/docs/data-flow.md`                                             | Update                  | Document heartbeat inventory and catalog-backed policy resolution flow.                                          |
-| Architecture               | `website/docs/modules/server-domain.md`                                 | Update                  | Add catalog resources, inventory snapshots, and resolver statuses.                                               |
-| Architecture               | `website/docs/modules/client-starlark-runtime.md`                       | Update                  | Clarify unchanged absolute-path enforcement after catalog resolution.                                            |
-| Usage / Operations         | `website/docs/operations/command-policies.md`                           | Update                  | Explain catalog command selection, compatibility warnings, missing-package guidance, and manual-entry fallback.  |
-| Reference                  | `website/docs/client-server-interface.md`                               | Update                  | Define `command_inventory_probe` and `command_inventory` heartbeat shapes and inventory error/fallback behavior. |
-| Reference                  | `website/docs/modules/client-transport.md`                              | Update                  | Document Go transport request/response fields for inventory probes and inventory evidence.                       |
-| Reference                  | `website/docs/reference/contracts.md`                                   | Update                  | Define catalog-backed command policy resolver and compatibility statuses.                                        |
-| Development                | `website/docs/development/tooling.md`                                   | Update                  | Record focused validation commands for client inventory, server catalog, UI, and E2E coverage.                   |
-| Navigation                 | `website/docs/SUMMARY.md`                                               | Update                  | Register this feature design.                                                                                    |
-| Implemented Feature Record | `website/docs/features/server-curated-command-package-catalog/index.md` | Create during close-out | Preserve delivery and audit history.                                                                             |
+| Documentation concern      | Exact page                                                              | Create or update  | Planned change                                                                                                   |
+|----------------------------|-------------------------------------------------------------------------|-------------------|------------------------------------------------------------------------------------------------------------------|
+| Architecture               | `website/docs/data-flow.md`                                             | Update            | Document heartbeat inventory and catalog-backed policy resolution flow.                                          |
+| Architecture               | `website/docs/modules/server-domain.md`                                 | Update            | Add catalog resources, inventory snapshots, and resolver statuses.                                               |
+| Architecture               | `website/docs/modules/client-starlark-runtime.md`                       | Update            | Clarify unchanged absolute-path enforcement after catalog resolution.                                            |
+| Usage / Operations         | `website/docs/operations/command-policies.md`                           | Update            | Explain catalog command selection, compatibility warnings, missing-package guidance, and manual-entry fallback.  |
+| Reference                  | `website/docs/client-server-interface.md`                               | Update            | Define `command_inventory_probe` and `command_inventory` heartbeat shapes and inventory error/fallback behavior. |
+| Reference                  | `website/docs/modules/client-transport.md`                              | Update            | Document Go transport request/response fields for inventory probes and inventory evidence.                       |
+| Reference                  | `website/docs/reference/contracts.md`                                   | Update            | Define catalog-backed command policy resolver and compatibility statuses.                                        |
+| Development                | `website/docs/development/tooling.md`                                   | Update            | Record focused validation commands for client inventory, server catalog, UI, and E2E coverage.                   |
+| Navigation                 | `website/sidebars.ts`                                                   | Update            | Register this feature design.                                                                                    |
+| Implemented Feature Record | `website/docs/features/server-curated-command-package-catalog/index.md` | Describe behavior | Preserve delivery and audit history.                                                                             |
 
 ## Validation Strategy
 
@@ -167,24 +167,8 @@ Introduce a catalog layer above the existing command allowlist runtime contract.
 - LiveView tests for catalog search, category selection, compatibility preview, permission scoping, and manual-entry fallback.
 - Command policy tests proving catalog selections queue the existing absolute-path `apply_command_policy` payload.
 - End-to-end test that assigns a catalog-backed `df` command, observes allowed `exec_cmd`, revokes it, and observes denial.
-- Documentation validation with `mdbook build docs`.
+- Documentation validation with `mise run docs:build`.
 - Ash validation with `mix ash.codegen --check` when Ash resources change.
-
-## Implementation Decomposition
-
-- Client inventory collection and heartbeat reporting.
-- Server catalog resources, inventory storage, and compatibility resolver.
-- Command Policies LiveView catalog selection and compatibility preview.
-- Catalog-backed assignment delivery through existing absolute-path policy payloads.
-- Integration/E2E validation and development documentation.
-
-## Dependencies and Parallelism
-
-- All implementation slices depend on specification reconciliation.
-- Client inventory and server catalog can proceed in parallel.
-- Policy UI depends on server catalog resolver APIs.
-- Policy delivery depends on client inventory and server catalog.
-- End-to-end validation depends on UI and delivery integration.
 
 ## Rollout and Migration
 
@@ -216,33 +200,3 @@ None blocking implementation.
 - Package installation workflow: deferred until there is explicit operator demand and a separate audited install/revert design.
 - Argument-level policy: deferred until the Stary runtime has a concrete argument-policy contract.
 - Nested catalog categories or inheritance: deferred; v1 categories are direct catalog groupings only.
-
-## Planning Record
-
-### Questions Asked and Answers
-
-- No user question was required during roadmap-only promotion; the legacy roadmap entry and completed command-policy design supplied the implementation contract.
-
-### Assumptions
-
-- The implementation repository is this `nixstasis` repository because all referenced client, server, and documentation paths are local.
-- Heartbeat inventory is acceptable because it reuses existing authenticated device runtime traffic and does not authorize policy by itself.
-
-### Design Changes During Planning
-
-- Chose heartbeat as the sole v1 inventory reporting channel.
-- Made package installation explicitly deferred and non-side-effecting.
-- Required catalog-backed delivery to preserve the existing absolute-path `apply_command_policy` contract.
-
-### Source Material
-
-- `website/docs/planned-features.md`
-- `website/docs/features/server-command-allowlist-management/design.md`
-- `website/docs/features/server-command-allowlist-management/index.md`
-- `website/docs/features/starlark-script-system/index.md`
-- `website/docs/operations/command-policies.md`
-- `website/docs/client-server-interface.md`
-- `website/docs/data-flow.md`
-- `website/docs/modules/client-starlark-runtime.md`
-- `website/docs/modules/server-domain.md`
-- `website/docs/modules/server-web.md`

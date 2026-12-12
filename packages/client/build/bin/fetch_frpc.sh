@@ -2,12 +2,9 @@
 
 set -euo pipefail
 
-# https://github.com/fatedier/frp/releases/download/v0.68.1/frp_0.68.1_linux_arm64.tar.gz
-# Inputs
-ARCH="$1"
-REPO="fatedier/frp"                                # GitHub repository
-DOWNLOAD_VERSION="${FRP_VERSION:-0.68.1}"
-OUTPUT_DIR="${OUTPUT_DIR:-dist/frp}" # Directory to save the binary
+ARCH="${1:?expected amd64 or arm64}"
+REPO="fatedier/frp"
+OUTPUT_DIR="${OUTPUT_DIR:-dist/frp}"
 TMP_DIR="${OUTPUT_DIR}/.${ARCH}"
 CACHE_DIR="${FRP_CACHE_DIR:-build/tools/frp}"
 
@@ -30,13 +27,23 @@ sha256_file() {
   fail "sha256sum or shasum is required"
 }
 
-expected_sha256() {
-  case "$ARCH" in
-    amd64) echo "${FRP_LINUX_AMD64_SHA256:-4a4e88987d39561e1b3b3b23d0ede48a457eebf76a87231999957e870f5f02b6}" ;;
-    arm64) echo "${FRP_LINUX_ARM64_SHA256:-e7ad15b0cfe4cf0125df4217778b66cb4426179270967b59900ecb2362d8cd01}" ;;
-    *) fail "unsupported frpc architecture: $ARCH" ;;
-  esac
-}
+# Release builds share FRPS's pins. The simulator build context contains only
+# packages/client, so Compose passes the same three values as build arguments.
+pins="$(dirname "$0")/../../../../prod.env"
+if [[ -f "$pins" ]]; then
+  while IFS='=' read -r key value; do
+    case "$key" in
+      FRP_VERSION|FRP_LINUX_AMD64_SHA256|FRP_LINUX_ARM64_SHA256) printf -v "$key" '%s' "$value" ;;
+    esac
+  done < "$pins"
+fi
+
+DOWNLOAD_VERSION="${FRP_VERSION:?missing FRP_VERSION}"
+case "$ARCH" in
+  amd64) expected_sha256="${FRP_LINUX_AMD64_SHA256:?missing amd64 FRP digest}" ;;
+  arm64) expected_sha256="${FRP_LINUX_ARM64_SHA256:?missing arm64 FRP digest}" ;;
+  *) fail "unsupported frpc architecture: $ARCH" ;;
+esac
 
 for tool in curl tar; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"
@@ -74,7 +81,6 @@ rm -rf "$TMP_DIR"
 mkdir -p "$OUTPUT_DIR" "$TMP_DIR" "$CACHE_DIR"
 trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
 
-expected_sha256=$(expected_sha256)
 ensure_verified_archive "$ARCHIVE_PATH" "$expected_sha256"
 
 tar zxvf "$ARCHIVE_PATH" -C "${TMP_DIR}" --strip-components=1 "frp_${DOWNLOAD_VERSION}_linux_${ARCH}/frpc"

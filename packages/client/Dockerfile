@@ -10,7 +10,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -o /nixstasis ./cmd/nixstasis
 
 # Fetch frpc through the same checksum-verified path used by native releases.
-ARG FRP_VERSION=0.68.1
+ARG FRP_VERSION
 ARG FRP_LINUX_AMD64_SHA256
 ARG FRP_LINUX_ARM64_SHA256
 ARG TARGETARCH

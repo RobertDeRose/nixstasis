@@ -27,8 +27,9 @@ The packages install:
 If the device has no `/etc/nixstasis/config.yaml` yet, the package creates one from
 `/usr/share/nixstasis/config.example.yaml`. An existing config is left alone.
 
-After installing, the package enables the registration and polling services. If systemd is running, it starts them
-straight away.
+The packages and the self-extracting installer share a post-install hook. When `systemctl` is available, the
+hook enables `nixstasis-registration.service` and `nixstasis-poll.path`. On a running systemd host it also starts
+both units immediately. The path unit triggers polling when the device identity is available.
 
 ### Self-extracting `.run` installer
 
@@ -45,8 +46,7 @@ It installs the same files as the packages: `/usr/bin/nixstasis`, `/usr/libexec/
 `/usr/share/nixstasis/*`, the systemd unit files, and `/etc/nixstasis/config.yaml` on a first install.
 
 On an upgrade, it replaces the binaries, the unit files, and the FRP template at `/usr/share/nixstasis/frpc.toml`. It
-keeps your existing `/etc/nixstasis/config.yaml` unless you use the force-config option described in the client
-package README.
+keeps your existing `/etc/nixstasis/config.yaml`. Compare it with the supplied example before starting a new release.
 
 To look inside an installer without installing anything:
 

@@ -1,13 +1,13 @@
 # Self-Extracting Installer
 
 Client releases include a `.run` installer for each architecture, for systemd Linux hosts that don't use deb or rpm
-packages. Each one carries the client, a matching `frpc`, configuration templates, systemd units, the installer
-script, and a manifest with checksums. The original plan is in the [design record](design.md).
+packages. Each one carries the client, a matching `frpc`, configuration templates, systemd units and the
+installer script. The original plan is in the [design record](design.md).
 
 ## What changed for users
 
 Run the downloaded installer with `sh`. It installs into the standard Linux locations, and keeps your existing
-`/etc/nixstasis/config.yaml` unless you ask it to replace it. You can also unpack it without running anything, to look
+`/etc/nixstasis/config.yaml`. You can also unpack it without running anything, to look
 inside. Step-by-step instructions are in [Client Installation](../../operations/client-installation.md).
 
 ## How it fits in
@@ -17,8 +17,8 @@ deb, rpm, and tar packages, not instead of them, and installs the same systemd l
 
 ## Running it
 
-Upgrading replaces the client's binaries, templates, and units, and keeps your configuration. The installer does not
-enable services for you.
+The shared post-install hook preserves existing configuration. When `systemctl` is present it enables
+`nixstasis-registration.service` and `nixstasis-poll.path`, starting both immediately on a running systemd host.
 
 ## Differences from the design
 
@@ -27,13 +27,12 @@ Release tooling was brought together under mise, with GoReleaser still building 
 ## Not included
 
 - Installers are not signed, and there is no uninstall command.
-- The installer does not replace the native packages or start services automatically.
 - It is for Linux only, not macOS or Windows.
 
 ## Tests
 
 - `packages/client/build/bin/verify_artifacts.sh` with `VERIFY_INSTALLERS=true` unpacks each `.run` file without
-  running it, and checks the required files, their permissions, and the manifest.
+  running it, and checks the required files and the executable bits on the client and `frpc`.
 - `.github/workflows/release_client.yml` runs that check before uploading release artifacts.
 
 ## Related pages

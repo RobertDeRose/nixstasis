@@ -51,25 +51,15 @@ See `AGENTS.md` for contribution rules and `website/docs/development/releasing.m
 - Client: [`packages/client/README.md`](packages/client/README.md)
 - Server: [`packages/server/README.md`](packages/server/README.md)
 
-## Deployment status
+## Deployment
 
-- Supported server deployment path: `deploy/compose`
-- Supported client release path: GoReleaser from `packages/client`
-- Abandoned server package deployment assets are not part of the supported
-  release path for this migration.
+The server runs through [Compose](deploy/compose/README.md). Build client releases with GoReleaser
+from `packages/client`.
 
-## Client release status
+## Client releases
 
-Build client snapshot artifacts from `packages/client` with the tracked
-production version pins:
-
-```bash
-grep -E '^(FRP_VERSION|CADDY_VERSION|POSTGRES_VERSION)=' prod.env
-goreleaser release --snapshot --clean
-./build/bin/verify_artifacts.sh
-```
-
-The supported client artifacts install `nixstasis` to `/usr/bin/nixstasis` and the bundled `frpc` runtime to `/usr/libexec/nixstasis/frpc`.
+Follow the [client snapshot and verification steps](packages/client/README.md#packaging-and-installation).
+Native packages and the server gateway share the FRP version and archive checksums in `prod.env`.
 
 ## E2E Tests (Client ↔ Server)
 
@@ -185,7 +175,7 @@ Run command:
 
 ```bash
 cd packages/client
-scripts/e2e/run --suite runtime_step_labels --journey step_labels --env local --trigger manual --protocol-version 1
+scripts/e2e/run --suite runtime_step_labels --journey runtime_step_labels --env local --trigger manual --protocol-version 1
 ```
 
 Files that make up this example journey:
@@ -321,13 +311,6 @@ flowchart TB
     style Device fill:#F3E5F5,stroke:#4A148C,stroke-width:4px,color:#000
 ``` -->
 
-## Status Snapshot
-
-- **Client rewrite (Go)**: Core functionality is implemented, including registration, heartbeat polling, command polling,
-  FRP config rendering, script execution guardrails, and native packaging.
-- **Server rewrite (Elixir/Phoenix)**: Core monitoring, dashboard, device management, reporting, E2E control APIs, and
-  Compose-based deployment are implemented. The server uses Phoenix, Ash, and Ecto migrations.
-
 ## FRP (Fast Reverse Proxy)
 
 This service has two components:
@@ -343,10 +326,9 @@ This repo includes a fully deployable configuration for the server designed for 
 connect to the device via a terminal using `ssh` if for some reason the Web UI becomes unreachable due to a
 configuration issue.
 
-The nixstasis client includes a configuration file as well, that uses environment variables to provide a template. When
-the Nixstasis client starts the `frpc` program, it provides the required values to ensure that each device gets a unique
-subdomain. The current pattern for subdomains is `atom-${MAC_ADDRESS}` where the MAC Address is lowercased with the `:`
-stripped. For example `atom-8268a89d95e7`.
+The client derives its FRP name from the registered device UUID, using the form
+`atom-<normalized-device-id>` unless `frp.name` overrides it. See the
+[FRP manager](website/docs/modules/client-frp-manager.md) for profile selection and naming.
 
 ## Caddy Server
 

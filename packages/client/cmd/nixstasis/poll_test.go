@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,12 +17,6 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
-
-type fakeCommandHandler struct {
-	called   bool
-	commands []transport.CommandRequest
-	results  []transport.CommandResult
-}
 
 // defaultRemoteAccessProfile is the profile reference the server sends with every remote access token.
 func defaultRemoteAccessProfile() *config.RouteProfileSelection {
@@ -87,23 +80,6 @@ func TestInitialCommandPolicyUsesPersistedServerPolicyBeforeLocalConfig(t *testi
 	}
 }
 
-func (f *fakeCommandHandler) ExecuteBatch(_ context.Context, commands []transport.CommandRequest) []transport.CommandResult {
-	f.called = true
-	f.commands = commands
-	return f.results
-}
-
-type fakeCommandClient struct {
-	called  bool
-	results []transport.CommandResult
-}
-
-type fakePayloadFetcher struct {
-	delay       time.Duration
-	inFlight    atomic.Int64
-	maxInFlight atomic.Int64
-}
-
 type fakePollClient struct {
 	response  *transport.PollResponse
 	inventory *transport.CommandInventoryEvidence
@@ -119,38 +95,9 @@ type fakeFRPController struct {
 	errors         []string
 }
 
-func (f *fakeCommandClient) SendCommandResults(_ context.Context, _ string, results []transport.CommandResult) error {
-	f.called = true
-	f.results = results
-	return nil
-}
-
-func (f *fakePayloadFetcher) FetchCommandPayload(ctx context.Context, _ string, ref string) (*transport.CommandPayload, error) {
-	current := f.inFlight.Add(1)
-	defer f.inFlight.Add(-1)
-	for {
-		maxInFlight := f.maxInFlight.Load()
-		if current <= maxInFlight || f.maxInFlight.CompareAndSwap(maxInFlight, current) {
-			break
-		}
-	}
-
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(f.delay):
-		return &transport.CommandPayload{Data: ref}, nil
-	}
-}
-
-func (f *fakePollClient) Poll(_ context.Context, _ string, payload telemetry.Payload, _ frp.ConnectionStatus) (*transport.PollResponse, error) {
-	f.payload = payload
-	return f.response, nil
-}
-
-func (f *fakePollClient) PollWithInventory(_ context.Context, _ string, payload telemetry.Payload, _ frp.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error) {
-	f.payload = payload
-	f.inventory = inventory
+func (f *fakePollClient) Poll(_ context.Context, _ string, req transport.PollRequest) (*transport.PollResponse, error) {
+	f.payload = req.Telemetry
+	f.inventory = req.CommandInventory
 	return f.response, nil
 }
 
@@ -180,29 +127,6 @@ func (f *fakeFRPController) GetStatus() frp.ConnectionStatus {
 
 func (f *fakeFRPController) SetError(message string) {
 	f.errors = append(f.errors, message)
-}
-
-func TestGivenCommands_WhenHandleCommandResponses_ThenResultsSent(t *testing.T) {
-	handler := &fakeCommandHandler{
-		results: []transport.CommandResult{
-			{CommandID: "cmd-1", Status: transport.CommandStatusOK},
-		},
-	}
-	client := &fakeCommandClient{}
-	commands := []transport.CommandRequest{{CommandID: "cmd-1", Type: "list_scripts"}}
-
-	if err := handleCommandResponses(context.Background(), client, nil, handler, "device-1", commands); err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
-	if !handler.called {
-		t.Fatalf("expected handler to be called")
-	}
-	if !client.called {
-		t.Fatalf("expected client to be called")
-	}
-	if len(client.results) != 1 || client.results[0].CommandID != "cmd-1" {
-		t.Fatalf("unexpected results: %+v", client.results)
-	}
 }
 
 func TestRuntimeFRPConfigDerivesDeviceIdentityAndPreservesOtherConfiguredValues(t *testing.T) {
@@ -612,50 +536,8 @@ func TestRuntimeFRPConfigFallsBackToGeneratedDeviceIDNameOnly(t *testing.T) {
 	}
 }
 
-func TestGivenDeferredRunScriptCommand_WhenHandleCommandResponses_ThenHydratesBeforeExecution(t *testing.T) {
-	handler := &fakeCommandHandler{
-		results: []transport.CommandResult{{CommandID: "cmd-script", Status: transport.CommandStatusOK}},
-	}
-	client := &fakeCommandClient{}
-	fetcher := &fakePayloadFetcher{}
-	commands := []transport.CommandRequest{{
-		CommandID:  "cmd-script",
-		Type:       "run_script",
-		PayloadRef: "script-payload",
-	}}
+type fakeCommandHandler struct{}
 
-	if err := handleCommandResponses(context.Background(), client, fetcher, handler, "device-1", commands); err != nil {
-		t.Fatalf("expected deferred run_script handling to succeed, got %v", err)
-	}
-	if len(handler.commands) != 1 {
-		t.Fatalf("expected one hydrated command, got %+v", handler.commands)
-	}
-	if handler.commands[0].PayloadRef != "script-payload" {
-		t.Fatalf("payload ref = %q", handler.commands[0].PayloadRef)
-	}
-	if handler.commands[0].Payload == nil || handler.commands[0].Payload.Data != "script-payload" {
-		t.Fatalf("expected hydrated payload, got %+v", handler.commands[0].Payload)
-	}
-}
-
-func TestHydrateCommandPayloadsUsesBoundedParallelism(t *testing.T) {
-	fetcher := &fakePayloadFetcher{delay: 20 * time.Millisecond}
-	cmds := make([]transport.CommandRequest, 12)
-	for i := range cmds {
-		cmds[i] = transport.CommandRequest{
-			CommandID:  fmt.Sprintf("cmd-%d", i),
-			PayloadRef: fmt.Sprintf("payload-%d", i),
-		}
-	}
-
-	ready, failures := hydrateCommandPayloads(context.Background(), fetcher, "device-1", cmds)
-	if len(failures) != 0 {
-		t.Fatalf("expected no failures, got %+v", failures)
-	}
-	if len(ready) != len(cmds) {
-		t.Fatalf("expected %d ready commands, got %d", len(cmds), len(ready))
-	}
-	if got := fetcher.maxInFlight.Load(); got < 2 || got > 8 {
-		t.Fatalf("expected bounded parallel fetches between 2 and 8, got %d", got)
-	}
+func (*fakeCommandHandler) ExecuteBatch(context.Context, []transport.CommandRequest) []transport.CommandResult {
+	return nil
 }

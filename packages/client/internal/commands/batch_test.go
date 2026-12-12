@@ -1,0 +1,146 @@
+package commands
+
+import (
+	"context"
+	"fmt"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
+)
+
+type fakeCommandHandler struct {
+	called   bool
+	commands []transport.CommandRequest
+	results  []transport.CommandResult
+}
+
+func (f *fakeCommandHandler) ExecuteBatch(_ context.Context, commands []transport.CommandRequest) []transport.CommandResult {
+	f.called = true
+	f.commands = commands
+	return f.results
+}
+
+type fakeCommandClient struct {
+	fakePayloadFetcher
+	called  bool
+	results []transport.CommandResult
+}
+
+type fakePayloadFetcher struct {
+	delay       time.Duration
+	inFlight    atomic.Int64
+	maxInFlight atomic.Int64
+}
+
+func (f *fakeCommandClient) SendCommandResults(_ context.Context, _ string, results []transport.CommandResult) error {
+	f.called = true
+	f.results = results
+	return nil
+}
+
+func (f *fakePayloadFetcher) FetchCommandPayload(ctx context.Context, _ string, ref string) (*transport.CommandPayload, error) {
+	current := f.inFlight.Add(1)
+	defer f.inFlight.Add(-1)
+	for {
+		maxInFlight := f.maxInFlight.Load()
+		if current <= maxInFlight || f.maxInFlight.CompareAndSwap(maxInFlight, current) {
+			break
+		}
+	}
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(f.delay):
+		return &transport.CommandPayload{Data: ref}, nil
+	}
+}
+
+func TestGivenCommands_WhenHandleCommandResponses_ThenResultsSent(t *testing.T) {
+	handler := &fakeCommandHandler{
+		results: []transport.CommandResult{
+			{CommandID: "cmd-1", Status: transport.CommandStatusOK},
+		},
+	}
+	client := &fakeCommandClient{}
+	batch := []transport.CommandRequest{{CommandID: "cmd-1", Type: "list_scripts"}}
+
+	if err := ProcessBatch(context.Background(), client, handler, "device-1", batch); err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if !handler.called {
+		t.Fatalf("expected handler to be called")
+	}
+	if !client.called {
+		t.Fatalf("expected client to be called")
+	}
+	if len(client.results) != 1 || client.results[0].CommandID != "cmd-1" {
+		t.Fatalf("unexpected results: %+v", client.results)
+	}
+}
+
+func TestGivenDeferredRunScriptCommand_WhenHandleCommandResponses_ThenHydratesBeforeExecution(t *testing.T) {
+	handler := &fakeCommandHandler{
+		results: []transport.CommandResult{{CommandID: "cmd-script", Status: transport.CommandStatusOK}},
+	}
+	client := &fakeCommandClient{}
+	batch := []transport.CommandRequest{{
+		CommandID:  "cmd-script",
+		Type:       "run_script",
+		PayloadRef: "script-payload",
+	}}
+
+	if err := ProcessBatch(context.Background(), client, handler, "device-1", batch); err != nil {
+		t.Fatalf("expected deferred run_script handling to succeed, got %v", err)
+	}
+	if len(handler.commands) != 1 {
+		t.Fatalf("expected one hydrated command, got %+v", handler.commands)
+	}
+	if handler.commands[0].PayloadRef != "script-payload" {
+		t.Fatalf("payload ref = %q", handler.commands[0].PayloadRef)
+	}
+	if handler.commands[0].Payload == nil || handler.commands[0].Payload.Data != "script-payload" {
+		t.Fatalf("expected hydrated payload, got %+v", handler.commands[0].Payload)
+	}
+}
+
+func TestHydrateCommandPayloadsUsesBoundedParallelism(t *testing.T) {
+	fetcher := &fakeCommandClient{fakePayloadFetcher: fakePayloadFetcher{delay: 20 * time.Millisecond}}
+	cmds := make([]transport.CommandRequest, 12)
+	for i := range cmds {
+		cmds[i] = transport.CommandRequest{
+			CommandID:  fmt.Sprintf("cmd-%d", i),
+			PayloadRef: fmt.Sprintf("payload-%d", i),
+		}
+	}
+
+	ready, failures := hydratePayloads(context.Background(), fetcher, "device-1", cmds)
+	if len(failures) != 0 {
+		t.Fatalf("expected no failures, got %+v", failures)
+	}
+	if len(ready) != len(cmds) {
+		t.Fatalf("expected %d ready commands, got %d", len(cmds), len(ready))
+	}
+	if got := fetcher.maxInFlight.Load(); got < 2 || got > 8 {
+		t.Fatalf("expected bounded parallel fetches between 2 and 8, got %d", got)
+	}
+}
+
+func TestProcessBatchCapsBeforeFetchingAndReportsInvalidReferences(t *testing.T) {
+	client := &fakeCommandClient{}
+	handler := &fakeCommandHandler{}
+	batch := make([]transport.CommandRequest, MaxCommandsPerPoll+1)
+	batch[0] = transport.CommandRequest{CommandID: "bad", PayloadRef: "bad ref"}
+	batch[MaxCommandsPerPoll] = transport.CommandRequest{CommandID: "extra", PayloadRef: "extra"}
+	if err := ProcessBatch(context.Background(), client, handler, "device", batch); err != nil {
+		t.Fatal(err)
+	}
+	if len(handler.commands) != MaxCommandsPerPoll-1 || client.maxInFlight.Load() != 0 {
+		t.Fatal("fetched an invalid or out-of-batch payload")
+	}
+	if len(client.results) != 1 || client.results[0].CommandID != "bad" || client.results[0].Status != transport.CommandStatusFailed {
+		t.Fatalf("unexpected failures: %+v", client.results)
+	}
+}

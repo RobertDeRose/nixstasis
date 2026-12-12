@@ -12,8 +12,9 @@ of commands a device understands.
 
 ## Entry points
 
-- `ExecuteBatch` runs one heartbeat's commands and returns their results. The poll loop sends them with
-  [Client Transport](client-transport.md).
+- The poll loop and runtime journeys call `commands.ProcessBatch`. It takes the first 50 commands, fetches deferred
+  payloads with up to eight concurrent requests and a five-second timeout per request, then calls `ExecuteBatch`.
+  Execution results and fetch failures share one [Client Transport](client-transport.md) submission.
 - `NewHandler` and the `NewHandlerWith…` constructors add SSH authorization, runtime configuration, and the policy
   store.
 

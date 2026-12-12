@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
@@ -146,7 +145,7 @@ func TestPollUsesHeartbeatContract(t *testing.T) {
 	resp, err := client.Poll(
 		context.Background(),
 		deviceID,
-		telemetry.Payload{
+		PollRequest{Telemetry: telemetry.Payload{
 			Device: telemetry.DeviceStatus{
 				Identity: identity.DeviceIdentity{UUID: deviceID},
 				Uptime:   100,
@@ -156,8 +155,7 @@ func TestPollUsesHeartbeatContract(t *testing.T) {
 				Timestamp: time.Now(),
 				Duration:  "10ms",
 			},
-		},
-		frp.ConnectionStatus{},
+		}},
 	)
 	if err != nil {
 		t.Fatalf("poll failed: %v", err)
@@ -219,7 +217,7 @@ func TestPollWithInventorySendsEvidenceAndParsesProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.SetAPIKey(runtimeToken)
-	resp, err := client.PollWithInventory(context.Background(), deviceID, telemetry.Payload{}, frp.ConnectionStatus{}, &CommandInventoryEvidence{
+	resp, err := client.Poll(context.Background(), deviceID, PollRequest{CommandInventory: &CommandInventoryEvidence{
 		SchemaVersion:       1,
 		ProbeCatalogVersion: "catalog-v1",
 		ObservedAt:          observedAt,
@@ -228,9 +226,9 @@ func TestPollWithInventorySendsEvidenceAndParsesProbe(t *testing.T) {
 		OSRelease:           map[string]string{"ID": "debian"},
 		Packages:            map[string]PackageEvidence{"coreutils": {Installed: true}},
 		Commands:            map[string]CommandEvidence{"df": {Path: "/usr/bin/df"}},
-	})
+	}})
 	if err != nil {
-		t.Fatalf("PollWithInventory failed: %v", err)
+		t.Fatalf("Poll failed: %v", err)
 	}
 	if resp.CommandInventoryProbe == nil || resp.CommandInventoryProbe.CatalogVersion != "catalog-v2" {
 		t.Fatalf("unexpected inventory probe: %#v", resp.CommandInventoryProbe)
@@ -267,15 +265,8 @@ func TestPollWithInventoryAndHostKeySendsSSHHostKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.SetAPIKey(runtimeToken)
-	if _, err := client.PollWithInventoryAndHostKey(
-		context.Background(),
-		deviceID,
-		telemetry.Payload{},
-		frp.ConnectionStatus{},
-		nil,
-		hostKey,
-	); err != nil {
-		t.Fatalf("PollWithInventoryAndHostKey failed: %v", err)
+	if _, err := client.Poll(context.Background(), deviceID, PollRequest{SSHHostKey: hostKey}); err != nil {
+		t.Fatalf("Poll failed: %v", err)
 	}
 }
 

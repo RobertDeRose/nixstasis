@@ -15,7 +15,7 @@ return into heartbeat telemetry. The script format, the execution limits, and th
   results.
 - `DiscoverScripts` and `SelectLatestScripts` find installed scripts and choose the newest version of each.
 - `NewRuntime` and `NewExecutor` run scripts; `ToReport` converts their results into telemetry fields.
-- The poll loop runs every installed script on each heartbeat; [Client Command Handler](client-command-handler.md) runs
+- Each heartbeat runs the newest version of each script name. [Client Command Handler](client-command-handler.md) runs
   server-delivered `run_script` content through the same runtime without installing it.
 - The `nixstasis script` commands in [Client CLI](client-cli.md) install, list, remove, test, and explore scripts.
 
@@ -34,6 +34,17 @@ to 1 MiB before parsing, for files and server-delivered content alike.
 - The step budget limits interpreter work, not memory, so builtins and result conversion enforce their own size limits.
 - Converting results to Go rejects cycles and limits nesting to 64 levels, totals to 10,000 values and keys, strings and
   keys to 256 KiB, and the whole result to about 1 MiB.
+
+### Installation and heartbeat limits
+
+`nixstasis script install` writes to the invoking user's `$HOME/.config/nixstasis/scripts`. Remote installations
+use `scripts.dir`. Discovery also searches the packaged script directory.
+
+The server accepts at most 16,384 bytes per string and 65,536 bytes for the normalized telemetry document,
+including connection status. The client considers reports in name order and replaces oversized results with
+a small error report when it fits. If even a diagnostic would exceed the remaining budget, the client reports
+the omission in the poll metadata. A script exceeding these limits cannot block command delivery.
+See [Server Monitoring](server-monitoring.md#boundaries) for nesting and collection limits.
 
 ### Builtins
 

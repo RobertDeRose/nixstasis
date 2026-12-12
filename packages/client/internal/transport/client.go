@@ -256,7 +256,6 @@ type PollRequest struct {
 	ConnectionStatus frp.ConnectionStatus      `json:"connection_status"`
 	CommandInventory *CommandInventoryEvidence `json:"command_inventory,omitempty"`
 	SSHHostKey       string                    `json:"ssh_host_key,omitempty"`
-	// SchemaURLs to be added in Refinement
 }
 
 // CommandStatus represents the outcome of a server-issued command.
@@ -341,26 +340,10 @@ type CommandEvidence struct {
 	Path string `json:"path"`
 }
 
-// Poll sends the collected telemetry payload to the Nixstasis API.
-func (c *Client) Poll(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus) (*PollResponse, error) {
-	return c.PollWithInventoryAndHostKey(ctx, uuid, payload, frpStatus, nil, "")
-}
-
-// PollWithInventory sends telemetry and optional untrusted command inventory evidence to the heartbeat endpoint.
-func (c *Client) PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *CommandInventoryEvidence) (*PollResponse, error) {
-	return c.PollWithInventoryAndHostKey(ctx, uuid, payload, frpStatus, inventory, "")
-}
-
-// PollWithInventoryAndHostKey sends telemetry, inventory evidence, and the local sshd host public key.
-func (c *Client) PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *CommandInventoryEvidence, sshHostKey string) (*PollResponse, error) {
+// Poll sends a bounded heartbeat with optional inventory and SSH host key evidence.
+func (c *Client) Poll(ctx context.Context, uuid string, reqBody PollRequest) (*PollResponse, error) {
 	endpoint := c.baseURL + fmt.Sprintf("/api/v1/devices/%s/heartbeat", uuid)
-
-	reqBody := PollRequest{
-		Telemetry:        payload,
-		ConnectionStatus: frpStatus,
-		CommandInventory: inventory,
-		SSHHostKey:       sshHostKey,
-	}
+	reqBody.boundTelemetry()
 
 	var response struct {
 		Data PollResponse `json:"data"`

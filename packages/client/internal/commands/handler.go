@@ -43,18 +43,12 @@ type Handler struct {
 
 // NewHandler constructs a Handler with a scripts discovery directory.
 func NewHandler(scriptsDir string) *Handler {
-	return &Handler{scriptsDir: scriptsDir}
+	return NewHandlerWithSSHAuth(scriptsDir, nil)
 }
 
 // NewHandlerWithSSHAuth constructs a Handler with in-memory SSH authorization support.
 func NewHandlerWithSSHAuth(scriptsDir string, store *sshauth.Store) *Handler {
-	return &Handler{scriptsDir: scriptsDir, sshAuthStore: store}
-}
-
-// NewHandlerWithSSHAuthAndRuntimeConfig constructs a Handler with in-memory SSH authorization
-// and command-policy runtime updates.
-func NewHandlerWithSSHAuthAndRuntimeConfig(scriptsDir string, store *sshauth.Store, cfg *script.RuntimeConfig) *Handler {
-	return &Handler{scriptsDir: scriptsDir, sshAuthStore: store, runtimeConfig: cfg}
+	return NewHandlerWithSSHAuthRuntimeConfigAndPolicyStore(scriptsDir, store, nil, nil)
 }
 
 // NewHandlerWithSSHAuthRuntimeConfigAndPolicyStore constructs a Handler that can
@@ -69,13 +63,9 @@ func NewHandlerWithSSHAuthRuntimeConfigAndPolicyStore(scriptsDir string, sshStor
 	return handler
 }
 
-// NewHandlerWithRuntimeConfig constructs a Handler and shares a runtime config pointer for
-// command-policy updates.
-func NewHandlerWithRuntimeConfig(scriptsDir string, cfg *script.RuntimeConfig) *Handler {
-	return &Handler{scriptsDir: scriptsDir, runtimeConfig: cfg}
-}
-
-// ExecuteBatch runs commands in parallel when possible and aggregates results.
+// ExecuteBatch runs at most MaxCommandsPerPoll commands in input order.
+// Independent commands may execute concurrently. Results retain their
+// original positions, including failures for missing or duplicate IDs.
 func (h *Handler) ExecuteBatch(ctx context.Context, commands []transport.CommandRequest) []transport.CommandResult {
 	if len(commands) > MaxCommandsPerPoll {
 		commands = commands[:MaxCommandsPerPoll]

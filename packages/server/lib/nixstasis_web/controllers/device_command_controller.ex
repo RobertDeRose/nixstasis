@@ -15,8 +15,8 @@ defmodule NixstasisWeb.DeviceCommandController do
           |> put_status(:accepted)
           |> json(%{data: %{acknowledged_count: count}})
 
-        {:error, _message} ->
-          error(conn, :unprocessable_entity, "invalid_results", "results must be a list")
+        {:error, :acknowledgement_failed} ->
+          error(conn, :service_unavailable, "acknowledgement_failed", "could not record command results")
       end
     else
       {:error, :not_found} -> error(conn, :not_found, "device_not_found", "Device not found")

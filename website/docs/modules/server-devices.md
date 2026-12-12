@@ -26,10 +26,11 @@ owners. `Devices.RemoteAccess` selects the applicable lease from the database. T
 - **Authentication:** `authenticate_device/2` checks the runtime token sent as `Authorization: Bearer`.
 - **Fleet queries:** `list_devices/1` applies search, `authorized_device_ids`, `group_id`, sorting, and `limit` in SQL.
   Search covers product name, MAC address, account number, and IPv4 address, and `:select` limits the loaded fields.
-- **Commands:** `queue_command/2`, `queue_command_policy_assignment/1`, and `queue_terminal_revoke/2` enqueue work;
-  `pop_pending_commands/1` hands it to a heartbeat; `acknowledge_command_results/2` records results; and
-  `get_command_payload/2` serves large payloads by reference.
-- **Remote access:** `open_remote_access_lease/2`, `close_remote_access_lease/2`, `set_remote_access/2`, and
+- **Commands:** `queue_command/2` and `queue_terminal_revoke/2` enqueue work. Policy retries go through
+  `CommandAllowlists.retry_assignment/2`, which reloads the latest revision under the device lock.
+  `pop_pending_commands/1` claims work for a heartbeat and `get_command_payload/2` serves large payloads by
+  reference. `acknowledge_command_results/2` commits each result with its script or policy updates.
+- **Remote access:** `open_remote_access_lease/2`, `close_remote_access_lease/1`, `set_remote_access/2`, and
   `set_remote_access_profile/2`.
 - **Groups:** `create_device_group/2` and the related update, archive, restore, and membership functions.
 

@@ -660,7 +660,7 @@ defmodule Nixstasis.DevicesTest do
       assert length(commands) == 50
     end
 
-    test "acknowledge_command_results/2 skips failed updates and continues" do
+    test "acknowledge_command_results/2 ignores malformed IDs and continues" do
       device = device_fixture(%{mac_address: "66:66:66:66:66:66", approval_status: :approved})
       {:ok, command} = Devices.queue_command(device, %{"id" => 1})
 
@@ -732,7 +732,7 @@ defmodule Nixstasis.DevicesTest do
     end
   end
 
-  describe "queue_command_policy_assignment/1" do
+  describe "policy retry" do
     test "queues apply_command_policy and supersedes older queued policy commands" do
       device = device_fixture(%{mac_address: "71:71:71:71:71:71", approval_status: :approved})
 
@@ -744,6 +744,8 @@ defmodule Nixstasis.DevicesTest do
           resolved_policy: %{"commands" => %{"df" => "/usr/bin/df"}}
         })
 
+      assert {:ok, _} = Nixstasis.CommandAllowlists.retry_assignment(device.id, old_assignment.id)
+
       {:ok, new_assignment} =
         Domain.create_command_policy_assignment(%{
           device_id: device.id,
@@ -752,8 +754,8 @@ defmodule Nixstasis.DevicesTest do
           resolved_policy: %{"commands" => %{"df" => "/usr/bin/df", "ip" => "/usr/sbin/ip"}}
         })
 
-      assert {:ok, _} = Devices.queue_command_policy_assignment(old_assignment)
-      assert {:ok, _} = Devices.queue_command_policy_assignment(new_assignment)
+      assert {:ok, _} = Nixstasis.CommandAllowlists.retry_assignment(device.id, new_assignment.id)
+      assert {:error, :stale_assignment} = Nixstasis.CommandAllowlists.retry_assignment(device.id, old_assignment.id)
 
       [command] = Devices.pop_pending_commands(device)
       assert command.command_payload["type"] == "apply_command_policy"

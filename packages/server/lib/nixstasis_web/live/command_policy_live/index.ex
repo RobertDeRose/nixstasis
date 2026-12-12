@@ -15,7 +15,6 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   alias Nixstasis.CommandCatalog.CatalogCommand
   alias Nixstasis.CommandCatalog.Category, as: CatalogCategory
   alias Nixstasis.Devices.Device
-  alias Nixstasis.Devices
   alias Nixstasis.Domain
   alias Nixstasis.Repo
   alias NixstasisWeb.Permissions
@@ -240,8 +239,9 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   def handle_event("retry_assignment", %{"id" => id}, socket) do
     assignment = scoped_assignment(socket, id)
 
-    case assignment && Devices.queue_command_policy_assignment(assignment) do
+    case assignment && CommandAllowlists.retry_assignment(assignment.device_id, id) do
       {:ok, _} -> {:noreply, put_flash(socket, :info, "Assignment resent")}
+      {:error, :stale_assignment} -> {:noreply, put_flash(socket, :error, "Only the latest revision can be resent")}
       _ -> {:noreply, put_flash(socket, :error, "Failed to resend assignment")}
     end
   end

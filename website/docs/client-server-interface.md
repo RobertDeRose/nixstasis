@@ -433,8 +433,12 @@ A device that is not approved gets its own error:
 
 ### Command Results
 
-Results are matched to commands by `command_id`. The server acknowledges results for commands it sent to this device,
-and ignores any other IDs.
+Results are matched to the device's commands by `command_id`. Malformed and unknown IDs are ignored. Each
+acknowledgement commits together with its script or policy changes. Repeating a committed result counts
+toward `acknowledged_count` without changing the original outcome or repeating its side effects.
+
+If a write fails, processing stops. The `/api/v1` endpoint returns HTTP `503` with code
+`acknowledgement_failed`. Earlier acknowledgements remain committed and the same batch can be resubmitted.
 
 Request:
 

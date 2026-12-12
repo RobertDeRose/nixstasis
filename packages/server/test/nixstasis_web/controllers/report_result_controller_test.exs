@@ -71,7 +71,28 @@ defmodule NixstasisWeb.ReportResultControllerTest do
       |> trusted_viewer()
       |> get(~p"/api/v1/reports/#{report.id}/results")
 
-    data = json_response(conn, 200)["data"]
+    response = json_response(conn, 200)
+
+    spec =
+      YamlElixir.read_from_file!(Path.expand("../../../../../website/docs/reference/openapi/report-api.yaml", __DIR__))
+
+    schema =
+      get_in(spec, [
+        "paths",
+        "/api/v1/reports/{id}/results",
+        "get",
+        "responses",
+        "200",
+        "content",
+        "application/json",
+        "schema"
+      ])
+
+    validator = JsonXema.new(schema)
+    assert :ok = JsonXema.validate(validator, response)
+    assert {:error, _} = JsonXema.validate(validator, put_in(response, ["data", "fields"], ["marker"]))
+
+    data = response["data"]
     assert data["fields"] == [%{"path" => "marker", "alias" => "marker"}]
     rows = data["rows"]
     assert MapSet.new(Enum.map(rows, & &1["marker"])) == MapSet.new(["allowed", "other"])

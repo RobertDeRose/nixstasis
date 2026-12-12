@@ -40,8 +40,12 @@ refuses the selection rather than silently dropping part of a category; narrow i
 
 ## Revoke and retry
 
-- **Retry/resend** sends the same assignment again.
+- **Retry/resend** sends the latest revision again. If another operator has since queued a newer revision,
+  the server leaves that command in place. Refresh the page and check the current policy before retrying.
 - **Revoke all** sends the device a newer, empty policy. An empty policy allows nothing.
+
+Each resend has its own command ID. Repeating a result for the same command counts as acknowledged
+without adding another delivery record. A new command can record a new outcome for the same revision.
 
 Devices that failed, or whose client is too old, stay visible in the assignment status. A device keeps using the last
 policy it confirmed until a new one is applied successfully.

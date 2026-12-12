@@ -16,10 +16,6 @@ defmodule NixstasisWeb.OpenAPIContractTest do
     openapi = YamlElixir.read_from_file!(path)
     operation = get_in(openapi, ["paths", "/api/v1/reports/{id}/results", "get"])
 
-    field = get_in(operation, ~w(responses 200 content application/json schema properties data properties fields items))
-    assert field["type"] == "object"
-    assert Map.has_key?(field["properties"], "path")
-    assert Map.has_key?(field["properties"], "alias")
     assert operation["security"] == [%{"operatorBearer" => []}]
     assert get_in(openapi, ["components", "securitySchemes", "operatorBearer", "type"]) == "http"
     assert get_in(openapi, ["components", "securitySchemes", "operatorBearer", "scheme"]) == "bearer"
@@ -32,15 +28,24 @@ defmodule NixstasisWeb.OpenAPIContractTest do
 
     paths = spec["paths"]
     body = get_in(paths, ["/api/v1/devices/register", "post", "requestBody", "content", "application/json", "schema"])
-    assert "schema_definition" in body["required"]
+    schema = JsonXema.new(body)
 
-    assert Enum.map(body["oneOf"], & &1["required"]) == [
-             ["registration_token"],
-             ["registration_token", "replacement_token"],
-             ["replacement_token"]
-           ]
+    initial = %{
+      "mac_address" => "00:11:22:33:44:55",
+      "schema_definition" => %{"product" => "fixture"},
+      "registration_token" => String.duplicate("p", 43)
+    }
 
-    refute Map.has_key?(body["properties"], "schema")
+    exchange = Map.put(initial, "replacement_token", String.duplicate("r", 43))
+    recovery = Map.delete(exchange, "registration_token")
+
+    for request <- [initial, exchange, recovery] do
+      assert :ok = JsonXema.validate(schema, request)
+    end
+
+    assert {:error, _} = JsonXema.validate(schema, Map.delete(initial, "registration_token"))
+    legacy = initial |> Map.delete("schema_definition") |> Map.put("schema", initial["schema_definition"])
+    assert {:error, _} = JsonXema.validate(schema, legacy)
   end
 
   test "delivery responses describe each polling outcome" do

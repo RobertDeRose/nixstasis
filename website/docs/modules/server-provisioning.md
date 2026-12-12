@@ -91,7 +91,9 @@ The guiding rule is that the server never risks creating the same provisioning j
 - **Only a `409` is retried**, at most twice, with a growing delay. A `202` is never sent again.
 - **An unclear upload becomes `indeterminate`.** That covers a network error, a 5xx, or an oversized `202` or 5xx
   response. A definite 4xx that is too large fails without the server reading the body.
-- **Polling never re-uploads.** Each wait and request timeout is capped at the remaining poll budget.
+- **Polling never re-uploads.** Each wait and job request is capped at the remaining poll budget.
+  The request deadline covers the connection and the entire response, even if data keeps arriving.
+  Expiry leaves the outcome indeterminate.
   A late response leaves the outcome indeterminate. A `404` received within the deadline counts as a failure.
 - **If the device never becomes reachable**, the delivery fails before anything is posted, and the lease is withdrawn.
 

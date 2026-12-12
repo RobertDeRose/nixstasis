@@ -161,7 +161,7 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
         resolved_policy: %{"commands" => commands}
       })
 
-    assert {:ok, _} = Devices.queue_command_policy_assignment(assignment)
+    assert {:ok, _} = Nixstasis.CommandAllowlists.retry_assignment(assignment.device_id, assignment.id)
 
     conn = post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/heartbeat", %{})
 

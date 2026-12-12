@@ -414,7 +414,7 @@ defmodule NixstasisWeb.DeviceRuntimeJSONAPITest do
         resolved_policy: %{"commands" => %{"df" => "/usr/bin/df"}}
       })
 
-    {:ok, command} = Devices.queue_command_policy_assignment(assignment)
+    {:ok, command} = Nixstasis.CommandAllowlists.retry_assignment(assignment.device_id, assignment.id)
 
     conn =
       conn

@@ -35,6 +35,23 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
     assert link.category_id == category.id
   end
 
+  test "resend reloads the selected policy and refuses a stale view", %{conn: conn} do
+    {:ok, device} = Nixstasis.Devices.register_device(%{mac_address: "AA:BB:CC:DD:12:36", product_name: "retry"})
+    {:ok, device} = Nixstasis.Devices.approve_device(device)
+    {:ok, first} = Nixstasis.CommandAllowlists.queue_revoke_all(device.id)
+    [original] = Nixstasis.Devices.pop_pending_commands(device)
+    {:ok, view, _} = live(conn, ~p"/scripts/command-policies")
+    assert render_click(view, "retry_assignment", %{"id" => first.id}) =~ "Assignment resent"
+    assert [retried] = Nixstasis.Devices.pop_pending_commands(device)
+    assert retried.id != original.id
+    assert retried.command_payload == original.command_payload
+
+    {:ok, current} = Nixstasis.CommandAllowlists.queue_revoke_all(device.id)
+    assert render_click(view, "retry_assignment", %{"id" => first.id}) =~ "Only the latest revision"
+    assert [command] = Nixstasis.Devices.pop_pending_commands(device)
+    assert command.command_payload["payload_ref"] == current.id
+  end
+
   test "a rejected policy command leaves the previous revision queued" do
     {:ok, device} = Nixstasis.Devices.register_device(%{mac_address: "AA:BB:CC:DD:EE:F4", product_name: "device"})
     {:ok, device} = Nixstasis.Devices.approve_device(device)

@@ -322,7 +322,7 @@ defmodule Nixstasis.Devices.Device do
 
             case Devices.acknowledge_command_results(device, results) do
               {:ok, count} -> {:ok, %{data: %{acknowledged_count: count}}}
-              {:error, reason} -> {:error, reason}
+              {:error, :acknowledgement_failed} -> {:error, "could not record command results"}
             end
 
           {:ok, nil} ->

@@ -88,10 +88,12 @@ Commands are queued through `Nixstasis.Devices` and delivered with heartbeats li
 from the authenticated `/api/v1` payload endpoint before running it. If the payload is missing, that device's action
 fails and nothing partial runs.
 
-Both result endpoints call `Devices.acknowledge_command_results/2` after authentication. It fetches the device's
-matching commands once and routes each result using its stored payload. `Scripts.ingest_command_result/3` attributes
-the result to the device, locks the run, updates the action and computes the overall status from that run's actions.
-History display limits never affect completion.
+Both result endpoints call `Devices.acknowledge_command_results/2` after authentication. Each known command
+is locked for its device before applying a result. Workbench commands carry an internal marker so a standalone
+script can use any payload reference, including a UUID. The marker stays on the server.
+`Scripts.ingest_command_result/3` locks the workbench run, updates the action and computes the overall status
+from that run's actions. History display limits never affect completion. Acknowledgement commits with the
+action and run. Audits and workbench refreshes follow the commit.
 
 Queueing creates the run, commands and actions in one transaction. Cancellation locks the same run as result
 processing, removes unclaimed commands and fails unfinished actions. Completed actions retain their results.

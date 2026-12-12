@@ -12,7 +12,7 @@ defmodule Nixstasis.CommandAllowlists do
 
   require Ash.Query
 
-  @doc "Records the delivery result and assignment status together before publishing the outcome."
+  @doc "Stores a policy result in the command transaction and returns the audit to run after commit."
   def ingest_command_result(assignment_id, result) do
     {status, failure_reason} = delivery_status(result)
 
@@ -26,17 +26,14 @@ defmodule Nixstasis.CommandAllowlists do
     }
 
     with {:ok, assignment} <- Domain.get_command_policy_assignment(assignment_id),
-         {:ok, updated} <-
-           Ash.transact(DevicePolicyAssignment, fn ->
-             with {:ok, _} <- Domain.create_command_policy_delivery_result(attrs),
-                  {:ok, updated} <- update_assignment_status(assignment, status) do
-               updated
-             end
-           end) do
-      event = if updated.status == :acknowledged, do: :assignment_acknowledged, else: :assignment_failed
-      Audit.emit(event, %{assignment_id: updated.id, device_id: updated.device_id})
-      Audit.emit(:assignment_delivery_result, %{assignment_id: updated.id, status: status})
-      :ok
+         {:ok, _} <- Domain.create_command_policy_delivery_result(attrs),
+         {:ok, updated} <- update_assignment_status(assignment, status) do
+      {:ok,
+       fn ->
+         event = if updated.status == :acknowledged, do: :assignment_acknowledged, else: :assignment_failed
+         Audit.emit(event, %{assignment_id: updated.id, device_id: updated.device_id})
+         Audit.emit(:assignment_delivery_result, %{assignment_id: updated.id, status: status})
+       end}
     end
   end
 
@@ -164,8 +161,7 @@ defmodule Nixstasis.CommandAllowlists do
   end
 
   defp queue_revision(device_id, commands, snapshot, event, save_sources) do
-    Repo.transact(fn ->
-      Devices.lock_policy_device(device_id)
+    queue_policy(device_id, fn ->
       revision = next_revision(device_id)
 
       attrs = %{
@@ -180,13 +176,11 @@ defmodule Nixstasis.CommandAllowlists do
 
       with {:ok, assignment} <- Domain.create_command_policy_assignment(attrs),
            :ok <- save_sources.(assignment) do
-        {_command, notifications} = Devices.replace_command_policy(assignment)
-        {:ok, {assignment, notifications}}
+        {:ok, assignment}
       end
     end)
     |> case do
-      {:ok, {assignment, notifications}} ->
-        Ash.Notifier.notify(notifications)
+      {:ok, assignment, _command} ->
         Audit.emit(event, %{assignment_id: assignment.id, device_id: device_id})
         {:ok, assignment}
 
@@ -252,20 +246,56 @@ defmodule Nixstasis.CommandAllowlists do
     end)
   end
 
-  defp next_revision(device_id) do
-    revision =
-      DevicePolicyAssignment
-      |> Ash.Query.filter(device_id == ^device_id)
-      |> Ash.Query.sort(revision: :desc)
-      |> Ash.Query.limit(1)
-      |> Ash.Query.select([:revision])
-      |> Ash.read!(domain: Domain)
-      |> List.first()
-      |> case do
-        nil -> 0
-        assignment -> assignment.revision
-      end
+  @doc """
+  Resends the current assignment, leaving a newer queued policy intact on a stale retry.
 
-    revision + 1
+  The device and assignment IDs come from the operator's scoped selection. Reload the
+  payload under the same lock used to issue revisions.
+  """
+  def retry_assignment(device_id, assignment_id) do
+    with {:ok, _assignment, command} <-
+           queue_policy(device_id, fn ->
+             case latest_assignment(device_id, [:id, :device_id, :revision, :version, :resolved_policy]) do
+               %{id: ^assignment_id} = assignment -> {:ok, assignment}
+               _ -> {:error, :stale_assignment}
+             end
+           end) do
+      {:ok, command}
+    end
+  end
+
+  defp queue_policy(device_id, select_assignment) do
+    Repo.transact(fn ->
+      Devices.lock_policy_device(device_id)
+
+      with {:ok, assignment} <- select_assignment.() do
+        {command, notifications} = Devices.replace_command_policy(assignment)
+        {:ok, {assignment, command, notifications}}
+      end
+    end)
+    |> case do
+      {:ok, {assignment, command, notifications}} ->
+        Ash.Notifier.notify(notifications)
+        {:ok, assignment, command}
+
+      error ->
+        error
+    end
+  end
+
+  defp latest_assignment(device_id, fields) do
+    DevicePolicyAssignment
+    |> Ash.Query.filter(device_id == ^device_id)
+    |> Ash.Query.sort(revision: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.Query.select(fields)
+    |> Ash.read_one!(domain: Domain)
+  end
+
+  defp next_revision(device_id) do
+    case latest_assignment(device_id, [:revision]) do
+      nil -> 1
+      assignment -> assignment.revision + 1
+    end
   end
 end

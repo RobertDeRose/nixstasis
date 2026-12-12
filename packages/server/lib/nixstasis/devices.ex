@@ -1334,21 +1334,6 @@ defmodule Nixstasis.Devices do
     })
   end
 
-  @doc "Requeues a policy, replacing only commands that have not been claimed."
-  def queue_command_policy_assignment(%Nixstasis.CommandAllowlists.DevicePolicyAssignment{} = assignment) do
-    case Repo.transaction(fn ->
-           lock_policy_device(assignment.device_id)
-           replace_command_policy(assignment)
-         end) do
-      {:ok, {command, notifications}} ->
-        Ash.Notifier.notify(notifications)
-        {:ok, command}
-
-      error ->
-        error
-    end
-  end
-
   @doc "Replaces a queued policy inside the caller's transaction. Dispatch notifications after commit."
   def replace_command_policy(assignment) do
     payload = command_policy_command_payload(assignment)
@@ -1437,6 +1422,7 @@ defmodule Nixstasis.Devices do
       from(command in PendingCommand,
         where: command.device_id in ^device_ids and command.status == :queued,
         where: fragment("?->>'type' IN ('run_script','install_script')", command.command_payload),
+        where: fragment("?->>'workbench' = 'true'", command.command_payload),
         where: fragment("?->>'payload_ref' = ?", command.command_payload, ^run_id)
       )
     )
@@ -1556,47 +1542,65 @@ defmodule Nixstasis.Devices do
   end
 
   @doc """
-  Routes results using the stored commands owned by this device.
+  Acknowledges each known command with its domain changes in one transaction.
 
-  Returns the number acknowledged. Unknown and malformed command IDs are ignored.
+  Retries count as acknowledged without replaying side effects. Unknown and
+  malformed IDs are ignored. A write failure stops the batch so it can be retried.
   """
   def acknowledge_command_results(%Device{} = device, results) when is_list(results) do
-    pairs =
-      for result when is_map(result) <- results,
-          {:ok, id} <- [Ecto.UUID.cast(result["command_id"] || result[:command_id])],
-          do: {id, result}
+    Enum.reduce_while(results, {:ok, 0}, fn result, {:ok, count} ->
+      with true <- is_map(result),
+           {:ok, id} <- Ecto.UUID.cast(result["command_id"] || result[:command_id]) do
+        case acknowledge_result(device, id, result) do
+          {:ok, :unknown} ->
+            {:cont, {:ok, count}}
 
-    ids = Enum.map(pairs, &elem(&1, 0))
+          {:ok, notify} ->
+            if notify, do: notify.()
+            {:cont, {:ok, count + 1}}
 
-    commands =
-      PendingCommand
-      |> Ash.Query.filter(device_id == ^device.id and id in ^ids)
-      |> Ash.read!(domain: Domain)
-      |> Map.new(&{&1.id, &1})
-
-    now = DateTime.utc_now()
-
-    count =
-      Enum.reduce(pairs, 0, fn {id, result}, count ->
-        case commands[id] do
-          nil ->
-            count
-
-          command ->
-            case route_result(device, command.command_payload, result) do
-              {:error, _} -> count
-              _ -> update_acknowledged_command(command, result, count, now)
-            end
+          {:error, _} ->
+            {:halt, {:error, :acknowledgement_failed}}
         end
-      end)
-
-    {:ok, count}
+      else
+        _ -> {:cont, {:ok, count}}
+      end
+    end)
   end
 
   def acknowledge_command_results(_device, _results), do: {:error, "results must be a list"}
 
-  defp route_result(device, %{"type" => type, "payload_ref" => ref} = payload, result)
-       when type in ["run_script", "install_script"] and is_binary(ref) do
+  defp acknowledge_result(device, id, result) do
+    Ash.transact(PendingCommand, fn ->
+      # Lock before inspecting status so concurrent submissions cannot both publish a result.
+      command =
+        PendingCommand
+        |> Ash.Query.filter(device_id == ^device.id and id == ^id)
+        |> Ash.Query.lock(:for_update)
+        |> Ash.read_one!(domain: Domain)
+
+      case command do
+        nil ->
+          :unknown
+
+        %{status: :acked} ->
+          nil
+
+        command ->
+          payload =
+            merge_command_result(command.command_payload, result, DateTime.utc_now(), command_result_status(result))
+
+          with {:ok, notify} <- route_result(device, command.command_payload, result),
+               {:ok, _} <- Domain.update_pending_command(command, %{status: :acked, command_payload: payload}) do
+            notify
+          end
+      end
+    end)
+  end
+
+  # A standalone payload reference may also be a UUID. Only workbench commands own a run.
+  defp route_result(device, %{"workbench" => true, "type" => type} = payload, result)
+       when type in ["run_script", "install_script"] do
     Nixstasis.Scripts.ingest_command_result(device, payload, result)
   end
 
@@ -1604,17 +1608,7 @@ defmodule Nixstasis.Devices do
     Nixstasis.CommandAllowlists.ingest_command_result(id, result)
   end
 
-  defp route_result(_device, _payload, _result), do: :ok
-
-  defp update_acknowledged_command(command, result, count, now) do
-    status = command_result_status(result)
-    updated_payload = merge_command_result(command.command_payload, result, now, status)
-
-    case Domain.update_pending_command(command, %{status: :acked, command_payload: updated_payload}) do
-      {:ok, _} -> count + 1
-      {:error, _reason} -> count
-    end
-  end
+  defp route_result(_device, _payload, _result), do: {:ok, nil}
 
   def get_command_payload(%Device{} = device, ref) when is_binary(ref) do
     with {:ok, command_payload} <- find_payload_by_ref(device.id, ref),

@@ -241,14 +241,14 @@ defmodule Nixstasis.Scripts do
     |> trim_binary(budget)
   end
 
-  @doc "Records authenticated results for one script command and ignores results after the run closes."
+  @doc "Applies a workbench result inside the command transaction and returns its post-commit notification."
   def ingest_command_result(%Device{} = device, %{"type" => type, "payload_ref" => id}, result)
       when type in ["run_script", "install_script"] do
     resource = if type == "run_script", do: ScriptTestRun, else: ScriptDeploymentRun
-    # Standalone script commands can use an opaque payload reference with no workbench run.
-    case Ecto.UUID.cast(id) do
-      {:ok, run_id} -> ingest_results(resource, run_id, [Map.put(result, "device_id", device.id)], :device, device.id)
-      :error -> :ok
+    results = [Map.put(result, "device_id", device.id)]
+
+    with {:ok, {_run, notify}} <- apply_results(resource, id, results, :device, device.id) do
+      {:ok, notify}
     end
   end
 
@@ -547,7 +547,7 @@ defmodule Nixstasis.Scripts do
   def ingest_test_results(session, %ScriptTestRun{} = run, results) when is_list(results) do
     with :ok <- check_capability(session, :test),
          {:ok, actor_id} <- Authorization.actor_id(session) do
-      ingest_results(ScriptTestRun, run.id, results, :operator, actor_id)
+      ingest_operator_results(ScriptTestRun, run.id, results, actor_id)
     end
   end
 
@@ -555,7 +555,7 @@ defmodule Nixstasis.Scripts do
   def ingest_deployment_results(session, %ScriptDeploymentRun{} = run, results) when is_list(results) do
     with :ok <- check_capability(session, :deploy),
          {:ok, actor_id} <- Authorization.actor_id(session) do
-      ingest_results(ScriptDeploymentRun, run.id, results, :operator, actor_id)
+      ingest_operator_results(ScriptDeploymentRun, run.id, results, actor_id)
     end
   end
 
@@ -567,25 +567,30 @@ defmodule Nixstasis.Scripts do
     |> Ash.read_one!(domain: Domain)
   end
 
-  defp ingest_results(resource, id, results, actor_type, actor_id) do
-    run_transaction(fn ->
-      case locked_run(resource, id) do
-        nil -> ingest_result_error(actor_type)
-        %{status: :running} = run -> record_results(run, results)
-        run -> {:ok, {:unchanged, run}}
-      end
-    end)
-    |> case do
-      {:ok, {:unchanged, run}} ->
-        {:ok, run}
+  defp ingest_operator_results(resource, id, results, actor_id) do
+    with {:ok, {run, notify}} <- run_transaction(fn -> apply_results(resource, id, results, :operator, actor_id) end) do
+      if notify, do: notify.()
+      {:ok, run}
+    end
+  end
 
-      {:ok, run} ->
-        audit_results(run, results, actor_type, actor_id)
-        broadcast_script(run.script_draft_id)
-        {:ok, run}
+  defp apply_results(resource, id, results, actor_type, actor_id) do
+    case locked_run(resource, id) do
+      nil ->
+        ingest_result_error(actor_type)
 
-      error ->
-        error
+      %{status: :running} = run ->
+        with {:ok, updated} <- record_results(run, results) do
+          notify = fn ->
+            audit_results(updated, results, actor_type, actor_id)
+            broadcast_script(updated.script_draft_id)
+          end
+
+          {:ok, {updated, notify}}
+        end
+
+      closed ->
+        {:ok, {closed, nil}}
     end
   end
 
@@ -700,6 +705,7 @@ defmodule Nixstasis.Scripts do
     %{
       "type" => type,
       "payload_ref" => payload_ref,
+      "workbench" => true,
       "defer_payload" => byte_size(rendered) > @inline_script_payload_limit,
       "payload" => %{
         "content_type" => "text/x-stary",

@@ -1,10 +1,12 @@
 package transport
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
 
@@ -56,21 +58,110 @@ func TestBoundTelemetryAggregate(t *testing.T) {
 	}
 }
 
-func TestBoundTelemetrySkipsInvalidNamesAndLimitsTotalKeys(t *testing.T) {
+func TestBoundTelemetrySkipsInvalidNames(t *testing.T) {
 	reports := map[string]telemetry.Report{strings.Repeat("!", 129): {Data: 1}, "good": {Data: "ok"}}
-	for i := range 8 {
-		values := map[string]int{}
-		for j := range 100 {
-			values[fmt.Sprint(j)] = j
-		}
-		reports[fmt.Sprintf("large%d", i)] = telemetry.Report{Data: values}
-	}
 	req := PollRequest{Telemetry: telemetry.Payload{Scripts: reports}}
 	req.boundTelemetry()
 	if req.Telemetry.Scripts["good"].Data != "ok" {
 		t.Fatal("lost healthy report after a bad name")
 	}
-	if _, _, ok := measureTelemetry(req, 0); !ok {
-		t.Fatal("keys still exceed the limit")
+	if len(req.Telemetry.Scripts) != 1 || len(req.Telemetry.Meta.Errors) != 1 {
+		t.Fatal("expected the invalid name to be omitted with a notice")
+	}
+}
+
+func TestBoundTelemetryBudgetsServerExponentEncoding(t *testing.T) {
+	runtime := script.NewRuntime(script.RuntimeConfig{})
+	output, err := runtime.Execute(t.Context(), "samples.stary", "def main():\n    return {\"samples\": [[1e-7] * 240 for i in range(20)]}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := script.ToReport(script.ScriptResult{Output: output, Status: script.StatusSuccess, ValidationStatus: script.ValidationValid})
+	req := PollRequest{Telemetry: telemetry.Payload{Scripts: map[string]telemetry.Report{"a": report, "b": report}}}
+	req.boundTelemetry()
+	if req.Telemetry.Scripts["a"].Data.(map[string]any)["output"] == nil || req.Telemetry.Scripts["b"].Data.(map[string]any)["status"] != "error" {
+		t.Fatal("expected one retained report and one diagnostic")
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(strings.ReplaceAll(string(body), "1e-7", "1.0e-7")) > maxTelemetryBytes {
+		t.Fatal("server encoding would exceed budget")
+	}
+}
+
+func TestBoundTelemetryReservesSpaceForOmission(t *testing.T) {
+	reports := map[string]telemetry.Report{}
+	for name, n := range map[string]int{"a": 16384, "b": 16384, "c": 16384, "d": 15716} {
+		reports[name] = script.ToReport(script.ScriptResult{Status: script.StatusSuccess, ValidationStatus: script.ValidationValid, Output: map[string]any{"text": strings.Repeat("x", n)}})
+	}
+	reports["e"] = script.ToReport(script.ScriptResult{Status: script.StatusSuccess, ValidationStatus: script.ValidationValid, Output: map[string]any{"temperature": 19}})
+	req := PollRequest{Telemetry: telemetry.Payload{Scripts: reports}}
+	req.boundTelemetry()
+	if len(req.Telemetry.Meta.Errors) != 1 || req.Telemetry.Meta.Errors[0] != telemetryOmitted {
+		t.Fatal("missing omission notice")
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		if req.Telemetry.Scripts[name].Data.(map[string]any)["output"] == nil {
+			t.Fatalf("lost healthy report %s", name)
+		}
+	}
+}
+
+func TestBoundTelemetryFullEnvelope(t *testing.T) {
+	req := PollRequest{}
+	req.Telemetry.Scripts = map[string]telemetry.Report{}
+	id := &req.Telemetry.Device.Identity
+	id.Name = strings.Repeat("a", maxStringBytes)
+	id.IPAddress, id.MACAddress = id.Name, id.Name
+	size, _, _ := req.fitEnvelope()
+	id.UUID = strings.Repeat("b", maxTelemetryBytes-size)
+	req.Telemetry.Scripts["extra"] = telemetry.Report{Data: "ok"}
+	req.boundTelemetry()
+	body, err := json.Marshal(req)
+	if err != nil || len(body) >= maxTelemetryBytes || len(req.Telemetry.Meta.Errors) != 1 {
+		t.Fatalf("omission notice overflowed the envelope (%d bytes, %v)", len(body), err)
+	}
+}
+
+func TestBoundTelemetryKeyCount(t *testing.T) {
+	req := PollRequest{}
+	req.Telemetry.Scripts = map[string]telemetry.Report{}
+	_, keys, _ := req.fitEnvelope()
+	// Each report has a name and a data field in addition to its output.
+	remaining := maxTelemetryKeys - keys - 2*4
+	var fields map[string]int
+	for i := range 4 {
+		fields = map[string]int{}
+		for j := range min(remaining, maxObjectEntries) {
+			fields[fmt.Sprint(j)] = j
+		}
+		req.Telemetry.Scripts[fmt.Sprint(i)] = telemetry.Report{Data: fields}
+		remaining -= len(fields)
+	}
+	req.boundTelemetry()
+	if _, ok := req.Telemetry.Scripts["3"].Data.(map[string]int); !ok {
+		t.Fatal("dropped a report at the key limit")
+	}
+	fields["extra"] = 1
+	req.boundTelemetry()
+	if _, ok := req.Telemetry.Scripts["3"].Data.(map[string]int); ok {
+		t.Fatal("kept a report beyond the key limit")
+	}
+}
+
+func TestBoundTelemetryReportCount(t *testing.T) {
+	reports := map[string]telemetry.Report{}
+	for i := range maxObjectEntries + 1 {
+		reports[fmt.Sprintf("%03d", i)] = telemetry.Report{Data: 1}
+		if i+1 < maxObjectEntries {
+			continue
+		}
+		req := PollRequest{Telemetry: telemetry.Payload{Scripts: reports}}
+		req.boundTelemetry()
+		if len(req.Telemetry.Scripts) != maxObjectEntries || len(req.Telemetry.Meta.Errors) != i+1-maxObjectEntries {
+			t.Fatalf("%d reports produced %d retained and %d errors", i+1, len(req.Telemetry.Scripts), len(req.Telemetry.Meta.Errors))
+		}
 	}
 }

@@ -3,6 +3,7 @@ package transport
 import (
 	"encoding/json/v2"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
@@ -27,13 +28,28 @@ const (
 func (req *PollRequest) boundTelemetry() {
 	reports := req.Telemetry.Scripts
 	req.Telemetry.Scripts = make(map[string]telemetry.Report)
+	size, keys, ok := req.fitEnvelope()
+	if !ok || req.fitReports(reports, size, keys) {
+		return
+	}
+
+	// Budget the omission notice before choosing the final prefix.
+	req.Telemetry.Meta.Errors = []string{telemetryOmitted}
+	clear(req.Telemetry.Scripts)
+	if size, keys, ok := req.fitEnvelope(); ok {
+		req.fitReports(reports, size, keys)
+	}
+}
+
+// fitEnvelope bounds the normalized document before scripts are added.
+func (req *PollRequest) fitEnvelope() (size, keys int, ok bool) {
 	base := func() (int, int, bool) {
 		return measureTelemetry(struct {
 			telemetry.Payload
 			ConnectionStatus frp.ConnectionStatus `json:"connection_status"`
 		}{req.Telemetry, req.ConnectionStatus}, 0)
 	}
-	size, keys, ok := base()
+	size, keys, ok = base()
 	if !ok {
 		req.Telemetry.Meta.Errors = []string{telemetryOmitted}
 		size, keys, ok = base()
@@ -44,18 +60,21 @@ func (req *PollRequest) boundTelemetry() {
 	}
 	if !ok {
 		req.Telemetry = telemetry.Payload{Scripts: map[string]telemetry.Report{}, Meta: telemetry.PollMeta{Errors: []string{telemetryOmitted}}}
-		return
 	}
+	return size, keys, ok
+}
 
-	// Measure each report once. Stable ordering makes aggregate overflow predictable.
+// fitReports visits names in a stable order and reports whether every script
+// could be represented, either by its output or by a per-script diagnostic.
+func (req *PollRequest) fitReports(reports map[string]telemetry.Report, size, keys int) bool {
+	complete := true
 	for _, name := range slices.Sorted(maps.Keys(reports)) {
 		if len(req.Telemetry.Scripts) == maxObjectEntries {
-			req.Telemetry.Meta.Errors = []string{telemetryOmitted}
-			break
+			return false
 		}
 		nameJSON, err := json.Marshal(name)
 		if err != nil || len(name) > maxKeyBytes {
-			req.Telemetry.Meta.Errors = []string{telemetryOmitted}
+			complete = false
 			continue
 		}
 		report := reports[name]
@@ -69,22 +88,17 @@ func (req *PollRequest) boundTelemetry() {
 			n, k, _ = measureTelemetry(report, 2)
 		}
 		if size+overhead+n > maxTelemetryBytes || keys+1+k > maxTelemetryKeys {
-			req.Telemetry.Meta.Errors = []string{telemetryOmitted}
-			break
+			return false
 		}
 		size += overhead + n
 		keys += 1 + k
 		req.Telemetry.Scripts[name] = report
 	}
-	// Account for a diagnostic added after measuring the base document.
-	if _, _, ok := base(); !ok {
-		req.Telemetry.Scripts = map[string]telemetry.Report{}
-		req.Telemetry.Meta.Errors = []string{telemetryOmitted}
-	}
+	return complete
 }
 
-// Decode the wire representation so typed maps, nested structs, and omitted
-// fields count exactly as they do in the server's JSON tree.
+// Decode the wire representation to count the fields actually sent. Budget
+// for the server's re-encoding of floating-point numbers before persistence.
 func measureTelemetry(value any, depth int) (size, keys int, valid bool) {
 	body, err := json.Marshal(value)
 	if err != nil || len(body) > maxTelemetryBytes {
@@ -94,15 +108,18 @@ func measureTelemetry(value any, depth int) (size, keys int, valid bool) {
 	if err := json.Unmarshal(body, &tree); err != nil {
 		return 0, 0, false
 	}
-	valid = withinTelemetryLimits(tree, depth, &keys)
-	return len(body), keys, valid
+	size = len(body)
+	valid = withinTelemetryLimits(tree, depth, &keys, &size)
+	return size, keys, valid && size <= maxTelemetryBytes
 }
 
-func withinTelemetryLimits(value any, depth int, keys *int) bool {
+func withinTelemetryLimits(value any, depth int, keys, size *int) bool {
 	if depth > maxDepth {
 		return false
 	}
 	switch v := value.(type) {
+	case float64:
+		*size += serverNumberPadding(v)
 	case string:
 		return len(v) <= maxStringBytes
 	case []any:
@@ -110,7 +127,7 @@ func withinTelemetryLimits(value any, depth int, keys *int) bool {
 			return false
 		}
 		for _, child := range v {
-			if !withinTelemetryLimits(child, depth+1, keys) {
+			if !withinTelemetryLimits(child, depth+1, keys, size) {
 				return false
 			}
 		}
@@ -120,10 +137,20 @@ func withinTelemetryLimits(value any, depth int, keys *int) bool {
 			return false
 		}
 		for key, child := range v {
-			if len(key) > maxKeyBytes || !withinTelemetryLimits(child, depth+1, keys) {
+			if len(key) > maxKeyBytes || !withinTelemetryLimits(child, depth+1, keys, size) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// Go uses exponent notation outside this range. Jason can add a decimal
+// point and a zero to the mantissa, e.g. 1e-7 becomes 1.0e-7.
+func serverNumberPadding(value float64) int {
+	magnitude := math.Abs(value)
+	if magnitude != 0 && (magnitude < 1e-6 || magnitude >= 1e21) {
+		return 2
+	}
+	return 0
 }

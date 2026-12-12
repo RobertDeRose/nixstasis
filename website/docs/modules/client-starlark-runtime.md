@@ -41,9 +41,10 @@ to 1 MiB before parsing, for files and server-delivered content alike.
 use `scripts.dir`. Discovery also searches the packaged script directory.
 
 The server accepts at most 16,384 bytes per string and 65,536 bytes for the normalized telemetry document,
-including connection status. The client considers reports in name order and replaces oversized results with
-a small error report when it fits. If even a diagnostic would exceed the remaining budget, the client reports
-the omission in the poll metadata. A script exceeding these limits cannot block command delivery.
+including connection status. The client budgets for the server's encoding of numbers in exponent notation.
+It considers reports in name order and replaces oversized results with a small error report when it fits.
+When a report must be omitted, the client reserves space for a notice in the poll metadata and retains
+the earlier reports that fit. The device can still check in and receive commands.
 See [Server Monitoring](server-monitoring.md#boundaries) for nesting and collection limits.
 
 ### Builtins

@@ -88,7 +88,14 @@ func hydratePayloads(ctx context.Context, fetcher BatchClient, uuid string, cmds
 		})
 	}
 
-	for idx := range cmds {
+	// A failed fetch still consumes the ID. Decide this before workers
+	// run so a later occurrence can never replace the first command.
+	seen := make(commandIDs, len(cmds))
+	for idx, cmd := range cmds {
+		if failure := seen.check(cmd.CommandID); failure != nil {
+			results[idx].failure = failure
+			continue
+		}
 		jobs <- idx
 	}
 	close(jobs)

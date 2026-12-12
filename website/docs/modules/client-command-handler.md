@@ -36,7 +36,8 @@ Unknown command types return a failed result.
   `ssh_authorize`, `ssh_revoke`, and `apply_command_policy`) run one at a time; other commands run up to eight at once.
   Each command has a five-second timeout.
 - **Batches:** results are matched to commands by ID. A repeated command ID in one batch is ignored after its first
-  occurrence and reported as failed with `duplicate_command_id`.
+  occurrence and reported as failed with `duplicate_command_id`. The first occurrence owns the ID even if
+  fetching its payload fails.
 - **Deferred payloads:** the poll loop fetches payloads sent by reference before calling the handler. A missing or
   invalid payload becomes a failed result, and the handler never runs partial content.
 - **Command policy:** the local `runtime.exec_commands` applies only until the server delivers a policy. From then on,

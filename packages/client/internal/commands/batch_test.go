@@ -132,6 +132,9 @@ func TestProcessBatchCapsBeforeFetchingAndReportsInvalidReferences(t *testing.T)
 	client := &fakeCommandClient{}
 	handler := &fakeCommandHandler{}
 	batch := make([]transport.CommandRequest, MaxCommandsPerPoll+1)
+	for i := range batch {
+		batch[i].CommandID = fmt.Sprint(i)
+	}
 	batch[0] = transport.CommandRequest{CommandID: "bad", PayloadRef: "bad ref"}
 	batch[MaxCommandsPerPoll] = transport.CommandRequest{CommandID: "extra", PayloadRef: "extra"}
 	if err := ProcessBatch(context.Background(), client, handler, "device", batch); err != nil {
@@ -142,5 +145,26 @@ func TestProcessBatchCapsBeforeFetchingAndReportsInvalidReferences(t *testing.T)
 	}
 	if len(client.results) != 1 || client.results[0].CommandID != "bad" || client.results[0].Status != transport.CommandStatusFailed {
 		t.Fatalf("unexpected failures: %+v", client.results)
+	}
+}
+
+func TestFailedFetchConsumesCommandID(t *testing.T) {
+	client := &fakeCommandClient{}
+	handler := &fakeCommandHandler{}
+	batch := []transport.CommandRequest{
+		{CommandID: "repeat", PayloadRef: "invalid ref"},
+		{CommandID: "repeat", Type: "list_scripts"},
+		{CommandID: "repeat", PayloadRef: "another"},
+	}
+	if err := ProcessBatch(t.Context(), client, handler, "device", batch); err != nil {
+		t.Fatal(err)
+	}
+	if len(handler.commands) != 0 || client.maxInFlight.Load() != 0 || len(client.results) != 3 {
+		t.Fatalf("duplicate reached fetch or execution: %+v", client.results)
+	}
+	for _, result := range client.results[1:] {
+		if result.Error != "duplicate_command_id" {
+			t.Errorf("unexpected duplicate result: %+v", result)
+		}
 	}
 }

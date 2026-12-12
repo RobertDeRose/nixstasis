@@ -63,6 +63,21 @@ func NewHandlerWithSSHAuthRuntimeConfigAndPolicyStore(scriptsDir string, sshStor
 	return handler
 }
 
+type commandIDs map[string]bool
+
+func (seen commandIDs) check(id string) *transport.CommandResult {
+	if id == "" {
+		failure := failureResult(id, "missing_command_id")
+		return &failure
+	}
+	if seen[id] {
+		failure := failureResult(id, "duplicate_command_id")
+		return &failure
+	}
+	seen[id] = true
+	return nil
+}
+
 // ExecuteBatch runs at most MaxCommandsPerPoll commands in input order.
 // Independent commands may execute concurrently. Results retain their
 // original positions, including failures for missing or duplicate IDs.
@@ -72,7 +87,7 @@ func (h *Handler) ExecuteBatch(ctx context.Context, commands []transport.Command
 	}
 
 	results := make([]transport.CommandResult, len(commands))
-	seen := make(map[string]bool)
+	seen := make(commandIDs, len(commands))
 
 	var wg sync.WaitGroup
 	var batch []int
@@ -103,15 +118,10 @@ func (h *Handler) ExecuteBatch(ctx context.Context, commands []transport.Command
 		batch = nil
 	}
 	for i, cmd := range commands {
-		if cmd.CommandID == "" {
-			results[i] = failureResult(cmd.CommandID, "missing_command_id")
+		if failure := seen.check(cmd.CommandID); failure != nil {
+			results[i] = *failure
 			continue
 		}
-		if seen[cmd.CommandID] {
-			results[i] = failureResult(cmd.CommandID, "duplicate_command_id")
-			continue
-		}
-		seen[cmd.CommandID] = true
 
 		if commandRequiresSerial(cmd) {
 			flushBatch()

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-test("dashboard and static viewer display the same UTF-8 log", async () => {
+test("dashboard decodes UTF-8 before rendering with the shared log viewer", async () => {
   let hooks
   globalThis.window = { atob, LiveDashboard: { registerCustomHooks: value => { hooks = value } } }
   try {

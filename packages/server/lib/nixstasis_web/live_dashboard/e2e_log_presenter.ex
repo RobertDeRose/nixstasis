@@ -23,6 +23,11 @@ defmodule NixstasisWeb.LiveDashboard.E2ELogPresenter do
                             ))
   @action_data_body_keys MapSet.new(~w(body_json body_preview))
 
+  @doc "Bounds a log at a code point boundary before repairing malformed bytes."
+  def parse_preview(content, max_bytes) do
+    content |> String.byte_slice(0, max_bytes) |> parse_entries()
+  end
+
   def parse_entries(content) do
     {entries, context} =
       content

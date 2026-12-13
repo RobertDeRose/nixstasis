@@ -3,6 +3,17 @@ defmodule NixstasisWeb.LiveDashboard.E2ELogPresenterTest do
 
   alias NixstasisWeb.LiveDashboard.E2ELogPresenter
 
+  test "a preview keeps complete steps after malformed bytes and drops a split final character" do
+    step = encode_lines([%{"schema" => "e2e_log.v1", "level" => "step", "action" => "café", "status" => "passed"}])
+    prefix = <<255, 10>> <> step <> "end"
+    log = prefix <> "🌎\nexcluded"
+
+    assert [bad, step, last] = E2ELogPresenter.parse_preview(log, byte_size(prefix) + 2)
+    assert bad.payload_pretty =~ "�"
+    assert step.step_header.action == "café"
+    assert Jason.decode!(last.payload_pretty) == %{"raw_line" => "end"}
+  end
+
   test "journey start/complete-only logs are suppressed" do
     log =
       encode_lines([

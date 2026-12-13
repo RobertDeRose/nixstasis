@@ -214,9 +214,11 @@ from the example template if the host does not already have one. It also ensures
 the `nixstasis` system user has `/var/lib/nixstasis` as its home and owns the
 managed script directory `/var/lib/nixstasis/scripts`. Packaged scripts under
 `/usr/libexec/nixstasis/scripts` remain root-owned and are discovered as
-read-only system scripts. Upgrades migrate the exact former packaged default
-`/usr/libexec/nixstasis/scripts` to the writable state directory. Remote SSH
-access uses a separate `nixstasis-support` account with `/bin/bash` as its
+read-only system scripts. The installer preserves an existing `scripts.dir`.
+If it points to the packaged directory, set it to `/var/lib/nixstasis/scripts`
+in `/etc/nixstasis/config.yaml` so the service can install scripts.
+
+Remote SSH access uses a separate `nixstasis-support` account with `/bin/bash` as its
 login shell, in-memory SSH keys handled via an OpenSSH `AuthorizedKeysCommand`
 helper backed by the client runtime over local IPC, and passwordless sudo for
 diagnostics and repair work.

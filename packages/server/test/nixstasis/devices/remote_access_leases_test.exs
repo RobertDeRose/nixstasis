@@ -13,9 +13,15 @@ defmodule Nixstasis.Devices.RemoteAccessLeasesTest do
     restart_manager()
     assert Devices.remote_access_lease_active?(first)
     assert Devices.remote_access_lease_active?(second)
+    :ok = Phoenix.PubSub.subscribe(Nixstasis.PubSub, "devices")
+    id = device.id
     assert :ok = Devices.close_remote_access_lease(second)
+    assert_receive {:device_remote_access_changed, %{id: ^id, remote_access_requested: true}}
     assert Devices.remote_access_lease_active?(first)
     assert Devices.get_device!(device.id).remote_access_owner == "first"
+
+    assert :ok = Devices.close_remote_access_lease(first)
+    assert_receive {:device_remote_access_changed, %{id: ^id, remote_access_requested: false}}
   end
 
   test "newest lease selects its own profile and expiry and closing it restores the previous lease" do

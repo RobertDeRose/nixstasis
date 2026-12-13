@@ -406,6 +406,44 @@ defmodule Nixstasis.ProvisioningTest do
     assert Agent.get(counter, & &1) == 2
   end
 
+  test "a conflict retry cannot upload after the original lease expires" do
+    device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:02"})
+    parent = self()
+
+    assert {:ok, delivery} =
+             Provisioning.deliver(operator_session(device), device.id, "bundle",
+               filename: "config-bundle.tar.gz",
+               readiness_fun: readiness_success_fun(),
+               submit_fun: fn _, _, _ ->
+                 send(parent, :uploaded)
+                 {:error, {:http, 409, "queue full"}}
+               end,
+               sleep_fun: fn _ -> expire_lease(device) end
+             )
+
+    assert_received :uploaded
+    refute_received :uploaded
+    assert delivery.state == :failed
+    assert delivery.error =~ "lease expired before upload"
+    assert delivery.lease_withdrawn_at
+  end
+
+  test "a terminal upload response still permits verification at the supplied job URL" do
+    device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:02"})
+
+    assert {:ok, %{state: :succeeded}} =
+             Provisioning.deliver(operator_session(device), device.id, "bundle",
+               filename: "config-bundle.tar.gz",
+               readiness_fun: readiness_success_fun(),
+               submit_fun: fn _, _, _ ->
+                 {:ok, %{job_id: "done", job_url: "/api/jobs/done", state: "succeeded"}}
+               end,
+               get_job_fun: fn _, _ ->
+                 {:ok, %{"id" => "done", "state" => "succeeded", "result" => %{}}}
+               end
+             )
+  end
+
   test "keeps access and records an indeterminate delivery after an ambiguous upload" do
     device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:03"})
 
@@ -591,7 +629,30 @@ defmodule Nixstasis.ProvisioningTest do
     refute Devices.get_device!(device.id).remote_access_requested
   end
 
-  test "marks a delivery indeterminate when its route lease expires while polling" do
+  test "a terminal response cannot complete a delivery whose lease expired during the request" do
+    device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:07"})
+
+    assert {:ok, delivery} =
+             Provisioning.deliver(operator_session(device), device.id, "bundle",
+               filename: "config-bundle.tar.gz",
+               readiness_fun: readiness_success_fun(),
+               submit_fun: fn _, _, _ ->
+                 {:ok, %{job_id: "expiring", job_url: "/api/jobs/expiring", state: "running"}}
+               end,
+               get_job_fun: fn _, _ ->
+                 expire_lease(device)
+                 {:ok, %{"id" => "expiring", "state" => "succeeded", "result" => %{}}}
+               end
+             )
+
+    assert delivery.state == :indeterminate
+    assert delivery.job_state == "running"
+    assert delivery.lease_withdrawn_at
+    refute delivery.completed_at
+    refute Devices.get_device!(device.id).remote_access_requested
+  end
+
+  test "marks a delivery indeterminate when its route lease expires before the first poll" do
     device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:06"})
 
     assert {:ok, %{state: :indeterminate, lease_withdrawn_at: withdrawn_at}} =
@@ -599,8 +660,7 @@ defmodule Nixstasis.ProvisioningTest do
                filename: "config-bundle.tar.gz",
                readiness_fun: readiness_success_fun(),
                submit_fun: fn _url, _body, _filename ->
-                 lease = Repo.get_by!(Devices.RemoteAccessLease, device_id: device.id, owner_kind: "provisioning")
-                 :ok = Devices.expire_remote_access_lease(lease.id)
+                 expire_lease(device)
                  {:ok, %{job_id: "job-expiring", job_url: "/api/jobs/job-expiring", state: "running"}}
                end,
                get_job_fun: fn _url, _opts -> flunk("must not poll after lease expiry") end
@@ -622,6 +682,11 @@ defmodule Nixstasis.ProvisioningTest do
 
     refute Devices.get_device!(pending.id).remote_access_requested
     refute Devices.get_device!(unauthorized.id).remote_access_requested
+  end
+
+  defp expire_lease(device) do
+    lease = Repo.get_by!(Devices.RemoteAccessLease, device_id: device.id, owner_kind: "provisioning")
+    :ok = Devices.expire_remote_access_lease(lease.id)
   end
 
   defp running_delivery(device) do

@@ -37,6 +37,11 @@ defmodule Nixstasis.Devices.RemoteAccess do
 
   def for_kind(kind), do: Repo.all(from l in Lease, where: l.owner_kind == ^kind and is_nil(l.revoked_at))
 
+  @doc "Checks ownership and current lease validity in one database query."
+  def active_for_owner?(kind, id) do
+    Repo.exists?(from l in active_query(), where: l.owner_kind == ^kind and l.owner_id == ^id)
+  end
+
   def active?(id) do
     with {:ok, id} <- Ecto.UUID.cast(id) do
       Repo.exists?(from l in active_query(), where: l.id == ^id)

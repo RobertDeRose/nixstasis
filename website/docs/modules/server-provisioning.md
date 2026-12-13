@@ -88,13 +88,16 @@ The guiding rule is that the server never risks creating the same provisioning j
 | `failed`                | The provisioning service reported failure, or the request was rejected.   | withdrawn                                |
 | `indeterminate`         | A network error, a 5xx, or the polling deadline left the outcome unknown. | kept until withdrawn or until it expires |
 
-- **Only a `409` is retried**, at most twice, with a growing delay. A `202` is never sent again.
+- **Only a `409` is retried**, at most twice, with a growing delay. The server checks the original lease before
+  each attempt. After a `202`, it never repeats the upload. If the response includes a job URL, the server
+  verifies the outcome there, even when the upload response already reports a terminal state.
 - **An unclear upload becomes `indeterminate`.** That covers a network error, a 5xx, or an oversized `202` or 5xx
   response. A definite 4xx that is too large fails without the server reading the body.
 - **Polling never re-uploads.** Each wait and job request is capped at the remaining poll budget.
   The request deadline covers the connection and the entire response, even if data keeps arriving.
-  Expiry leaves the outcome indeterminate.
-  A late response leaves the outcome indeterminate. A `404` received within the deadline counts as a failure.
+  The original route lease and the polling deadline must both be valid before and after each request.
+  If either expires during a request, the outcome stays indeterminate even if the job reports success.
+  A `404` received while both are valid counts as a failure.
 - **If the device never becomes reachable**, the delivery fails before anything is posted, and the lease is withdrawn.
 
 Deliveries are identified by device, artifact SHA-256, and attempt ID. Asking again for an attempt that is still

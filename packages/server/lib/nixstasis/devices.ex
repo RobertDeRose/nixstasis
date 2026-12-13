@@ -1574,22 +1574,26 @@ defmodule Nixstasis.Devices do
   defp acknowledge_result(device, id, result) do
     Ash.transact(PendingCommand, fn ->
       # Lock before inspecting status so concurrent submissions cannot both publish a result.
-      command =
+      lookup =
         PendingCommand
         |> Ash.Query.filter(device_id == ^device.id and id == ^id)
         |> Ash.Query.lock(:for_update)
-        |> Ash.read_one!(domain: Domain)
+        |> Ash.read_one(domain: Domain)
 
-      case command do
-        nil ->
+      case lookup do
+        {:error, _} = error ->
+          error
+
+        {:ok, nil} ->
           :unknown
 
-        %{status: :acked} ->
+        {:ok, %{status: :acked}} ->
           nil
 
-        command ->
-          payload =
-            merge_command_result(command.command_payload, result, DateTime.utc_now(), command_result_status(result))
+        {:ok, command} ->
+          result = replace_nuls(result)
+
+          payload = merge_command_result(command.command_payload, result)
 
           with {:ok, notify} <- route_result(device, command.command_payload, result),
                {:ok, _} <- Domain.update_pending_command(command, %{status: :acked, command_payload: payload}) do
@@ -1597,6 +1601,36 @@ defmodule Nixstasis.Devices do
           end
       end
     end)
+  end
+
+  defp merge_command_result(payload, result) do
+    status = result["status"] || result[:status]
+
+    payload
+    |> Map.put("result", result)
+    |> Map.put("result_status", if(status in ["OK", :OK], do: "ok", else: "failed"))
+    |> Map.put("result_received_at", DateTime.utc_now())
+  end
+
+  # PostgreSQL rejects NUL in both text and JSONB. Normalize once for the
+  # command record and its policy or workbench write in the same transaction.
+  defp replace_nuls(value) when is_binary(value), do: String.replace(value, "\0", "�")
+  defp replace_nuls(values) when is_list(values), do: Enum.map(values, &replace_nuls/1)
+
+  defp replace_nuls(values) when is_map(values) do
+    # Replacing NUL with U+FFFD in keys could silently combine distinct fields.
+    escape_keys? = Enum.any?(values, fn {key, _} -> is_binary(key) and String.contains?(key, "\0") end)
+
+    Map.new(values, fn {key, value} ->
+      key = if escape_keys? and is_binary(key), do: escape_result_key(key), else: key
+      {key, replace_nuls(value)}
+    end)
+  end
+
+  defp replace_nuls(value), do: value
+
+  defp escape_result_key(key) do
+    key |> String.replace("\\", "\\\\") |> String.replace("\0", "\\u0000")
   end
 
   # A standalone payload reference may also be a UUID. Only workbench commands own a run.
@@ -2137,25 +2171,6 @@ defmodule Nixstasis.Devices do
     )
 
     :ok
-  end
-
-  defp command_result_status(result) do
-    status = Map.get(result, "status") || Map.get(result, :status)
-    if status in ["OK", :OK], do: "ok", else: "failed"
-  end
-
-  defp merge_command_result(command_payload, result, now, status) do
-    payload =
-      if is_map(command_payload) do
-        command_payload
-      else
-        %{}
-      end
-
-    payload
-    |> Map.put("result", result)
-    |> Map.put("result_status", status)
-    |> Map.put("result_received_at", now)
   end
 
   defp find_payload_by_ref(device_id, ref) do

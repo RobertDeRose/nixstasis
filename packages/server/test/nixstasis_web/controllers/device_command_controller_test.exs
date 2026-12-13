@@ -92,6 +92,48 @@ defmodule NixstasisWeb.DeviceCommandControllerTest do
     end
   end
 
+  test "NULs in a result cannot stall the batch or poison a policy write", %{
+    conn: conn,
+    device: device,
+    token: token,
+    command: first
+  } do
+    {:ok, assignment} = Nixstasis.CommandAllowlists.queue_revoke_all(device.id)
+    {:ok, last} = Devices.queue_command(device, %{"type" => "list_scripts"})
+    policy = Enum.find(Devices.pop_pending_commands(device), &(&1.command_payload["type"] == "apply_command_policy"))
+
+    results = [
+      %{"command_id" => first.id, "status" => "OK"},
+      %{
+        "command_id" => policy.id,
+        "status" => "FAILED",
+        "error" => "failed\0here",
+        "output" => [%{"key\0" => ["a\0b", "literal\\u0000", 1, true, nil], "key\\u0000" => "distinct"}]
+      },
+      %{"command_id" => last.id, "status" => "OK"}
+    ]
+
+    for _ <- 1..2 do
+      response =
+        post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/command_results", %{results: results})
+
+      assert json_response(response, 202)["data"]["acknowledged_count"] == 3
+    end
+
+    assert {:ok, [delivery]} = Domain.list_command_policy_delivery_results()
+    assert delivery.assignment_id == assignment.id
+    assert delivery.failure_reason == "failed�here"
+
+    assert delivery.client_payload["output"] == [
+             %{"key\\u0000" => ["a�b", "literal\\u0000", 1, true, nil], "key\\\\u0000" => "distinct"}
+           ]
+
+    saved = Nixstasis.Repo.get!(Devices.PendingCommand, policy.id)
+    assert saved.command_payload["result"] == delivery.client_payload
+    assert Devices.command_result_status(device.id, first.id) == :ok
+    assert Devices.command_result_status(device.id, last.id) == :ok
+  end
+
   test "a failed write leaves only that command pending and the batch can be replayed", %{
     conn: conn,
     device: device,

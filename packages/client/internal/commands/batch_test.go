@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"reflect"
 	"sync/atomic"
 	"syscall"
@@ -178,7 +179,7 @@ func TestFailedFetchConsumesCommandID(t *testing.T) {
 }
 
 func TestProcessBatchRetriesInterruptedSubmissions(t *testing.T) {
-	for _, cause := range []error{transport.ErrServiceUnavailable, context.DeadlineExceeded, io.ErrUnexpectedEOF, &net.OpError{Op: "write", Err: syscall.ECONNRESET}} {
+	for _, cause := range []error{transport.HTTPStatusError(http.StatusServiceUnavailable), context.DeadlineExceeded, io.ErrUnexpectedEOF, &net.OpError{Op: "write", Err: syscall.ECONNRESET}} {
 		var processor BatchProcessor
 		client := &fakeCommandClient{sendErr: fmt.Errorf("submit: %w", cause)}
 		handler := &fakeCommandHandler{results: []transport.CommandResult{{CommandID: "first", Status: transport.CommandStatusOK}}}
@@ -199,6 +200,30 @@ func TestProcessBatchRetriesInterruptedSubmissions(t *testing.T) {
 	}
 }
 
+func TestProcessBatchReleasesSavedResultsOnTerminalRejection(t *testing.T) {
+	var processor BatchProcessor
+	client := &fakeCommandClient{sendErr: transport.HTTPStatusError(http.StatusServiceUnavailable)}
+	handler := &fakeCommandHandler{results: []transport.CommandResult{{CommandID: "first"}}}
+	process := func(cmds ...transport.CommandRequest) error {
+		return processor.ProcessBatch(t.Context(), client, handler, "device", cmds)
+	}
+	if err := process(transport.CommandRequest{CommandID: "first"}); err == nil || !processor.HasPendingResults("device") {
+		t.Fatalf("first submission was not retained: %v", err)
+	}
+
+	client.sendErr = transport.HTTPStatusError(http.StatusRequestEntityTooLarge)
+	handler.called = false
+	if err := process(); !errors.Is(err, client.sendErr) || handler.called || processor.HasPendingResults("device") {
+		t.Fatalf("retry error = %v, executed = %t, still pending = %t", err, handler.called, processor.HasPendingResults("device"))
+	}
+
+	client.sendErr = nil
+	handler.results = []transport.CommandResult{{CommandID: "next"}}
+	if err := process(transport.CommandRequest{CommandID: "next"}); err != nil || !handler.called || client.results[0].CommandID != "next" {
+		t.Fatalf("next command blocked: %v, results = %+v", err, client.results)
+	}
+}
+
 func TestProcessBatchDoesNotRetryOtherErrorsOrSwitchDevices(t *testing.T) {
 	for _, tc := range []struct {
 		err        error
@@ -206,7 +231,7 @@ func TestProcessBatchDoesNotRetryOtherErrorsOrSwitchDevices(t *testing.T) {
 	}{
 		{errors.New("permanent failure"), "device"},
 		{context.Canceled, "device"},
-		{transport.ErrServiceUnavailable, "other"},
+		{transport.HTTPStatusError(http.StatusServiceUnavailable), "other"},
 	} {
 		var processor BatchProcessor
 		client := &fakeCommandClient{sendErr: tc.err}

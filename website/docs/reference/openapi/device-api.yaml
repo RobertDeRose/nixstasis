@@ -292,7 +292,10 @@ paths:
       security:
         - deviceBearer: []
       summary: Submit command execution results
-      description: Reports the results of commands the device ran. Results for unknown or repeated commands are ignored, and the response counts the ones acknowledged. The same action is available as a generated route.
+      description: >-
+        Reports completed commands. Unknown or malformed IDs are ignored. A replay counts as acknowledged
+        without repeating its effects. The server replaces NUL characters in string values with U+FFFD
+        and escapes affected object keys before storage. The same action is available as a generated route.
       parameters:
         - in: path
           name: id

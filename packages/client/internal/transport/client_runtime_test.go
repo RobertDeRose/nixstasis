@@ -14,6 +14,35 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
 
+func TestCommandResultHTTPRetries(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		retry  bool
+	}{
+		{http.StatusAccepted, false},
+		{http.StatusBadRequest, false},
+		{http.StatusRequestEntityTooLarge, false},
+		{http.StatusRequestTimeout, true},
+		{http.StatusTooManyRequests, true},
+		{http.StatusInternalServerError, true},
+		{http.StatusBadGateway, true},
+		{http.StatusServiceUnavailable, true},
+		{http.StatusGatewayTimeout, true},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+			client := &Client{baseURL: server.URL, httpClient: server.Client()}
+			err := client.SendCommandResults(t.Context(), "device", nil)
+			if (err == nil) != (tc.status == http.StatusAccepted) || RetryableResultError(err) != tc.retry {
+				t.Fatalf("status %d: error = %v, want retry = %t", tc.status, err, tc.retry)
+			}
+		})
+	}
+}
+
 // TestDoJSONBoundsResponseBody verifies that a JSON response body of exactly
 // maxAPIResponseBytes decodes and one byte more fails with the size error.
 func TestDoJSONBoundsResponseBody(t *testing.T) {

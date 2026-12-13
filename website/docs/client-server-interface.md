@@ -441,13 +441,21 @@ Results are matched to the device's commands by `command_id`. Malformed and unkn
 acknowledgement commits together with its script or policy changes. Repeating a committed result counts
 toward `acknowledged_count` without changing the original outcome or repeating its side effects.
 
+PostgreSQL cannot store embedded NUL characters. The server replaces them in string values with the Unicode
+replacement character (U+FFFD). If an object has a NUL in a key, the server escapes NULs as `\u0000` and
+doubles literal backslashes in that object's keys so distinct fields stay distinct.
+
 If a write fails, the server still processes the other results. The `/api/v1` endpoint returns HTTP `503`
 with code `acknowledgement_failed` if any write failed. All successful acknowledgements remain committed.
 
-On HTTP `503`, a timeout or a lost connection during submission, the client keeps the completed batch in memory.
-It sends `pause_commands: true` on subsequent heartbeats and retries the same results after each successful
-heartbeat. It resumes collecting commands on the heartbeat after acknowledgement. A restart or a device ID
-change clears the saved batch.
+On a timeout, lost connection or HTTP `408`, `429`, `500`, `502`, `503` or `504`, the client keeps the completed
+batch in memory. It sends `pause_commands: true` on subsequent heartbeats and retries the same results after each
+successful heartbeat without executing the commands again.
+
+The same rule applies to the first submission and every retry. After acceptance or a terminal error such as
+HTTP `413`, the next heartbeat can claim new commands. The client logs a rejected submission and releases the
+batch. Rejected results may remain unacknowledged on the server. A restart or a device ID change also clears
+the saved batch.
 
 Request:
 

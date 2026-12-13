@@ -50,10 +50,10 @@ func (p *BatchProcessor) ProcessBatch(ctx context.Context, client BatchClient, h
 	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	err := client.SendCommandResults(sendCtx, uuid, results)
-	if err == nil {
-		p.pending = nil
-	} else if transport.RetryableResultError(err) {
+	if transport.RetryableResultError(err) {
 		p.pending = results
+	} else {
+		p.pending = nil
 	}
 	return err
 }

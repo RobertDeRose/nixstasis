@@ -26,8 +26,12 @@ import (
 // ErrDevicePendingApproval indicates registration succeeded but no runtime token has been issued yet.
 var ErrDevicePendingApproval = errors.New("device pending approval")
 
-// ErrServiceUnavailable identifies an HTTP 503 response.
-var ErrServiceUnavailable = errors.New("API returned non-success status: 503")
+// HTTPStatusError identifies an unexpected response without exposing its body or URL.
+type HTTPStatusError int
+
+func (status HTTPStatusError) Error() string {
+	return fmt.Sprintf("API returned non-success status: %d", status)
+}
 
 const maxAPIResponseBytes = 1 << 20
 
@@ -157,13 +161,8 @@ func (c *Client) doJSONWithBearer(ctx context.Context, method, endpoint, bearerT
 		_ = resp.Body.Close()
 	}()
 
-	// Check expected statuses
-	ok := slices.Contains(expectedStatuses, resp.StatusCode)
-	if !ok {
-		if resp.StatusCode == http.StatusServiceUnavailable {
-			return ErrServiceUnavailable
-		}
-		return fmt.Errorf("API returned non-success status: %d", resp.StatusCode)
+	if !slices.Contains(expectedStatuses, resp.StatusCode) {
+		return HTTPStatusError(resp.StatusCode)
 	}
 
 	if respBody == nil {
@@ -367,11 +366,19 @@ type CommandResultsRequest struct {
 	Results []CommandResult `json:"results"`
 }
 
-// RetryableResultError reports whether a submission failed before its outcome
-// was known or the server explicitly requested a retry.
+// RetryableResultError reports whether an unchanged batch can be resubmitted
+// after an interrupted request or a temporary HTTP failure.
 func RetryableResultError(err error) bool {
+	if status, ok := errors.AsType[HTTPStatusError](err); ok {
+		switch status {
+		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
+			http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		}
+		return false
+	}
 	var networkError net.Error
-	return errors.Is(err, ErrServiceUnavailable) || errors.As(err, &networkError) ||
+	return errors.As(err, &networkError) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 

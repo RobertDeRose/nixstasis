@@ -361,17 +361,30 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
     refute Enum.any?(assignments, &(&1.device_id == device.id))
   end
 
-  test "catalog categories coexist with manual entries when queued", %{conn: conn, entry: entry} do
-    %{category: category} = create_catalog_fixture()
+  test "each device gets the manual entry and its own catalog path", %{conn: conn} do
+    %{category: category, command: command} = create_catalog_fixture()
+    {:ok, entry} = Domain.create_command_allowlist_entry(%{name: "uname", command_path: "/usr/bin/uname"})
+
+    {:ok, _} =
+      Domain.create_command_catalog_mapping(%{
+        catalog_command_id: command.id,
+        os_family: "fedora",
+        package_manager: "dnf",
+        package_name: "coreutils",
+        command_path: "/bin/df"
+      })
+
     device = approved_device!("AA:BB:CC:AA:BC:05", "catalog-queued")
+    other = approved_device!("AA:BB:CC:AA:BC:06", "catalog-other")
     inventory!(device, package_installed: true, command_path: "/usr/bin/df")
+    inventory!(other, os_release: %{"ID" => "fedora"}, package_installed: true, command_path: "/bin/df")
 
     {:ok, view, _html} = live(conn, ~p"/scripts/command-policies")
 
     view
     |> form("form[phx-submit='preview_assignment']",
       assignment: %{
-        device_ids: [device.id],
+        device_ids: [device.id, other.id],
         entry_ids: [entry.id],
         category_ids: [],
         catalog_command_ids: [],
@@ -388,7 +401,7 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
       |> elem(1)
       |> Enum.find(&(&1.device_id == device.id))
 
-    assert assignment.resolved_policy["commands"] == %{"df" => "/usr/bin/df"}
+    assert assignment.resolved_policy["commands"] == %{"df" => "/usr/bin/df", "uname" => "/usr/bin/uname"}
     assert assignment.source_snapshot["entries"] == [entry.id]
     assert assignment.source_snapshot["catalog_categories"] == [category.id]
     assert assignment.source_snapshot["catalog_version"] == "catalog-v1"
@@ -407,7 +420,11 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
     payload = Jason.decode!(command.command_payload["payload"]["data"])
     assert payload["version"] == assignment.version
     assert payload["revision"] == assignment.revision
-    assert payload["commands"] == %{"df" => "/usr/bin/df"}
+    assert payload["commands"] == assignment.resolved_policy["commands"]
+
+    [other_command] = Nixstasis.Devices.pop_pending_commands(other)
+    other_payload = Jason.decode!(other_command.command_payload["payload"]["data"])
+    assert other_payload["commands"] == %{"df" => "/bin/df", "uname" => "/usr/bin/uname"}
   end
 
   test "periodic refresh keeps command entry modal open", %{conn: conn} do

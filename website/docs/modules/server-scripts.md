@@ -34,8 +34,9 @@ The context offers workbench actions rather than raw create, update, and delete:
 - `archive_draft/2`
 
 A test run sends `run_script`, which runs the script once without installing it. A deployment sends `install_script`
-with the fixed version. Either one accepts at most 250 devices, and reloads the chosen devices from the database,
-within the operator's scope, before it creates anything.
+with the fixed version. Both accept up to 250 distinct devices. The server canonicalizes UUIDs before counting
+targets, so repeated IDs and case variants count once. It checks the operator's scope and reloads all targets
+before creating the run. An invalid, missing or unauthorized target rejects the entire request.
 
 The device picker searches and sorts in the database, within the operator's scope, and shows at most 50 devices at a
 time. Devices already chosen stay chosen when the search changes, and a 251st device is refused. When the run is

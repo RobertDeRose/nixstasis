@@ -224,6 +224,7 @@ defmodule Nixstasis.ScriptsTest do
 
     assert {:error, :unauthorized} = Scripts.queue_test_run(session, draft, version, [other_device])
     assert {:error, :unauthorized} = Scripts.queue_test_run(session, draft, version, [device, other_device])
+    assert {:error, :unauthorized} = Scripts.queue_test_run(session, draft, version, [device, "invalid"])
     assert {:error, :unauthorized} = Scripts.queue_test_run(session, draft, version, [])
 
     {:ok, after_runs} = Domain.list_script_test_runs()
@@ -244,11 +245,12 @@ defmodule Nixstasis.ScriptsTest do
       "device_permissions" => %{"can_manage" => true, "device_ids" => [device_id]}
     }
 
-    assert {:ok, test_run} = Scripts.queue_test_run(session, draft, version, [device])
+    targets = [String.upcase(device_id), device, device_id]
+    assert {:ok, test_run} = Scripts.queue_test_run(session, draft, version, targets)
     assert test_run.target_device_ids == [device_id]
     assert [%{device_id: ^device_id}] = Devices.pop_pending_commands(device)
 
-    assert {:ok, deployment_run} = Scripts.queue_deployment(session, draft, version, [device])
+    assert {:ok, deployment_run} = Scripts.queue_deployment(session, draft, version, targets)
     assert deployment_run.target_device_ids == [device_id]
     assert [%{device_id: ^device_id}] = Devices.pop_pending_commands(device)
 

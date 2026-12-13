@@ -410,7 +410,7 @@ defmodule Nixstasis.Scripts do
          {:ok, target_count} <- retry_target_count(resource, run_id),
          :ok <- ensure_target_limit(target_count),
          {:ok, target_ids} <- retry_target_ids(resource, run_id),
-         {:ok, devices} <- reload_authorized_target_devices(session, target_ids) do
+         {:ok, _ids, devices} <- load_targets(session, target_ids) do
       {:ok, devices}
     end
   end
@@ -452,18 +452,12 @@ defmodule Nixstasis.Scripts do
   defp ensure_target_limit(count) when is_integer(count) and count <= @script_target_limit, do: :ok
   defp ensure_target_limit(_count), do: {:error, :too_many_targets}
 
-  defp reload_authorized_target_devices(session, target_ids) do
-    with true <- Authorization.can_target_devices?(session, target_ids),
-         devices <-
-           Devices.list_devices(
-             authorized_device_ids: target_ids,
-             limit: @script_target_limit,
-             select: [:id]
-           ),
-         true <- length(devices) == length(Enum.uniq(target_ids)) do
-      {:ok, devices}
-    else
-      _ -> {:error, :unauthorized}
+  defp load_targets(session, targets) do
+    with {:ok, ids} <- Authorization.authorized_target_ids(session, targets),
+         :ok <- ensure_target_limit(length(ids)) do
+      devices = Devices.list_devices(authorized_device_ids: ids, limit: @script_target_limit, select: [:id])
+
+      if length(devices) == length(ids), do: {:ok, ids, devices}, else: {:error, :unauthorized}
     end
   end
 
@@ -483,9 +477,7 @@ defmodule Nixstasis.Scripts do
   defp queue_run(session, draft, version, targets, kind) do
     with :ok <- check_capability(session, kind),
          {:ok, actor_id} <- Authorization.actor_id(session),
-         ids <- targets |> Enum.map(&device_id/1) |> Enum.uniq(),
-         :ok <- ensure_target_limit(length(ids)),
-         {:ok, devices} <- reload_authorized_target_devices(session, ids),
+         {:ok, ids, devices} <- load_targets(session, targets),
          {:ok, version} <- reload_script_version(version),
          :ok <- require_validated_version(version),
          :ok <- ensure_downloadable_payload(draft.name, version.rendered_content),
@@ -667,8 +659,8 @@ defmodule Nixstasis.Scripts do
 
   defp withdraw_run(session, run) do
     with %{status: status} = current when status in [:pending, :running] <- locked_run(run.__struct__, run.id),
-         true <- Authorization.can_target_devices?(session, current.target_device_ids) do
-      Devices.withdraw_script_commands(current.id, current.target_device_ids)
+         {:ok, ids} <- Authorization.authorized_target_ids(session, current.target_device_ids) do
+      Devices.withdraw_script_commands(current.id, ids)
 
       current
       |> run_actions()
@@ -684,7 +676,7 @@ defmodule Nixstasis.Scripts do
 
       update_run(current, run_update_attrs(:failed))
     else
-      false -> {:ok, :unauthorized}
+      {:error, :unauthorized} -> {:ok, :unauthorized}
       _ -> {:ok, :not_running}
     end
   end
@@ -785,10 +777,6 @@ defmodule Nixstasis.Scripts do
 
     Enum.map(run.target_device_ids, &Map.get(actions, &1, :queued))
   end
-
-  defp device_id(%Device{id: id}), do: id
-  defp device_id(%{id: id}), do: id
-  defp device_id(id) when is_binary(id), do: id
 
   defp timestamp_client_result(%{status: :acknowledged} = attrs) do
     Map.put(attrs, :acknowledged_at, DateTime.utc_now())

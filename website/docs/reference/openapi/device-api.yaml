@@ -332,7 +332,7 @@ paths:
         "429":
           description: Command-result rate limit exceeded
         "503":
-          description: Recording a result failed. Retrying the batch counts earlier acknowledgements without applying their effects twice.
+          description: At least one write failed. Other results are still processed. Retrying the batch does not repeat acknowledged effects.
   /api/v1/devices/{id}/command_payloads/{ref}:
     get:
       security:
@@ -577,13 +577,12 @@ components:
             lease_withdrawn_at: {type: string, format: date-time}
     CommandRequest:
       type: object
+      required: [type]
       properties:
         command_id:
           type: string
         type:
           type: string
-          enum: [list_scripts, install_script, remove_script, run_script, apply_command_policy, ssh_authorize, ssh_revoke]
-          description: Dynamic SSH authorization commands use the exact versioned payload below; `ssh_revoke` removes a terminal session from the client in-memory store.
         args:
           type: array
           items:
@@ -595,22 +594,51 @@ components:
           type: string
         payload:
           type: object
-          description: For SSH commands, this object has the exact versioned content_type, name, and data fields described below; other command types may use their existing payload shape.
+          description: Inline command data. Deferred commands supply a payload reference instead.
           properties:
-            content_type:
+            content_type: {type: string}
+            name: {type: string}
+            data: {type: string}
+      oneOf:
+        - type: object
+          properties:
+            type:
               type: string
-              enum:
-                - application/vnd.nixstasis.ssh-authorize+json;version=1
-                - application/vnd.nixstasis.ssh-revoke+json;version=1
-              description: Exact versioned dynamic SSH command content type.
-            name:
+              enum: [list_scripts, install_script, remove_script, run_script]
+        - type: object
+          properties:
+            type:
               type: string
-              format: uuid
-              description: Terminal session ref; must match data.session_ref.
-            data:
+              enum: [apply_command_policy]
+            payload:
+              type: object
+              properties:
+                content_type:
+                  type: string
+                  enum: ["application/vnd.nixstasis.command-policy+json;version=1"]
+                name:
+                  description: Policy version, such as policy-1.
+                data:
+                  description: JSON-encoded assignment, revision, version and command map.
+        - type: object
+          properties:
+            type:
               type: string
-              description: JSON-encoded metadata. Authorize data includes target_user=nixstasis-support, ttl_seconds, and session_ref; revoke data includes session_ref.
-          additionalProperties: true
+              enum: [ssh_authorize, ssh_revoke]
+            payload:
+              type: object
+              properties:
+                content_type:
+                  type: string
+                  enum:
+                    - application/vnd.nixstasis.ssh-authorize+json;version=1
+                    - application/vnd.nixstasis.ssh-revoke+json;version=1
+                name:
+                  type: string
+                  format: uuid
+                  description: Terminal session reference matching data.session_ref.
+                data:
+                  description: JSON-encoded session metadata. Authorization also includes target_user and ttl_seconds.
     CommandResult:
       type: object
       required: [command_id, status]

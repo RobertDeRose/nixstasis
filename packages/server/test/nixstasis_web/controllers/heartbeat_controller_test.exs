@@ -120,6 +120,30 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
     assert command["payload"] == %{"public_key" => "ssh-ed25519 test", "type" => "ssh_authorize"}
   end
 
+  defp validate_command(command) do
+    spec =
+      Path.expand("../../../../../website/docs/reference/openapi/device-api.yaml", __DIR__)
+      |> YamlElixir.read_from_file!()
+      |> OpenApiSpex.OpenApi.Decode.decode()
+
+    OpenApiSpex.cast_value(command, spec.components.schemas["CommandRequest"])
+  end
+
+  test "heartbeat schema distinguishes inline policy and SSH payloads", %{conn: conn, device: device, token: token} do
+    {:ok, _} = Nixstasis.CommandAllowlists.queue_revoke_all(device.id)
+    :ok = Devices.queue_terminal_revoke(device, Ecto.UUID.generate())
+    conn = post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/heartbeat", %{})
+    commands = Map.new(json_response(conn, 200)["data"]["commands"], &{&1["type"], &1})
+    policy = Map.fetch!(commands, "apply_command_policy")
+    revoke = Map.fetch!(commands, "ssh_revoke")
+    assert policy["payload"]["name"] == "policy-1"
+    assert {:ok, _} = validate_command(policy)
+    assert {:ok, _} = validate_command(revoke)
+    assert {:error, _} = validate_command(Map.put(revoke, "payload", policy["payload"]))
+    assert {:error, _} = validate_command(Map.put(policy, "payload", revoke["payload"]))
+    assert {:error, _} = validate_command(put_in(revoke, ["payload", "name"], "policy-1"))
+  end
+
   test "heartbeat keeps inline payload when payload_ref is present", %{
     conn: conn,
     device: device,
@@ -139,6 +163,7 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
     conn = post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/heartbeat", %{})
 
     assert %{"commands" => [command]} = json_response(conn, 200)["data"]
+    assert {:ok, _} = validate_command(command)
     assert command["payload_ref"] == "test-run-id"
     assert command["payload"]["content_type"] == "text/x-stary"
     assert command["payload"]["data"] =~ "def main"
@@ -166,6 +191,7 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
     conn = post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/heartbeat", %{})
 
     assert %{"commands" => [command]} = json_response(conn, 200)["data"]
+    assert {:ok, _} = validate_command(command)
     assert command["type"] == "apply_command_policy"
     assert command["payload_ref"] == assignment.id
     refute Map.has_key?(command, "payload")

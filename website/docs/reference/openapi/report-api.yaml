@@ -43,7 +43,8 @@ paths:
                               description: Selected field path in the report source.
                             alias:
                               type: string
-                              description: Configured column name used in result rows.
+                              nullable: true
+                              description: Configured column name. Rows use the field path when the alias is missing, null, or empty.
                       rows:
                         type: array
                         items:

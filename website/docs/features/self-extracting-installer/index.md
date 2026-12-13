@@ -17,8 +17,9 @@ deb, rpm, and tar packages, not instead of them, and installs the same systemd l
 
 ## Running it
 
-The shared post-install hook preserves existing configuration. When `systemctl` is present it enables
-`nixstasis-registration.service` and `nixstasis-poll.path`, starting both immediately on a running systemd host.
+The shared post-install hook preserves existing configuration. On a running systemd host it reloads systemd,
+then enables and starts `nixstasis-registration.service` and `nixstasis-poll.path`.
+See [Client installation](../../operations/client-installation.md) for activation requirements.
 
 ## Differences from the design
 

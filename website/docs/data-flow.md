@@ -98,7 +98,8 @@ client, script runner, FRP manager, and command handler, and runs one poll strai
 Each poll:
 
 1. Re-detects the IP address. The MAC is the one saved at registration.
-2. Runs the latest version of each script in the script directory and collects their reports and errors.
+2. Runs the newest version of each script name it [discovers](modules/client-starlark-runtime.md#installation-and-heartbeat-limits)
+   and collects reports and errors.
 3. Reads the current FRP tunnel status.
 4. If the server asked for it on the previous heartbeat, gathers a small inventory of installed packages and commands.
 5. Sends `POST /api/v1/devices/:uuid/heartbeat` with `Authorization: Bearer <device-token>`. The body carries

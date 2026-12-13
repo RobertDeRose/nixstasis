@@ -27,9 +27,12 @@ The packages install:
 If the device has no `/etc/nixstasis/config.yaml` yet, the package creates one from
 `/usr/share/nixstasis/config.example.yaml`. An existing config is left alone.
 
-The packages and the self-extracting installer share a post-install hook. When `systemctl` is available, the
-hook enables `nixstasis-registration.service` and `nixstasis-poll.path`. On a running systemd host it also starts
-both units immediately. The path unit triggers polling when the device identity is available.
+The packages and the self-extracting installer share a post-install hook. On a running systemd host it reloads
+systemd, then enables and starts `nixstasis-registration.service` and `nixstasis-poll.path`. The path unit triggers
+polling when the device identity is available.
+
+Without `systemctl`, the hook skips unit activation. If `systemctl` is installed but cannot reach the system
+manager, `daemon-reload` fails and the hook exits before enabling either unit.
 
 ### Self-extracting `.run` installer
 

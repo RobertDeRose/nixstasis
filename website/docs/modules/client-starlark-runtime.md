@@ -15,8 +15,9 @@ return into heartbeat telemetry. The script format, the execution limits, and th
   results.
 - `DiscoverScripts` and `SelectLatestScripts` find installed scripts and choose the newest version of each.
 - `NewRuntime` and `NewExecutor` run scripts; `ToReport` converts their results into telemetry fields.
-- Each heartbeat runs the newest version of each script name. [Client Command Handler](client-command-handler.md) runs
-  server-delivered `run_script` content through the same runtime without installing it.
+- Before each heartbeat, the poller runs the newest version it discovers for each script name.
+  [Client Command Handler](client-command-handler.md) runs server-delivered `run_script` content through the same
+  runtime without installing it.
 - The `nixstasis script` commands in [Client CLI](client-cli.md) install, list, remove, test, and explore scripts.
 
 ## Boundaries
@@ -37,8 +38,10 @@ to 1 MiB before parsing, for files and server-delivered content alike.
 
 ### Installation and heartbeat limits
 
-`nixstasis script install` writes to the invoking user's `$HOME/.config/nixstasis/scripts`. Remote installations
-use `scripts.dir`. Discovery also searches the packaged script directory.
+`nixstasis script install` writes to the invoking user's `$HOME/.config/nixstasis/scripts`. The polling service
+searches its own home directory, the packaged scripts in `/usr/libexec/nixstasis/scripts`, and the configured
+`scripts.dir`. Put scripts for service telemetry in `scripts.dir` and make them readable by the service account.
+Remote installations use that directory too.
 
 The server accepts at most 16,384 bytes per string and 65,536 bytes for the normalized telemetry document,
 including connection status. The client budgets for the server's encoding of numbers in exponent notation.

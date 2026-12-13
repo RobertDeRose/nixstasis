@@ -20,8 +20,8 @@
   LiveView's filtered device list.
 - Audit events carry trusted actor identity for operator actions; device result
   ingestion remains device-authenticated and separately attributable.
-- Inline `run_script` payloads remain the compatibility baseline. The Go command handler fetches
-  deferred payloads for both the poll loop and runtime journeys.
+- The Go client accepts inline `run_script` payloads. The poll loop and runtime journeys use
+  `commands.BatchProcessor` to fetch deferred payloads before calling the command handler.
 - `ScriptVersion.rendered_content` is the immutable artifact boundary; validation
   runs must reference the version that produced the artifact and duplicate or
   failed validation paths must be deterministic.

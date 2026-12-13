@@ -240,9 +240,10 @@ sudo sh nixstasis-<version>-linux-<arch>.run
 The installer overwrites binaries, systemd units, and the client-owned FRP
 template at `/usr/share/nixstasis/frpc.toml`. It preserves existing
 `/etc/nixstasis/config.yaml` and seeds it from the example template on fresh
-installs. The shared post-install hook enables `nixstasis-registration.service`
-and `nixstasis-poll.path` when `systemctl` is available, starting them immediately
-if systemd is running.
+installs. On a running systemd host, the shared post-install hook reloads
+systemd, then enables and starts `nixstasis-registration.service` and
+`nixstasis-poll.path`. If `systemctl daemon-reload` fails, installation stops
+before the hook enables either unit.
 
 To inspect the installer without running it:
 

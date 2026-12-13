@@ -16,6 +16,8 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
+// The server mutex protects device state. Polls and result posts replace
+// their values, so readers can encode a snapshot after releasing the lock.
 type deviceState struct {
 	lastTelemetry   map[string]any
 	lastPollAt      time.Time
@@ -107,8 +109,8 @@ func (s *server) handleDeviceRoutes(w http.ResponseWriter, r *http.Request) {
 		s.handleQueueCommands(w, r, id)
 	case rest == "telemetry":
 		s.handleTelemetry(w, r, id)
-	case rest == "command_payloads":
-		s.handleCommandPayloadRoot(w, r, id)
+	case rest == "command_payloads" && r.Method == http.MethodPost:
+		s.uploadCommandPayload(w, r, id, "")
 	case strings.HasPrefix(rest, "command_payloads/"):
 		ref := strings.TrimPrefix(rest, "command_payloads/")
 		s.handleCommandPayload(w, r, id, ref)
@@ -193,14 +195,15 @@ func (s *server) handleCommandResults(w http.ResponseWriter, r *http.Request, id
 func (s *server) handleCommandResultsGet(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	state := s.devices[id]
-	s.mu.Unlock()
 	if state == nil {
+		s.mu.Unlock()
 		writeError(w, http.StatusNotFound, "unknown device", nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"results": state.lastCmdResults,
-	})
+	results := state.lastCmdResults
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
 func (s *server) handleQueueCommands(w http.ResponseWriter, r *http.Request, id string) {
@@ -238,50 +241,26 @@ func (s *server) handleCommandPayload(w http.ResponseWriter, r *http.Request, id
 
 	switch r.Method {
 	case http.MethodGet:
+		var payload transport.CommandPayload
+		var ok bool
 		s.mu.Lock()
-		state := s.devices[id]
-		s.mu.Unlock()
-		if state == nil || state.payloads == nil {
-			writeError(w, http.StatusNotFound, "payload not found", nil)
-			return
+		if state := s.devices[id]; state != nil {
+			payload, ok = state.payloads[ref]
 		}
-		payload, ok := state.payloads[ref]
+		s.mu.Unlock()
 		if !ok {
 			writeError(w, http.StatusNotFound, "payload not found", nil)
 			return
 		}
 		writeJSON(w, http.StatusOK, payload)
 	case http.MethodPost:
-		var payload transport.CommandPayload
-		if err := json.UnmarshalRead(r.Body, &payload); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid json", err)
-			return
-		}
-		if payload.ContentType == "" || payload.Name == "" {
-			writeError(w, http.StatusBadRequest, "content_type and name required", nil)
-			return
-		}
-
-		s.mu.Lock()
-		state := s.ensureDevice(id)
-		if state.payloads == nil {
-			state.payloads = make(map[string]transport.CommandPayload)
-		}
-		state.payloads[ref] = payload
-		s.mu.Unlock()
-
-		writeJSON(w, http.StatusAccepted, map[string]any{"stored": ref})
+		s.uploadCommandPayload(w, r, id, ref)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func (s *server) handleCommandPayloadRoot(w http.ResponseWriter, r *http.Request, id string) {
-	if r.Method != http.MethodPost {
-		http.NotFound(w, r)
-		return
-	}
-
+func (s *server) uploadCommandPayload(w http.ResponseWriter, r *http.Request, id, ref string) {
 	var payload transport.CommandPayload
 	if err := json.UnmarshalRead(r.Body, &payload); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json", err)
@@ -292,7 +271,11 @@ func (s *server) handleCommandPayloadRoot(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	ref := "payload-" + randomID()
+	responseKey := "stored"
+	if ref == "" {
+		ref = "payload-" + randomID()
+		responseKey = "ref"
+	}
 	s.mu.Lock()
 	state := s.ensureDevice(id)
 	if state.payloads == nil {
@@ -301,28 +284,31 @@ func (s *server) handleCommandPayloadRoot(w http.ResponseWriter, r *http.Request
 	state.payloads[ref] = payload
 	s.mu.Unlock()
 
-	writeJSON(w, http.StatusAccepted, map[string]any{"ref": ref})
+	writeJSON(w, http.StatusAccepted, map[string]any{responseKey: ref})
 }
 
 func (s *server) handleTelemetry(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	state := s.devices[id]
-	s.mu.Unlock()
 	if state == nil {
+		s.mu.Unlock()
 		writeError(w, http.StatusNotFound, "unknown device", nil)
 		return
 	}
 
+	lastPollAt, telemetry := state.lastPollAt, state.lastTelemetry
+	s.mu.Unlock()
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"last_poll_at": state.lastPollAt,
-		"telemetry":    state.lastTelemetry,
+		"last_poll_at": lastPollAt,
+		"telemetry":    telemetry,
 	})
 }
 
 func (s *server) ensureDevice(id string) *deviceState {
 	state := s.devices[id]
 	if state == nil {
-		state = &deviceState{payloads: make(map[string]transport.CommandPayload)}
+		state = &deviceState{}
 		s.devices[id] = state
 	}
 	return state

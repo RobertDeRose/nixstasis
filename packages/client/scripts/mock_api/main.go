@@ -6,13 +6,14 @@ import (
 	"errors"
 	"flag"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/logging"
 	"github.com/RobertDeRose/nixstasis/packages/client/scripts/mock_api/api"
 )
 
@@ -24,17 +25,19 @@ func main() {
 	logDest := flag.String("log", "", "log destination: 'stderr' or file path (default: discard)")
 	flag.Parse()
 
-	logCloser := configureLogging(*logDest)
+	logger, logCloser := configureLogging(*logDest)
 	if logCloser != nil {
 		defer logCloser.Close()
 	}
 
 	handler := api.NewHandler(api.Config{
+		Logger:            logger,
 		RemoteAccessToken: remoteAccessResponseToken(*remoteAccess, *remoteAccessToken),
 		AllowUnknownIDs:   *allowUnknown,
 	})
 
 	server := &http.Server{
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 		Addr:              *addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -53,15 +56,15 @@ func main() {
 
 	select {
 	case sig := <-sigCh:
-		log.Printf("shutdown signal received: %s", sig)
+		logger.Info("shutdown signal received", "signal", sig)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
-			log.Printf("shutdown error: %v", err)
+			logger.Error("shutdown error", "error", err)
 		}
 	case err := <-errCh:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("server error: %v", err)
+			logger.Error("server error", "error", err)
 		}
 	}
 }
@@ -73,22 +76,19 @@ func remoteAccessResponseToken(enabled bool, token string) string {
 	return token
 }
 
-func configureLogging(destination string) io.Closer {
+func configureLogging(destination string) (*slog.Logger, io.Closer) {
 	switch destination {
 	case "":
-		log.SetOutput(io.Discard)
-		return nil
+		return slog.New(slog.DiscardHandler), nil
 	case "stderr":
-		log.SetOutput(os.Stderr)
-		return nil
+		return logging.New(os.Stderr, "info", "text"), nil
 	default:
 		file, err := os.OpenFile(destination, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 -- user-provided log destination for mock server.
 		if err != nil {
-			log.SetOutput(os.Stderr)
-			log.Printf("failed to open log file %s: %v", destination, err)
-			return nil
+			logger := logging.New(os.Stderr, "info", "text")
+			logger.Error("failed to open log file", "path", destination, "error", err)
+			return logger, nil
 		}
-		log.SetOutput(file)
-		return file
+		return logging.New(file, "info", "text"), file
 	}
 }

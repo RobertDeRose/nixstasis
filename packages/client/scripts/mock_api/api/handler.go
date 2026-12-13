@@ -6,9 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,8 +25,10 @@ type deviceState struct {
 	payloads        map[string]transport.CommandPayload
 }
 
-// Config controls device registration, remote access and result submission.
+// Config controls one mock API instance.
 type Config struct {
+	// Logger receives request summaries and write errors. A nil logger disables logging.
+	Logger            *slog.Logger
 	RemoteAccessToken string
 	AllowUnknownIDs   bool
 	// RejectResults returns true to send HTTP 503 before storing a submission.
@@ -42,6 +43,9 @@ type server struct {
 
 // NewHandler serves an isolated in-memory device API.
 func NewHandler(config Config) http.Handler {
+	if config.Logger == nil {
+		config.Logger = slog.New(slog.DiscardHandler)
+	}
 	srv := &server{devices: make(map[string]*deviceState), config: config}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", srv.handleRoot)
@@ -57,7 +61,7 @@ func (s *server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, http.StatusOK, map[string]any{
 		"endpoints": []string{
 			"POST /api/v1/devices/register",
 			"POST /api/v1/devices/{id}/heartbeat",
@@ -83,7 +87,7 @@ func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	s.devices[id] = &deviceState{}
 	s.mu.Unlock()
 
-	writeJSON(w, http.StatusCreated, map[string]any{"data": map[string]string{"id": id}})
+	s.writeJSON(w, http.StatusCreated, map[string]any{"data": map[string]string{"id": id}})
 }
 
 func (s *server) handleDeviceRoutes(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +131,7 @@ func (s *server) handlePoll(w http.ResponseWriter, r *http.Request, id string) {
 
 	body := make(map[string]any)
 	if err := json.UnmarshalRead(r.Body, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json", err)
+		s.writeError(w, http.StatusBadRequest, "invalid json", err)
 		return
 	}
 
@@ -136,7 +140,7 @@ func (s *server) handlePoll(w http.ResponseWriter, r *http.Request, id string) {
 	if state == nil {
 		if !s.config.AllowUnknownIDs {
 			s.mu.Unlock()
-			writeError(w, http.StatusNotFound, "unknown device", nil)
+			s.writeError(w, http.StatusNotFound, "unknown device", nil)
 			return
 		}
 		state = &deviceState{}
@@ -152,9 +156,9 @@ func (s *server) handlePoll(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	s.mu.Unlock()
 
-	log.Printf("poll: device=%s commands=%d", strconv.Quote(id), len(commands))
+	s.config.Logger.Info("poll", "device", id, "commands", len(commands))
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
 			"remote_access_token": s.config.RemoteAccessToken,
 			"commands":            commands,
@@ -174,12 +178,12 @@ func (s *server) handleCommandResults(w http.ResponseWriter, r *http.Request, id
 
 	var req transport.CommandResultsRequest
 	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json", err)
+		s.writeError(w, http.StatusBadRequest, "invalid json", err)
 		return
 	}
 
 	if reject := s.config.RejectResults; reject != nil && reject(id, req.Results) {
-		writeError(w, http.StatusServiceUnavailable, "could not record command results", nil)
+		s.writeError(w, http.StatusServiceUnavailable, "could not record command results", nil)
 		return
 	}
 
@@ -188,8 +192,8 @@ func (s *server) handleCommandResults(w http.ResponseWriter, r *http.Request, id
 	state.lastCmdResults = req.Results
 	s.mu.Unlock()
 
-	log.Printf("command_results: device=%s results=%d", strconv.Quote(id), len(req.Results))
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	s.config.Logger.Info("command_results", "device", id, "results", len(req.Results))
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *server) handleCommandResultsGet(w http.ResponseWriter, _ *http.Request, id string) {
@@ -197,13 +201,13 @@ func (s *server) handleCommandResultsGet(w http.ResponseWriter, _ *http.Request,
 	state := s.devices[id]
 	if state == nil {
 		s.mu.Unlock()
-		writeError(w, http.StatusNotFound, "unknown device", nil)
+		s.writeError(w, http.StatusNotFound, "unknown device", nil)
 		return
 	}
 	results := state.lastCmdResults
 	s.mu.Unlock()
 
-	writeJSON(w, http.StatusOK, map[string]any{"results": results})
+	s.writeJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
 func (s *server) handleQueueCommands(w http.ResponseWriter, r *http.Request, id string) {
@@ -214,13 +218,13 @@ func (s *server) handleQueueCommands(w http.ResponseWriter, r *http.Request, id 
 
 	var payload any
 	if err := json.UnmarshalRead(r.Body, &payload); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json", err)
+		s.writeError(w, http.StatusBadRequest, "invalid json", err)
 		return
 	}
 
 	commands, err := parseCommands(payload)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid commands payload", err)
+		s.writeError(w, http.StatusBadRequest, "invalid commands payload", err)
 		return
 	}
 
@@ -229,8 +233,8 @@ func (s *server) handleQueueCommands(w http.ResponseWriter, r *http.Request, id 
 	state.pendingCommands = append(state.pendingCommands, commands...)
 	s.mu.Unlock()
 
-	log.Printf("queued commands: device=%s count=%d", strconv.Quote(id), len(commands))
-	writeJSON(w, http.StatusAccepted, map[string]any{"queued": len(commands)})
+	s.config.Logger.Info("queued commands", "device", id, "count", len(commands))
+	s.writeJSON(w, http.StatusAccepted, map[string]any{"queued": len(commands)})
 }
 
 func (s *server) handleCommandPayload(w http.ResponseWriter, r *http.Request, id, ref string) {
@@ -249,10 +253,10 @@ func (s *server) handleCommandPayload(w http.ResponseWriter, r *http.Request, id
 		}
 		s.mu.Unlock()
 		if !ok {
-			writeError(w, http.StatusNotFound, "payload not found", nil)
+			s.writeError(w, http.StatusNotFound, "payload not found", nil)
 			return
 		}
-		writeJSON(w, http.StatusOK, payload)
+		s.writeJSON(w, http.StatusOK, payload)
 	case http.MethodPost:
 		s.uploadCommandPayload(w, r, id, ref)
 	default:
@@ -263,11 +267,11 @@ func (s *server) handleCommandPayload(w http.ResponseWriter, r *http.Request, id
 func (s *server) uploadCommandPayload(w http.ResponseWriter, r *http.Request, id, ref string) {
 	var payload transport.CommandPayload
 	if err := json.UnmarshalRead(r.Body, &payload); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json", err)
+		s.writeError(w, http.StatusBadRequest, "invalid json", err)
 		return
 	}
 	if payload.ContentType == "" || payload.Name == "" {
-		writeError(w, http.StatusBadRequest, "content_type and name required", nil)
+		s.writeError(w, http.StatusBadRequest, "content_type and name required", nil)
 		return
 	}
 
@@ -284,7 +288,7 @@ func (s *server) uploadCommandPayload(w http.ResponseWriter, r *http.Request, id
 	state.payloads[ref] = payload
 	s.mu.Unlock()
 
-	writeJSON(w, http.StatusAccepted, map[string]any{responseKey: ref})
+	s.writeJSON(w, http.StatusAccepted, map[string]any{responseKey: ref})
 }
 
 func (s *server) handleTelemetry(w http.ResponseWriter, _ *http.Request, id string) {
@@ -292,14 +296,14 @@ func (s *server) handleTelemetry(w http.ResponseWriter, _ *http.Request, id stri
 	state := s.devices[id]
 	if state == nil {
 		s.mu.Unlock()
-		writeError(w, http.StatusNotFound, "unknown device", nil)
+		s.writeError(w, http.StatusNotFound, "unknown device", nil)
 		return
 	}
 
 	lastPollAt, telemetry := state.lastPollAt, state.lastTelemetry
 	s.mu.Unlock()
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, http.StatusOK, map[string]any{
 		"last_poll_at": lastPollAt,
 		"telemetry":    telemetry,
 	})
@@ -412,18 +416,18 @@ func randomID() string {
 	return hex.EncodeToString(buf)
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
+func (s *server) writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.MarshalWrite(w, body); err != nil {
-		log.Printf("mock api write error: %v", err)
+		s.config.Logger.Error("mock API write error", "error", err)
 	}
 }
 
-func writeError(w http.ResponseWriter, status int, message string, err error) {
+func (s *server) writeError(w http.ResponseWriter, status int, message string, err error) {
 	payload := map[string]any{"error": message}
 	if err != nil {
 		payload["detail"] = err.Error()
 	}
-	writeJSON(w, status, payload)
+	s.writeJSON(w, status, payload)
 }

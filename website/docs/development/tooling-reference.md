@@ -98,6 +98,15 @@ subsystem here, update `AGENTS.md` to match, and run `cog check`.
 | `mock-api`                                                                                                                            | `packages/client`                | Run the mock server API.                                                                                                 |
 | `e2e:scaffold`                                                                                                                        | `packages/client`                | Generate an E2E journey scaffold.                                                                                        |
 
+### Mock device API
+
+From `packages/client`, `mise run mock-api` sends request summaries to stderr. Running `go run ./scripts/mock_api`
+directly is quiet by default. Use `-log=stderr` for console output or `-log=/path/to/file` to append logs to a file.
+If the file cannot be opened, the mock reports the error and falls back to stderr.
+
+Tests can embed `scripts/mock_api/api.NewHandler` and supply a logger through `api.Config.Logger`.
+Each handler keeps its own device state and is quiet unless given a logger.
+
 ## Platforms and environment
 
 Linux is the supported runtime, release, and packaging-validation platform. The tool locks cover `linux-x64`,

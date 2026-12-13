@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
+	"github.com/RobertDeRose/nixstasis/packages/client/scripts/mock_api/api"
 )
 
 // defaultRemoteAccessProfile is the profile reference the server sends with every remote access token.
@@ -539,33 +541,40 @@ func TestRuntimeFRPConfigFallsBackToGeneratedDeviceIDNameOnly(t *testing.T) {
 	}
 }
 
+func queueMockCommand(t *testing.T, server *httptest.Server, id string) {
+	t.Helper()
+	body, err := json.Marshal(transport.CommandRequest{CommandID: id, Type: "list_scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/v1/devices/device-1/commands", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("queue command: HTTP %d", resp.StatusCode)
+	}
+}
+
 func TestPollRetriesResultsOnEmptyHeartbeatAfter503(t *testing.T) {
-	var polls int
 	var posts [][]transport.CommandResult
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
-			polls++
-			var resp transport.PollResponse
-			if polls == 1 {
-				resp.Commands = []transport.CommandRequest{{CommandID: "c1", Type: "list_scripts"}}
+	server := httptest.NewServer(api.NewHandler(api.Config{
+		RejectResults: func(id string, results []transport.CommandResult) bool {
+			if id != "device-1" {
+				t.Errorf("unexpected device %s", id)
 			}
-			if err := json.MarshalWrite(w, map[string]any{"data": resp}); err != nil {
-				t.Error(err)
-			}
-			return
-		}
-		var req transport.CommandResultsRequest
-		if err := json.UnmarshalRead(r.Body, &req); err != nil {
-			t.Error(err)
-		}
-		posts = append(posts, req.Results)
-		if len(posts) == 1 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusAccepted)
+			posts = append(posts, results)
+			return len(posts) == 1
+		},
 	}))
 	defer server.Close()
+	queueMockCommand(t, server, "c1")
 
 	client, err := transport.NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
 	if err != nil {

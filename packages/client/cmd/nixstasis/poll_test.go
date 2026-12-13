@@ -572,7 +572,7 @@ func testPollRetry(t *testing.T, disconnect bool) {
 	var mu sync.Mutex
 	var posts [][]transport.CommandResult
 	server := httptest.NewServer(api.NewHandler(api.Config{
-		RejectResults: func(id string, results []transport.CommandResult) bool {
+		ResultStatus: func(id string, results []transport.CommandResult) int {
 			if id != "device-1" {
 				t.Errorf("unexpected device %s", id)
 			}
@@ -582,7 +582,10 @@ func testPollRetry(t *testing.T, disconnect bool) {
 			if disconnect && len(posts) == 1 {
 				panic(http.ErrAbortHandler)
 			}
-			return len(posts) <= 2
+			if len(posts) <= 2 {
+				return http.StatusServiceUnavailable
+			}
+			return http.StatusAccepted
 		},
 	}))
 	defer server.Close()

@@ -31,8 +31,8 @@ type Config struct {
 	Logger            *slog.Logger
 	RemoteAccessToken string
 	AllowUnknownIDs   bool
-	// RejectResults returns true to send HTTP 503 before storing a submission.
-	RejectResults func(id string, results []transport.CommandResult) bool
+	// ResultStatus selects the response before storage. Only 200 and 202 accept results.
+	ResultStatus func(id string, results []transport.CommandResult) int
 }
 
 type server struct {
@@ -182,8 +182,12 @@ func (s *server) handleCommandResults(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 
-	if reject := s.config.RejectResults; reject != nil && reject(id, req.Results) {
-		s.writeError(w, http.StatusServiceUnavailable, "could not record command results", nil)
+	status := http.StatusOK
+	if s.config.ResultStatus != nil {
+		status = s.config.ResultStatus(id, req.Results)
+	}
+	if status != http.StatusOK && status != http.StatusAccepted {
+		s.writeError(w, status, "could not record command results", nil)
 		return
 	}
 
@@ -193,7 +197,7 @@ func (s *server) handleCommandResults(w http.ResponseWriter, r *http.Request, id
 	s.mu.Unlock()
 
 	s.config.Logger.Info("command_results", "device", id, "results", len(req.Results))
-	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	s.writeJSON(w, status, map[string]any{"ok": true})
 }
 
 func (s *server) handleCommandResultsGet(w http.ResponseWriter, _ *http.Request, id string) {

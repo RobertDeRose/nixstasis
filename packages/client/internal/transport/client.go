@@ -26,6 +26,10 @@ import (
 // ErrDevicePendingApproval indicates registration succeeded but no runtime token has been issued yet.
 var ErrDevicePendingApproval = errors.New("device pending approval")
 
+// A failed Do call leaves the server's decision unknown even when the
+// underlying error has no exported type, as with an HTTP/2 GOAWAY.
+var errNoResponse = errors.New("request failed")
+
 // HTTPStatusError identifies an unexpected response without exposing its body or URL.
 type HTTPStatusError int
 
@@ -155,7 +159,7 @@ func (c *Client) doJSONWithBearer(ctx context.Context, method, endpoint, bearerT
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return fmt.Errorf("request failed: %w", err)
+		return fmt.Errorf("%w: %w", errNoResponse, err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -378,7 +382,7 @@ func RetryableResultError(err error) bool {
 		return false
 	}
 	var networkError net.Error
-	return errors.As(err, &networkError) ||
+	return errors.Is(err, errNoResponse) || errors.As(err, &networkError) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 

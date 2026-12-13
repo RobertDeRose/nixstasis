@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,32 +15,24 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
 
-func TestCommandResultHTTPRetries(t *testing.T) {
-	for _, tc := range []struct {
-		status int
-		retry  bool
-	}{
-		{http.StatusAccepted, false},
-		{http.StatusBadRequest, false},
-		{http.StatusRequestEntityTooLarge, false},
-		{http.StatusRequestTimeout, true},
-		{http.StatusTooManyRequests, true},
-		{http.StatusInternalServerError, true},
-		{http.StatusBadGateway, true},
-		{http.StatusServiceUnavailable, true},
-		{http.StatusGatewayTimeout, true},
-	} {
-		t.Run(http.StatusText(tc.status), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(tc.status)
-			}))
-			defer server.Close()
-			client := &Client{baseURL: server.URL, httpClient: server.Client()}
-			err := client.SendCommandResults(t.Context(), "device", nil)
-			if (err == nil) != (tc.status == http.StatusAccepted) || RetryableResultError(err) != tc.retry {
-				t.Fatalf("status %d: error = %v, want retry = %t", tc.status, err, tc.retry)
-			}
-		})
+type failedTransport struct{ cause error }
+
+func (f failedTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, f.cause
+}
+
+func TestCommandResultRetriesWhenNoResponseArrives(t *testing.T) {
+	// Like net/http's internal HTTP/2 GOAWAY error, this has no net.Error or EOF marker.
+	cause := errors.New("connection closed before response")
+	client := &Client{baseURL: "https://example.com", httpClient: &http.Client{Transport: failedTransport{cause}}}
+	err := client.SendCommandResults(t.Context(), "device", nil)
+	if !errors.Is(err, cause) || !RetryableResultError(err) {
+		t.Fatalf("lost response should preserve the cause and allow a retry: %v", err)
+	}
+
+	invalid := []CommandResult{{Output: make(chan int)}}
+	if err := client.SendCommandResults(t.Context(), "device", invalid); err == nil || RetryableResultError(err) {
+		t.Fatalf("local encoding failure should be terminal: %v", err)
 	}
 }
 

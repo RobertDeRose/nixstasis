@@ -448,9 +448,10 @@ doubles literal backslashes in that object's keys so distinct fields stay distin
 If a write fails, the server still processes the other results. The `/api/v1` endpoint returns HTTP `503`
 with code `acknowledgement_failed` if any write failed. All successful acknowledgements remain committed.
 
-On a timeout, lost connection or HTTP `408`, `429`, `500`, `502`, `503` or `504`, the client keeps the completed
-batch in memory. It sends `pause_commands: true` on subsequent heartbeats and retries the same results after each
-successful heartbeat without executing the commands again.
+If the result request fails without an HTTP response, the client keeps the completed batch in memory. This
+includes a timeout or an HTTP/2 connection closing before the reply. HTTP `408`, `429`, `500`, `502`, `503` and
+`504` also trigger a retry. The client sends `pause_commands: true` on subsequent heartbeats and retries the same
+results after each successful heartbeat without executing the commands again.
 
 The same rule applies to the first submission and every retry. After acceptance or a terminal error such as
 HTTP `413`, the next heartbeat can claim new commands. The client logs a rejected submission and releases the

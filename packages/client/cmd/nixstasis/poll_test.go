@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +32,7 @@ func TestPollOnceRejectsTokenWithoutProfile(t *testing.T) {
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
 	runtimeCfg := script.RuntimeConfig{}
 
-	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, manager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), &remoteAccessPollState{}); err != nil {
+	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, manager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), &pollState{}); err != nil {
 		t.Fatal(err)
 	}
 	if manager.startCalls != 0 {
@@ -187,7 +190,7 @@ func TestPollOnceStartsFRPWithSelectedRouteProfile(t *testing.T) {
 			},
 		},
 	}
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 
 	if err := pollOnce(context.Background(), cfg, client, &script.RuntimeConfig{}, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
@@ -215,7 +218,7 @@ func TestPollOnceRestartsFRPWhenSelectedRouteProfileChanges(t *testing.T) {
 	}}
 	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{ServerAddr: "frps.example"}}
-	state := &remoteAccessPollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "bootstrap:1"}
+	state := &pollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "bootstrap:1"}
 
 	if err := pollOnce(context.Background(), cfg, client, &script.RuntimeConfig{}, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
@@ -237,7 +240,7 @@ func TestPollOnceFailsClosedForUnknownRouteProfile(t *testing.T) {
 	}}
 	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{ServerAddr: "frps.example"}}
-	state := &remoteAccessPollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "default:1"}
+	state := &pollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "default:1"}
 
 	if err := pollOnce(context.Background(), cfg, client, &script.RuntimeConfig{}, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
@@ -264,7 +267,7 @@ func TestPollOnceStoresProbeAndReportsBoundedInventoryOnNextHeartbeat(t *testing
 	frpManager := &fakeFRPController{}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
 	runtimeCfg := script.RuntimeConfig{ExecCommandAllowlist: map[string]string{"local": "/bin/true"}}
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("first pollOnce() error = %v", err)
@@ -297,7 +300,7 @@ func TestPollOnceClearsFRPErrorAfterRemoteAccessWithdrawal(t *testing.T) {
 	}}
 	frpManager := &fakeFRPController{}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 
 	if err := pollOnce(context.Background(), cfg, client, &script.RuntimeConfig{}, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() rejected-profile error = %v", err)
@@ -323,7 +326,7 @@ func TestPollOnceStartsFRPWithRemoteAccessToken(t *testing.T) {
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token", ServerAddr: "frps.example"}}
 	runtimeCfg := script.RuntimeConfig{}
 
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
 	}
@@ -354,7 +357,7 @@ func TestPollOnceStopsFRPWhenRemoteAccessTokenAbsent(t *testing.T) {
 
 	runtimeCfg := script.RuntimeConfig{}
 
-	state := &remoteAccessPollState{tokenHash: tokenHash("previous-token"), profileKey: "default:1"}
+	state := &pollState{tokenHash: tokenHash("previous-token"), profileKey: "default:1"}
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
 	}
@@ -379,7 +382,7 @@ func TestPollOnceDoesNothingWhenTokenAbsentAndFRPInactive(t *testing.T) {
 
 	runtimeCfg := script.RuntimeConfig{}
 
-	state := &remoteAccessPollState{tokenHash: tokenHash("previous-token")}
+	state := &pollState{tokenHash: tokenHash("previous-token")}
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
 	}
@@ -401,7 +404,7 @@ func TestPollOnceKeepsActiveFRPWhenTokenPresent(t *testing.T) {
 
 	runtimeCfg := script.RuntimeConfig{}
 
-	state := &remoteAccessPollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "default:1"}
+	state := &pollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "default:1"}
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
 	}
@@ -419,7 +422,7 @@ func TestPollOnceKeepsActiveFRPWhenShortLivedCredentialChanges(t *testing.T) {
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token"}}
 
 	runtimeCfg := script.RuntimeConfig{}
-	state := &remoteAccessPollState{tokenHash: tokenHash("old-token"), profileKey: "default:1"}
+	state := &pollState{tokenHash: tokenHash("old-token"), profileKey: "default:1"}
 
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
@@ -436,7 +439,7 @@ func TestPollOnceRestartsOnLeaseChangeEvenWithSameProfileAndLaterExpiry(t *testi
 	manager := &fakeFRPController{}
 	client := &fakePollClient{}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 	runtimeCfg := script.RuntimeConfig{}
 	for index, lease := range []string{"lease-a", "lease-b", "lease-b"} {
 		response := &transport.PollResponse{}
@@ -473,7 +476,7 @@ func TestPollOnceRefreshesCredentialBeforeExpiryWithoutHeartbeatChurn(t *testing
 			client := &fakePollClient{response: &transport.PollResponse{RemoteAccessProfile: defaultRemoteAccessProfile(), RemoteAccessToken: "new-token", RemoteAccessExpiresAtMS: test.newExpiry}}
 			manager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
 			cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
-			state := &remoteAccessPollState{tokenHash: tokenHash("old-token"), profileKey: "default:1", expiresAtMS: test.storedExpiry}
+			state := &pollState{tokenHash: tokenHash("old-token"), profileKey: "default:1", expiresAtMS: test.storedExpiry}
 			runtimeCfg := script.RuntimeConfig{}
 			if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, manager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 				t.Fatal(err)
@@ -496,7 +499,7 @@ func TestPollOnceRestartsActiveFRPWhenTokenStateUnknown(t *testing.T) {
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token"}}
 
 	runtimeCfg := script.RuntimeConfig{}
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
@@ -536,8 +539,59 @@ func TestRuntimeFRPConfigFallsBackToGeneratedDeviceIDNameOnly(t *testing.T) {
 	}
 }
 
-type fakeCommandHandler struct{}
+func TestPollRetriesResultsOnEmptyHeartbeatAfter503(t *testing.T) {
+	var polls int
+	var posts [][]transport.CommandResult
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
+			polls++
+			var resp transport.PollResponse
+			if polls == 1 {
+				resp.Commands = []transport.CommandRequest{{CommandID: "c1", Type: "list_scripts"}}
+			}
+			if err := json.MarshalWrite(w, map[string]any{"data": resp}); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		var req transport.CommandResultsRequest
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			t.Error(err)
+		}
+		posts = append(posts, req.Results)
+		if len(posts) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
 
-func (*fakeCommandHandler) ExecuteBatch(context.Context, []transport.CommandRequest) []transport.CommandResult {
-	return nil
+	client, err := transport.NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetAPIKey("runtime-token")
+	state := &pollState{}
+	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
+	handler := &fakeCommandHandler{results: []transport.CommandResult{{CommandID: "c1", Status: transport.CommandStatusOK, Output: "original"}}}
+	for range 3 {
+		if err := pollOnce(t.Context(), cfg, client, &script.RuntimeConfig{}, &fakeFRPController{}, handler, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server.Close()
+	if handler.calls != 1 || len(posts) != 2 || !reflect.DeepEqual(posts[0], handler.results) || !reflect.DeepEqual(posts[1], handler.results) {
+		t.Fatalf("executions = %d, posts = %+v", handler.calls, posts)
+	}
+}
+
+type fakeCommandHandler struct {
+	calls   int
+	results []transport.CommandResult
+}
+
+func (f *fakeCommandHandler) ExecuteBatch(context.Context, []transport.CommandRequest) []transport.CommandResult {
+	f.calls++
+	return f.results
 }

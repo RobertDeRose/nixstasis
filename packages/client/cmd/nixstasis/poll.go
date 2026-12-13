@@ -103,10 +103,10 @@ func runPoll(cfg *config.Config) error {
 
 	var consecutiveFailures int
 	interval := pollInterval(cfg)
-	pollState := &remoteAccessPollState{}
+	state := &pollState{}
 
 	// Run immediately once
-	if err := pollOnce(ctx, cfg, client, &runtimeCfg, frpManager, cmdHandler, uuid, mac, startTime, pollState); err != nil {
+	if err := pollOnce(ctx, cfg, client, &runtimeCfg, frpManager, cmdHandler, uuid, mac, startTime, state); err != nil {
 		slog.Error("Initial poll failed", "error", err)
 		consecutiveFailures++
 	}
@@ -120,7 +120,7 @@ func runPoll(cfg *config.Config) error {
 			slog.Info("Shutting down polling service", "reason", ctx.Err())
 			return nil
 		case <-timer.C:
-			if err := pollOnce(ctx, cfg, client, &runtimeCfg, frpManager, cmdHandler, uuid, mac, startTime, pollState); err != nil {
+			if err := pollOnce(ctx, cfg, client, &runtimeCfg, frpManager, cmdHandler, uuid, mac, startTime, state); err != nil {
 				consecutiveFailures++
 				slog.Error("Poll failed", "error", err, "consecutive_failures", consecutiveFailures)
 			} else {
@@ -235,7 +235,8 @@ type frpController interface {
 	GetStatus() frp.ConnectionStatus
 }
 
-type remoteAccessPollState struct {
+type pollState struct {
+	batch                 commands.BatchProcessor
 	tokenHash             string
 	profileKey            string
 	expiresAtMS           int64
@@ -243,8 +244,8 @@ type remoteAccessPollState struct {
 	commandInventoryProbe *transport.CommandInventoryProbe
 }
 
-func collectCommandInventory(ctx context.Context, state *remoteAccessPollState) *transport.CommandInventoryEvidence {
-	if state == nil || state.commandInventoryProbe == nil {
+func collectCommandInventory(ctx context.Context, state *pollState) *transport.CommandInventoryEvidence {
+	if state.commandInventoryProbe == nil {
 		return nil
 	}
 	return inventory.Collect(ctx, state.commandInventoryProbe)
@@ -271,7 +272,7 @@ func resolvePollMAC(ctx context.Context, cfg *config.Config, store *identity.Sto
 // commands, and reconciles remote access with the heartbeat response.
 //
 //nolint:gocyclo // Poll orchestration intentionally keeps telemetry, commands, and FRP decisions in one cycle.
-func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtimeCfg *script.RuntimeConfig, frpManager frpController, cmdHandler commands.Executor, uuid, mac string, startTime time.Time, state *remoteAccessPollState) error {
+func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtimeCfg *script.RuntimeConfig, frpManager frpController, cmdHandler commands.Executor, uuid, mac string, startTime time.Time, state *pollState) error {
 	pollStart := time.Now()
 
 	// Re-detect dynamic identity details (IP might change)
@@ -321,11 +322,8 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 	if err != nil {
 		return err
 	}
-	if state != nil {
-		state.commandInventoryProbe = resp.CommandInventoryProbe
-	}
-
-	if err := commands.ProcessBatch(ctx, client, cmdHandler, uuid, resp.Commands); err != nil {
+	state.commandInventoryProbe = resp.CommandInventoryProbe
+	if err := state.batch.ProcessBatch(ctx, client, cmdHandler, uuid, resp.Commands); err != nil {
 		slog.Error("Failed to handle command responses", "error", err)
 	}
 
@@ -355,7 +353,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 		switch {
 		case !currentFRPStatus.Active:
 			startFRP(frpManager, cfg, uuid, resp.RemoteAccessToken, resp.RemoteAccessProfile, remoteAccessTokenHash, profileKey, state)
-		case state != nil && ((state.profileKey != "" && state.profileKey != profileKey) || state.leaseID != resp.RemoteAccessLeaseID || credentialNeedsRefresh(state.expiresAtMS, resp.RemoteAccessExpiresAtMS)):
+		case (state.profileKey != "" && state.profileKey != profileKey) || state.leaseID != resp.RemoteAccessLeaseID || credentialNeedsRefresh(state.expiresAtMS, resp.RemoteAccessExpiresAtMS):
 			slog.Info("Server remote access profile or credential validity changed, restarting FRP")
 			if err := frpManager.Stop(); err != nil {
 				slog.Error("Failed to stop FRP before restart", "error", err)
@@ -363,7 +361,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 				clearRemoteAccessState(state)
 				startFRP(frpManager, cfg, uuid, resp.RemoteAccessToken, resp.RemoteAccessProfile, remoteAccessTokenHash, profileKey, state)
 			}
-		case state != nil && (state.tokenHash == "" || state.profileKey == ""):
+		case state.tokenHash == "" || state.profileKey == "":
 			slog.Info("Server remote access state unknown, restarting FRP")
 			if err := frpManager.Stop(); err != nil {
 				slog.Error("Failed to stop FRP before restart", "error", err)
@@ -371,7 +369,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 				startFRP(frpManager, cfg, uuid, resp.RemoteAccessToken, resp.RemoteAccessProfile, remoteAccessTokenHash, profileKey, state)
 			}
 		}
-		if state != nil && state.tokenHash == remoteAccessTokenHash {
+		if state.tokenHash == remoteAccessTokenHash {
 			state.expiresAtMS = resp.RemoteAccessExpiresAtMS
 			state.leaseID = resp.RemoteAccessLeaseID
 		}
@@ -393,7 +391,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 	return nil
 }
 
-func startFRP(frpManager frpController, cfg *config.Config, uuid, authToken string, selection *config.RouteProfileSelection, authTokenHash, profileKey string, state *remoteAccessPollState) {
+func startFRP(frpManager frpController, cfg *config.Config, uuid, authToken string, selection *config.RouteProfileSelection, authTokenHash, profileKey string, state *pollState) {
 	slog.Info("Server requested remote access, starting FRP", "profile", profileKey)
 	configPath := config.FRPCConfigPath()
 	frpConfig := runtimeFRPConfig(cfg.FRP, uuid)
@@ -406,10 +404,8 @@ func startFRP(frpManager frpController, cfg *config.Config, uuid, authToken stri
 		slog.Error("Failed to start FRP", "error", err)
 		return
 	}
-	if state != nil {
-		state.tokenHash = authTokenHash
-		state.profileKey = profileKey
-	}
+	state.tokenHash = authTokenHash
+	state.profileKey = profileKey
 }
 
 func remoteAccessProfileKey(frpConfig config.FRPConfig, selection *config.RouteProfileSelection) (string, error) {
@@ -432,13 +428,11 @@ func credentialNeedsRefresh(storedExpiry, nextExpiry int64) bool {
 		(storedExpiry <= time.Now().Add(30*time.Second).UnixMilli() && nextExpiry > storedExpiry)
 }
 
-func clearRemoteAccessState(state *remoteAccessPollState) {
-	if state != nil {
-		state.tokenHash = ""
-		state.profileKey = ""
-		state.expiresAtMS = 0
-		state.leaseID = ""
-	}
+func clearRemoteAccessState(state *pollState) {
+	state.tokenHash = ""
+	state.profileKey = ""
+	state.expiresAtMS = 0
+	state.leaseID = ""
 }
 
 func reportFRPError(frpManager frpController, err error) {

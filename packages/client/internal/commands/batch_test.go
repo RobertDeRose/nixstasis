@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -24,6 +25,8 @@ func (f *fakeCommandHandler) ExecuteBatch(_ context.Context, commands []transpor
 
 type fakeCommandClient struct {
 	fakePayloadFetcher
+	posts   [][]transport.CommandResult
+	sendErr error
 	called  bool
 	results []transport.CommandResult
 }
@@ -37,7 +40,8 @@ type fakePayloadFetcher struct {
 func (f *fakeCommandClient) SendCommandResults(_ context.Context, _ string, results []transport.CommandResult) error {
 	f.called = true
 	f.results = results
-	return nil
+	f.posts = append(f.posts, results)
+	return f.sendErr
 }
 
 func (f *fakePayloadFetcher) FetchCommandPayload(ctx context.Context, _ string, ref string) (*transport.CommandPayload, error) {
@@ -67,7 +71,7 @@ func TestGivenCommands_WhenHandleCommandResponses_ThenResultsSent(t *testing.T) 
 	client := &fakeCommandClient{}
 	batch := []transport.CommandRequest{{CommandID: "cmd-1", Type: "list_scripts"}}
 
-	if err := ProcessBatch(context.Background(), client, handler, "device-1", batch); err != nil {
+	if err := new(BatchProcessor).ProcessBatch(context.Background(), client, handler, "device-1", batch); err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
 	if !handler.called {
@@ -92,7 +96,7 @@ func TestGivenDeferredRunScriptCommand_WhenHandleCommandResponses_ThenHydratesBe
 		PayloadRef: "script-payload",
 	}}
 
-	if err := ProcessBatch(context.Background(), client, handler, "device-1", batch); err != nil {
+	if err := new(BatchProcessor).ProcessBatch(context.Background(), client, handler, "device-1", batch); err != nil {
 		t.Fatalf("expected deferred run_script handling to succeed, got %v", err)
 	}
 	if len(handler.commands) != 1 {
@@ -137,7 +141,7 @@ func TestProcessBatchCapsBeforeFetchingAndReportsInvalidReferences(t *testing.T)
 	}
 	batch[0] = transport.CommandRequest{CommandID: "bad", PayloadRef: "bad ref"}
 	batch[MaxCommandsPerPoll] = transport.CommandRequest{CommandID: "extra", PayloadRef: "extra"}
-	if err := ProcessBatch(context.Background(), client, handler, "device", batch); err != nil {
+	if err := new(BatchProcessor).ProcessBatch(context.Background(), client, handler, "device", batch); err != nil {
 		t.Fatal(err)
 	}
 	if len(handler.commands) != MaxCommandsPerPoll-1 || client.maxInFlight.Load() != 0 {
@@ -156,7 +160,7 @@ func TestFailedFetchConsumesCommandID(t *testing.T) {
 		{CommandID: "repeat", Type: "list_scripts"},
 		{CommandID: "repeat", PayloadRef: "another"},
 	}
-	if err := ProcessBatch(t.Context(), client, handler, "device", batch); err != nil {
+	if err := new(BatchProcessor).ProcessBatch(t.Context(), client, handler, "device", batch); err != nil {
 		t.Fatal(err)
 	}
 	if len(handler.commands) != 0 || client.maxInFlight.Load() != 0 || len(client.results) != 3 {
@@ -165,6 +169,59 @@ func TestFailedFetchConsumesCommandID(t *testing.T) {
 	for _, result := range client.results[1:] {
 		if result.Error != "duplicate_command_id" {
 			t.Errorf("unexpected duplicate result: %+v", result)
+		}
+	}
+}
+
+func TestProcessBatchRotatesFailedRetriesBehindNewResults(t *testing.T) {
+	var processor BatchProcessor
+	client := &fakeCommandClient{sendErr: fmt.Errorf("submit: %w", transport.ErrServiceUnavailable)}
+	handler := &fakeCommandHandler{}
+	for _, id := range []string{"first", "second"} {
+		handler.results = []transport.CommandResult{{CommandID: id, Status: transport.CommandStatusOK}}
+		if err := processor.ProcessBatch(t.Context(), client, handler, "device", []transport.CommandRequest{{CommandID: id}}); err == nil {
+			t.Fatal("unexpected success")
+		}
+	}
+
+	client.sendErr = nil
+	handler.called = false
+	for range 3 {
+		if err := processor.ProcessBatch(t.Context(), client, handler, "device", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if handler.called {
+		t.Fatal("executed commands on retry")
+	}
+	want := []string{"first", "second", "first", "second", "first"}
+	if len(client.posts) != len(want) {
+		t.Fatalf("posts = %+v", client.posts)
+	}
+	for i, id := range want {
+		if len(client.posts[i]) != 1 || client.posts[i][0].CommandID != id {
+			t.Fatalf("post %d = %+v, want %s", i, client.posts[i], id)
+		}
+	}
+}
+
+func TestProcessBatchDoesNotRetryOtherErrorsOrSwitchDevices(t *testing.T) {
+	for _, tc := range []struct {
+		err        error
+		nextDevice string
+	}{
+		{context.DeadlineExceeded, "device"},
+		{transport.ErrServiceUnavailable, "other"},
+	} {
+		var processor BatchProcessor
+		client := &fakeCommandClient{sendErr: tc.err}
+		handler := &fakeCommandHandler{results: []transport.CommandResult{{CommandID: "c1"}}}
+		err := processor.ProcessBatch(t.Context(), client, handler, "device", []transport.CommandRequest{{CommandID: "c1"}})
+		if !errors.Is(err, tc.err) {
+			t.Fatalf("got %v, want %v", err, tc.err)
+		}
+		if err := processor.ProcessBatch(t.Context(), client, handler, tc.nextDevice, nil); err != nil || len(client.posts) != 1 {
+			t.Fatalf("unexpected retry on %s: %v, posts = %+v", tc.nextDevice, err, client.posts)
 		}
 	}
 }

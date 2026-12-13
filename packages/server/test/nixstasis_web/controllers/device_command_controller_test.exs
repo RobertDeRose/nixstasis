@@ -92,6 +92,36 @@ defmodule NixstasisWeb.DeviceCommandControllerTest do
     end
   end
 
+  test "a failed write leaves only that command pending and the batch can be replayed", %{
+    conn: conn,
+    device: device,
+    token: token,
+    command: first
+  } do
+    {:ok, middle} = Devices.queue_command(device, %{"type" => "list_scripts"})
+    {:ok, last} = Devices.queue_command(device, %{"type" => "list_scripts"})
+    assert length(Devices.pop_pending_commands(device)) == 3
+
+    submit = fn ->
+      results = for cmd <- [first, middle, last], do: %{"command_id" => cmd.id, "status" => "OK"}
+      post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/command_results", %{"results" => results})
+    end
+
+    Nixstasis.Repo.query!("""
+    ALTER TABLE pending_commands ADD CONSTRAINT reject_middle
+    CHECK (id <> '#{middle.id}'::uuid OR status <> 'acked')
+    """)
+
+    assert json_response(submit.(), 503)["error"]["code"] == "acknowledgement_failed"
+    assert Devices.command_result_status(device.id, first.id) == :ok
+    assert Devices.command_result_status(device.id, middle.id) == :pending
+    assert Devices.command_result_status(device.id, last.id) == :ok
+
+    Nixstasis.Repo.query!("ALTER TABLE pending_commands DROP CONSTRAINT reject_middle")
+    assert json_response(submit.(), 202)["data"]["acknowledged_count"] == 3
+    assert Devices.command_result_status(device.id, middle.id) == :ok
+  end
+
   test "final write failure rolls back policy changes and retries publish once per command", %{
     conn: conn,
     device: device,

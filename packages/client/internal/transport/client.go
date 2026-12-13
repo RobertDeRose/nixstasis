@@ -26,6 +26,9 @@ import (
 // ErrDevicePendingApproval indicates registration succeeded but no runtime token has been issued yet.
 var ErrDevicePendingApproval = errors.New("device pending approval")
 
+// ErrServiceUnavailable identifies an HTTP 503 response.
+var ErrServiceUnavailable = errors.New("API returned non-success status: 503")
+
 const maxAPIResponseBytes = 1 << 20
 
 // Client handles API requests.
@@ -157,6 +160,9 @@ func (c *Client) doJSONWithBearer(ctx context.Context, method, endpoint, bearerT
 	// Check expected statuses
 	ok := slices.Contains(expectedStatuses, resp.StatusCode)
 	if !ok {
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			return ErrServiceUnavailable
+		}
 		return fmt.Errorf("API returned non-success status: %d", resp.StatusCode)
 	}
 

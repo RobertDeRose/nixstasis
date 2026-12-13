@@ -462,8 +462,8 @@ func (e *journeyExecutor) runtimePollWithScripts(ctx context.Context, state *jou
 		}
 	}
 
-	if err := executeAndSubmitCommandResults(ctx, apiClient, scriptDir, state.DeviceID, pollResp.Commands); err != nil {
-		return stepOutcome{}, err
+	if err := state.batch.ProcessBatch(ctx, apiClient, commands.NewHandler(scriptDir), state.DeviceID, pollResp.Commands); err != nil {
+		return stepOutcome{}, fmt.Errorf("submit command results: %w", err)
 	}
 
 	if count, err := e.telemetryEventCount(ctx); err == nil {
@@ -911,19 +911,6 @@ func executeScriptsForRuntime(
 	}
 
 	return reports, scriptErrors, nil
-}
-
-func executeAndSubmitCommandResults(
-	ctx context.Context,
-	client *transport.Client,
-	scriptsDir string,
-	deviceID string,
-	commandsFromServer []transport.CommandRequest,
-) error {
-	if err := commands.ProcessBatch(ctx, client, commands.NewHandler(scriptsDir), deviceID, commandsFromServer); err != nil {
-		return fmt.Errorf("submit command results: %w", err)
-	}
-	return nil
 }
 
 func shouldEnforceRuntimeBudget() bool {

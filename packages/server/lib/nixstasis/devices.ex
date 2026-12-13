@@ -1545,25 +1545,26 @@ defmodule Nixstasis.Devices do
   Acknowledges each known command with its domain changes in one transaction.
 
   Retries count as acknowledged without replaying side effects. Unknown and
-  malformed IDs are ignored. A write failure stops the batch so it can be retried.
+  malformed IDs are ignored. A failed write marks the batch for retry while
+  independent results still get their own transaction.
   """
   def acknowledge_command_results(%Device{} = device, results) when is_list(results) do
-    Enum.reduce_while(results, {:ok, 0}, fn result, {:ok, count} ->
+    Enum.reduce(results, {:ok, 0}, fn result, outcome ->
       with true <- is_map(result),
            {:ok, id} <- Ecto.UUID.cast(result["command_id"] || result[:command_id]) do
         case acknowledge_result(device, id, result) do
           {:ok, :unknown} ->
-            {:cont, {:ok, count}}
+            outcome
 
           {:ok, notify} ->
             if notify, do: notify.()
-            {:cont, {:ok, count + 1}}
+            with {:ok, count} <- outcome, do: {:ok, count + 1}
 
           {:error, _} ->
-            {:halt, {:error, :acknowledgement_failed}}
+            {:error, :acknowledgement_failed}
         end
       else
-        _ -> {:cont, {:ok, count}}
+        _ -> outcome
       end
     end)
   end

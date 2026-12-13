@@ -437,8 +437,9 @@ Results are matched to the device's commands by `command_id`. Malformed and unkn
 acknowledgement commits together with its script or policy changes. Repeating a committed result counts
 toward `acknowledged_count` without changing the original outcome or repeating its side effects.
 
-If a write fails, processing stops. The `/api/v1` endpoint returns HTTP `503` with code
-`acknowledgement_failed`. Earlier acknowledgements remain committed and the same batch can be resubmitted.
+If a write fails, the server still processes the other results. The `/api/v1` endpoint returns HTTP `503`
+with code `acknowledgement_failed` if any write failed. All successful acknowledgements remain committed.
+The client retains the batch in memory and retries it on a later heartbeat without rerunning commands.
 
 Request:
 

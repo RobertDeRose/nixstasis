@@ -158,7 +158,7 @@ Introduce a catalog layer above the existing command allowlist runtime contract.
 | Reference                  | `website/docs/reference/contracts.md`                                   | Update            | Define catalog-backed command policy resolver and compatibility statuses.                                        |
 | Development                | `website/docs/development/tooling.md`                                   | Update            | Record focused validation commands for client inventory, server catalog, UI, and E2E coverage.                   |
 | Navigation                 | `website/sidebars.ts`                                                   | Update            | Register this feature design.                                                                                    |
-| Implemented Feature Record | `website/docs/features/server-curated-command-package-catalog/index.md` | Describe behavior | Preserve delivery and audit history.                                                                             |
+| Implemented Feature Record | `website/docs/features/server-curated-command-package-catalog/index.md` | Describe behavior | Describe catalog behavior and differences from the design.                                                       |
 
 ## Validation Strategy
 

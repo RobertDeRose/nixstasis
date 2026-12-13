@@ -655,37 +655,37 @@ defmodule Nixstasis.Scripts do
   defp cancel_run(session, run, kind, event) do
     with :ok <- check_capability(session, kind),
          {:ok, actor_id} <- Authorization.actor_id(session),
-         {:ok, %{} = cancelled} <- run_transaction(fn -> withdraw_run(run) end) do
+         {:ok, %{} = cancelled} <- run_transaction(fn -> withdraw_run(session, run) end) do
       audit_result({:ok, cancelled}, event, run_ref(run), actor_id)
       broadcast_script(cancelled.script_draft_id)
       {:ok, cancelled}
     else
-      {:ok, :not_running} -> {:error, :not_running}
+      {:ok, reason} when reason in [:not_running, :unauthorized] -> {:error, reason}
       error -> error
     end
   end
 
-  defp withdraw_run(run) do
-    case locked_run(run.__struct__, run.id) do
-      %{status: status} = current when status in [:pending, :running] ->
-        Devices.withdraw_script_commands(current.id, current.target_device_ids)
+  defp withdraw_run(session, run) do
+    with %{status: status} = current when status in [:pending, :running] <- locked_run(run.__struct__, run.id),
+         true <- Authorization.can_target_devices?(session, current.target_device_ids) do
+      Devices.withdraw_script_commands(current.id, current.target_device_ids)
 
-        current
-        |> run_actions()
-        |> Ash.Query.filter(status in [:queued, :delivered])
-        |> Ash.Query.select([:id])
-        |> Ash.read!(domain: Domain)
-        |> Enum.each(fn action ->
-          case Domain.update_script_client_action(action, %{status: :failed, failed_at: DateTime.utc_now()}) do
-            {:ok, _} -> :ok
-            {:error, reason} -> Repo.rollback(reason)
-          end
-        end)
+      current
+      |> run_actions()
+      |> Ash.Query.filter(status in [:queued, :delivered])
+      |> Ash.Query.select([:id])
+      |> Ash.read!(domain: Domain)
+      |> Enum.each(fn action ->
+        case Domain.update_script_client_action(action, %{status: :failed, failed_at: DateTime.utc_now()}) do
+          {:ok, _} -> :ok
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
 
-        update_run(current, run_update_attrs(:failed))
-
-      _ ->
-        {:ok, :not_running}
+      update_run(current, run_update_attrs(:failed))
+    else
+      false -> {:ok, :unauthorized}
+      _ -> {:ok, :not_running}
     end
   end
 

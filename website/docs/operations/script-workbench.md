@@ -76,6 +76,9 @@ If that payload is missing or invalid, the device reports a failure and runs or 
 | Deployment    | `pending`, `running`, `deployed`, `partial`, `failed`                               |
 | Device action | `queued`, `delivered`, `acknowledged`, `failed`, `missing_payload`                  |
 
+Cancelling a test or deployment requires access to every device on the run at the time of cancellation.
+If any device is outside your scope, the entire run and all queued commands stay unchanged.
+
 A run starts only if the server queues every target successfully. Offline devices stay pending until they check in.
 Cancelling marks the run failed and removes commands that a heartbeat has yet to claim. A device can still finish a
 command its heartbeat already claimed. Completed actions keep their results, and late results cannot reopen the run.

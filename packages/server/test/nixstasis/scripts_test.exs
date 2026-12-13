@@ -544,14 +544,42 @@ defmodule Nixstasis.ScriptsTest do
     assert statuses == %{ctx.device.id => :acknowledged, other.id => :failed}
   end
 
+  test "cancellation requires access to every stored target for both run types", ctx do
+    {:ok, other} = Devices.register_device(%{mac_address: "AA:BB:CC:DD:EE:F3", product_name: "other"})
+    {:ok, other} = Devices.approve_device(other)
+
+    scoped = fn ids ->
+      %{"script_permissions" => %{"can_manage" => true}, "device_permissions" => %{"device_ids" => ids}}
+    end
+
+    full = scoped.([ctx.device.id, other.id])
+    partial = scoped.([ctx.device.id])
+
+    for {queue, cancel} <- [
+          {&Scripts.queue_test_run/4, &Scripts.cancel_test_run/2},
+          {&Scripts.queue_deployment/4, &Scripts.cancel_deployment_run/2}
+        ] do
+      {:ok, run} = queue.(full, ctx.draft, ctx.version, [ctx.device, other])
+      assert {:error, :unauthorized} = cancel.(partial, %{run | target_device_ids: [ctx.device.id]})
+      assert Nixstasis.Repo.aggregate(Devices.PendingCommand, :count) == 2
+      assert {:ok, %{status: :failed}} = cancel.(full, run)
+      assert Nixstasis.Repo.aggregate(Devices.PendingCommand, :count) == 0
+    end
+  end
+
   test "a rejected action rolls back the whole deployment", ctx do
     session = %{"script_permissions" => %{"can_manage" => true}}
     {:ok, other} = Devices.register_device(%{mac_address: "AA:BB:CC:DD:EE:F2", product_name: "other"})
     {:ok, other} = Devices.approve_device(other)
 
+    # Targets reload newest first. Separate their timestamps even on a coarse clock.
+    Nixstasis.Repo.query!(
+      "UPDATE devices SET inserted_at = inserted_at - interval '1 day' WHERE id = '#{ctx.device.id}'::uuid"
+    )
+
     Nixstasis.Repo.query!("""
     ALTER TABLE script_client_actions ADD CONSTRAINT reject_second_target
-    CHECK (device_id <> '#{other.id}'::uuid)
+    CHECK (device_id <> '#{ctx.device.id}'::uuid)
     """)
 
     Audit.subscribe()

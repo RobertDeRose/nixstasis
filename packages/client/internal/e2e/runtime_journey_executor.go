@@ -453,7 +453,9 @@ func (e *journeyExecutor) runtimePollWithScripts(ctx context.Context, state *jou
 		},
 	}
 
-	pollResp, err := apiClient.Poll(ctx, state.DeviceID, transport.PollRequest{Telemetry: payload})
+	pollResp, err := apiClient.Poll(ctx, state.DeviceID, transport.PollRequest{
+		Telemetry: payload, PauseCommands: state.batch.HasPendingResults(state.DeviceID),
+	})
 	if err != nil {
 		return stepOutcome{}, &stepError{
 			Code:            errCodeHTTPRequestFailed,

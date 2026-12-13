@@ -318,6 +318,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 	slog.Debug("Sending telemetry", "scripts", len(payload.Scripts), "uptime", payload.Device.Uptime)
 	resp, err := client.Poll(ctx, uuid, transport.PollRequest{
 		Telemetry: payload, ConnectionStatus: frpStatus, CommandInventory: commandInventory, SSHHostKey: sshHostKey,
+		PauseCommands: state.batch.HasPendingResults(uuid),
 	})
 	if err != nil {
 		return err

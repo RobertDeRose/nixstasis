@@ -120,8 +120,8 @@ generated JSON:API route under `/api/json/device_runtime/devices`, for tools tha
   local-development fallback still works.
 - **Register:** `POST /api/json/device_runtime/devices/register`. Registration is public and uses no device token.
 - **Heartbeat:** `POST /api/json/device_runtime/devices/:device_id/heartbeat` accepts `telemetry`, `connection_status`,
-  `ssh_host_key`, and an optional `command_inventory`. It answers `200` with `data.commands` and, when they apply, a
-  remote-access token and profile and an inventory probe. It does exactly what the `/api/v1` heartbeat does.
+  `ssh_host_key`, `command_inventory`, and `pause_commands`. It answers `200` with `data.commands` and, when applicable,
+  a remote-access token and profile and an inventory probe. It follows the same rules as the `/api/v1` heartbeat.
 - **Command results:** `POST /api/json/device_runtime/devices/:device_id/command_results` accepts `results` and answers
   `202` with `data.acknowledged_count`. Duplicate results are counted the same way as on `/api/v1`.
 - **Command payload:** `GET /api/json/device_runtime/devices/:device_id/command_payloads/:ref` answers `200` with the
@@ -244,6 +244,10 @@ Validation error response when the schema payload is missing or invalid:
 
 A heartbeat authenticates with the device's runtime token. It marks the device as seen (`last_seen_at`), delivers its
 telemetry, and collects any commands or remote-access instructions. A device over its limit gets HTTP `429`.
+
+The optional boolean `pause_commands` defaults to `false`. When set to `true`, the server returns an empty
+`data.commands` list and leaves queued commands available for a later heartbeat. Telemetry, inventory, host keys
+and remote access continue normally. The flag applies only to the current request.
 
 Request:
 
@@ -439,7 +443,11 @@ toward `acknowledged_count` without changing the original outcome or repeating i
 
 If a write fails, the server still processes the other results. The `/api/v1` endpoint returns HTTP `503`
 with code `acknowledgement_failed` if any write failed. All successful acknowledgements remain committed.
-The client retains the batch in memory and retries it on a later heartbeat without rerunning commands.
+
+On HTTP `503`, a timeout or a lost connection during submission, the client keeps the completed batch in memory.
+It sends `pause_commands: true` on subsequent heartbeats and retries the same results after each successful
+heartbeat. It resumes collecting commands on the heartbeat after acknowledgement. A restart or a device ID
+change clears the saved batch.
 
 Request:
 

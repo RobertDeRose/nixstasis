@@ -280,6 +280,7 @@ defmodule Nixstasis.Devices.Device do
       argument :device_id, :uuid, allow_nil?: false
       argument :telemetry, :map, default: %{}
       argument :connection_status, :map, default: %{}
+      argument :pause_commands, :boolean, default: false
       argument :command_inventory, :map
       argument :ssh_host_key, :string
 
@@ -386,7 +387,7 @@ defmodule Nixstasis.Devices.Device do
   end
 
   defp heartbeat_payload(arguments) do
-    Map.take(arguments, [:telemetry, :connection_status, :command_inventory, :ssh_host_key])
+    Map.take(arguments, [:telemetry, :connection_status, :pause_commands, :command_inventory, :ssh_host_key])
   end
 
   attributes do

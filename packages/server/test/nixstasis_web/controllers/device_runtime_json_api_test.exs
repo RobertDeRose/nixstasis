@@ -280,6 +280,30 @@ defmodule NixstasisWeb.DeviceRuntimeJSONAPITest do
     assert device_id == approved.id
   end
 
+  test "generated heartbeat can pause command delivery without pausing remote access", %{
+    conn: conn,
+    approved: approved,
+    token: token
+  } do
+    {:ok, approved} = Devices.set_remote_access(approved, true)
+    {:ok, queued} = Devices.queue_command(approved, %{"type" => "list_scripts"})
+
+    heartbeat = fn paused ->
+      conn
+      |> put_req_header("accept", "application/vnd.api+json")
+      |> put_req_header("content-type", "application/vnd.api+json")
+      |> put_device_bearer(token)
+      |> post("/api/json/device_runtime/devices/#{approved.id}/heartbeat", %{"data" => %{"pause_commands" => paused}})
+      |> json_response(200)
+      |> Map.fetch!("data")
+    end
+
+    assert %{"commands" => [], "remote_access_token" => credential} = heartbeat.(true)
+    assert {:ok, _} = FrpsToken.verify(credential)
+    assert %{"commands" => [%{"command_id" => id}]} = heartbeat.(false)
+    assert id == queued.id
+  end
+
   test "generated heartbeat rejects over-limit telemetry before persistence", %{
     conn: conn,
     approved: approved,

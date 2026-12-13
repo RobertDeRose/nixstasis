@@ -222,6 +222,10 @@ paths:
                     error:
                       type: string
                       description: Client-side FRP profile or lifecycle error reported after a failed safe decision.
+                pause_commands:
+                  type: boolean
+                  default: false
+                  description: Return an empty command list without claiming queued commands. Other heartbeat processing continues.
                 ssh_host_key:
                   type: string
                   description: OpenSSH Ed25519 public host key used by the device sshd; other algorithms are ignored. The first authenticated value is enrolled; changes require explicit operator trust before terminal access resumes.

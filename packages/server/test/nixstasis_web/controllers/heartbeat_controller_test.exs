@@ -120,6 +120,26 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
     assert command["payload"] == %{"public_key" => "ssh-ed25519 test", "type" => "ssh_authorize"}
   end
 
+  test "a paused heartbeat records telemetry and leaves commands queued", %{conn: conn, device: device, token: token} do
+    {:ok, queued} = Devices.queue_command(device, %{"type" => "list_scripts"})
+
+    heartbeat = fn payload ->
+      conn
+      |> put_device_bearer(token)
+      |> post(~p"/api/v1/devices/#{device.id}/heartbeat", payload)
+      |> json_response(200)
+      |> get_in(["data", "commands"])
+    end
+
+    assert heartbeat.(%{"pause_commands" => true, "sample" => 42}) == []
+    assert Devices.get_device!(device.id).last_seen_at
+    events = Telemetry |> Ash.Query.filter(device_id == ^device.id) |> Ash.read!(domain: Domain)
+    assert Enum.map(events, & &1.payload) == [%{"sample" => 42}]
+    assert [%{"command_id" => id}] = heartbeat.(%{})
+    assert id == queued.id
+    assert heartbeat.(%{}) == []
+  end
+
   defp validate_command(command) do
     spec =
       Path.expand("../../../../../website/docs/reference/openapi/device-api.yaml", __DIR__)

@@ -258,6 +258,7 @@ func (c *Client) RegisterDeviceCredentials(
 
 // PollRequest represents the body of the poll request.
 type PollRequest struct {
+	PauseCommands    bool                      `json:"pause_commands,omitzero"`
 	Telemetry        telemetry.Payload         `json:"telemetry"`
 	ConnectionStatus frp.ConnectionStatus      `json:"connection_status"`
 	CommandInventory *CommandInventoryEvidence `json:"command_inventory,omitempty"`
@@ -364,6 +365,14 @@ func (c *Client) Poll(ctx context.Context, uuid string, reqBody PollRequest) (*P
 // CommandResultsRequest represents the body sent when returning command results.
 type CommandResultsRequest struct {
 	Results []CommandResult `json:"results"`
+}
+
+// RetryableResultError reports whether a submission failed before its outcome
+// was known or the server explicitly requested a retry.
+func RetryableResultError(err error) bool {
+	var networkError net.Error
+	return errors.Is(err, ErrServiceUnavailable) || errors.As(err, &networkError) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // SendCommandResults posts aggregated command results to the API.

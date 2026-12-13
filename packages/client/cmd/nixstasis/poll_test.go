@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -562,15 +563,26 @@ func queueMockCommand(t *testing.T, server *httptest.Server, id string) {
 	}
 }
 
-func TestPollRetriesResultsOnEmptyHeartbeatAfter503(t *testing.T) {
+func TestPollPausesNewCommandsUntilResultsAreAccepted(t *testing.T) {
+	t.Run("503", func(t *testing.T) { testPollRetry(t, false) })
+	t.Run("connection lost", func(t *testing.T) { testPollRetry(t, true) })
+}
+
+func testPollRetry(t *testing.T, disconnect bool) {
+	var mu sync.Mutex
 	var posts [][]transport.CommandResult
 	server := httptest.NewServer(api.NewHandler(api.Config{
 		RejectResults: func(id string, results []transport.CommandResult) bool {
 			if id != "device-1" {
 				t.Errorf("unexpected device %s", id)
 			}
+			mu.Lock()
+			defer mu.Unlock()
 			posts = append(posts, results)
-			return len(posts) == 1
+			if disconnect && len(posts) == 1 {
+				panic(http.ErrAbortHandler)
+			}
+			return len(posts) <= 2
 		},
 	}))
 	defer server.Close()
@@ -583,24 +595,39 @@ func TestPollRetriesResultsOnEmptyHeartbeatAfter503(t *testing.T) {
 	client.SetAPIKey("runtime-token")
 	state := &pollState{}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
-	handler := &fakeCommandHandler{results: []transport.CommandResult{{CommandID: "c1", Status: transport.CommandStatusOK, Output: "original"}}}
-	for range 3 {
+	handler := &fakeCommandHandler{}
+	poll := func() {
+		t.Helper()
 		if err := pollOnce(t.Context(), cfg, client, &script.RuntimeConfig{}, &fakeFRPController{}, handler, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 			t.Fatal(err)
 		}
 	}
-	server.Close()
-	if handler.calls != 1 || len(posts) != 2 || !reflect.DeepEqual(posts[0], handler.results) || !reflect.DeepEqual(posts[1], handler.results) {
+
+	poll()
+	queueMockCommand(t, server, "c2")
+	poll()
+	poll()
+	if handler.calls != 1 {
+		t.Fatalf("executions before recovery = %d, want 1", handler.calls)
+	}
+	poll()
+	poll()
+	mu.Lock()
+	defer mu.Unlock()
+	first := []transport.CommandResult{{CommandID: "c1", Status: transport.CommandStatusOK, Output: "run 1"}}
+	second := []transport.CommandResult{{CommandID: "c2", Status: transport.CommandStatusOK, Output: "run 2"}}
+	if handler.calls != 2 || !reflect.DeepEqual(posts, [][]transport.CommandResult{first, first, first, second}) {
 		t.Fatalf("executions = %d, posts = %+v", handler.calls, posts)
 	}
 }
 
-type fakeCommandHandler struct {
-	calls   int
-	results []transport.CommandResult
-}
+type fakeCommandHandler struct{ calls int }
 
-func (f *fakeCommandHandler) ExecuteBatch(context.Context, []transport.CommandRequest) []transport.CommandResult {
+func (f *fakeCommandHandler) ExecuteBatch(_ context.Context, cmds []transport.CommandRequest) []transport.CommandResult {
 	f.calls++
-	return f.results
+	results := make([]transport.CommandResult, 0, len(cmds))
+	for _, cmd := range cmds {
+		results = append(results, transport.CommandResult{CommandID: cmd.CommandID, Status: transport.CommandStatusOK, Output: fmt.Sprintf("run %d", f.calls)})
+	}
+	return results
 }

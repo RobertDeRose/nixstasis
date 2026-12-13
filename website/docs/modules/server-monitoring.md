@@ -15,8 +15,8 @@ here.
 
 - `heartbeat/2`, called by the heartbeat controller and the generated heartbeat action. It validates the telemetry,
   then updates `last_seen_at`, records SSH host keys and command inventory, persists telemetry, evaluates alert rules,
-  and returns queued commands from [Server Devices](server-devices.md). The sequence is drawn in
-  [Data Flow](../data-flow.md).
+  and claims queued commands from [Server Devices](server-devices.md) unless the device sets `pause_commands`.
+  The rest of the [heartbeat flow](../data-flow.md) runs in either case.
 - `evaluate_telemetry/2` and `RuleEvaluator`, which turn telemetry into alerts.
 - `check_offline_devices/1`, run periodically by `OfflineChecker` using the offline window from settings.
 - The `/alerts/rules` LiveView pages through `AlertRule` with Ash queries and submits changes through Ash forms.

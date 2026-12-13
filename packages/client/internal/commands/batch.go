@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -20,51 +19,43 @@ type BatchClient interface {
 	FetchCommandPayload(ctx context.Context, uuid, ref string) (*transport.CommandPayload, error)
 }
 
-// BatchProcessor keeps unacknowledged results between successive polls for one device.
-// Its zero value is ready for use by a single poll loop.
+// BatchProcessor retains at most one result batch for a single poll loop.
 type BatchProcessor struct {
 	deviceID string
-	pending  [][]transport.CommandResult
+	pending  []transport.CommandResult
 }
 
-// ProcessBatch executes new commands and retries at most one older submission.
-// Each batch keeps its own request size and timeout, even after a prolonged outage.
+// HasPendingResults tells the heartbeat to pause command claims for this device.
+func (p *BatchProcessor) HasPendingResults(uuid string) bool {
+	return p.deviceID == uuid && len(p.pending) != 0
+}
+
+// ProcessBatch retries saved results or executes the commands from a fresh heartbeat.
+// The server leaves new commands queued while a submission is pending.
 func (p *BatchProcessor) ProcessBatch(ctx context.Context, client BatchClient, handler Executor, uuid string, cmds []transport.CommandRequest) error {
 	if p.deviceID != uuid {
-		p.deviceID = uuid
-		p.pending = nil
+		p.deviceID, p.pending = uuid, nil
 	}
 
-	retry := len(p.pending) > 0
-	var err error
-	if len(cmds) > 0 {
+	results := p.pending
+	if len(results) == 0 {
+		if len(cmds) == 0 {
+			return nil
+		}
 		cmds = cmds[:min(len(cmds), MaxCommandsPerPoll)]
 		ready, failures := hydratePayloads(ctx, client, uuid, cmds)
-		results := append(handler.ExecuteBatch(ctx, ready), failures...)
-		err = sendResults(ctx, client, uuid, results)
-		if errors.Is(err, transport.ErrServiceUnavailable) {
-			p.pending = append(p.pending, results)
-		}
-	}
-	if !retry {
-		return err
+		results = append(handler.ExecuteBatch(ctx, ready), failures...)
 	}
 
-	// Rotate failed retries so one bad batch cannot starve newer results.
-	oldest := p.pending[0]
-	p.pending[0] = nil
-	p.pending = p.pending[1:]
-	retryErr := sendResults(ctx, client, uuid, oldest)
-	if retryErr != nil {
-		p.pending = append(p.pending, oldest)
-	}
-	return errors.Join(err, retryErr)
-}
-
-func sendResults(ctx context.Context, client BatchClient, uuid string, results []transport.CommandResult) error {
 	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return client.SendCommandResults(sendCtx, uuid, results)
+	err := client.SendCommandResults(sendCtx, uuid, results)
+	if err == nil {
+		p.pending = nil
+	} else if transport.RetryableResultError(err) {
+		p.pending = results
+	}
+	return err
 }
 
 // Ready commands and failures each preserve their input order.

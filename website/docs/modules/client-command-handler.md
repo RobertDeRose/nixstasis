@@ -15,9 +15,9 @@ of commands a device understands.
 - The poll loop and runtime journeys each keep a `commands.BatchProcessor`. Its `ProcessBatch` method takes the first
   50 commands, fetches deferred payloads with up to eight concurrent requests and a five-second timeout per request,
   then calls `ExecuteBatch`. Results and fetch failures share one [Client Transport](client-transport.md) submission.
-- HTTP `503` queues the completed batch in memory. After sending any new results, each successful heartbeat retries
-  one older batch, even when the server sends no commands. A failed retry moves to the back of the queue. Retries
-  never fetch payloads or execute commands again. A restart or a change of device ID clears the queue.
+- `HasPendingResults` tells the poller to pause new command claims while a submission is pending. Each successful
+  heartbeat lets `ProcessBatch` retry that one saved batch without fetching payloads or executing commands again.
+  See [Command results](../client-server-interface.md#command-results) for the retry conditions and lifetime of the saved results.
 - `NewHandler` and the `NewHandlerWith…` constructors add SSH authorization, runtime configuration, and the policy
   store.
 

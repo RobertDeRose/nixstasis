@@ -143,8 +143,11 @@ func (s *server) handlePoll(w http.ResponseWriter, r *http.Request, id string) {
 
 	state.lastTelemetry = body
 	state.lastPollAt = time.Now()
-	commands := append([]transport.CommandRequest(nil), state.pendingCommands...)
-	state.pendingCommands = nil
+	var commands []transport.CommandRequest
+	if body["pause_commands"] != true {
+		commands = state.pendingCommands
+		state.pendingCommands = nil
+	}
 	s.mu.Unlock()
 
 	log.Printf("poll: device=%s commands=%d", strconv.Quote(id), len(commands))

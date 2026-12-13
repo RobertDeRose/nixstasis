@@ -24,7 +24,8 @@ defmodule Nixstasis.Monitoring do
   @doc """
   Validates telemetry before refreshing last seen and claiming pending commands.
 
-  Oversized telemetry rejects the whole heartbeat without consuming any commands.
+  A client retrying results can pause command claims while the rest of the heartbeat
+  proceeds. Oversized telemetry rejects the entire heartbeat before any commands are claimed.
   """
   def heartbeat(%Device{} = device, payload \\ %{}) do
     telemetry_payload = normalize_telemetry_payload(payload)
@@ -38,11 +39,13 @@ defmodule Nixstasis.Monitoring do
 
       evaluate_telemetry(device, telemetry_payload)
 
-      commands = Devices.pop_pending_commands(device)
-
-      {:ok, device, commands}
+      {:ok, device, heartbeat_commands(device, payload)}
     end
   end
+
+  defp heartbeat_commands(_device, %{"pause_commands" => true}), do: []
+  defp heartbeat_commands(_device, %{pause_commands: true}), do: []
+  defp heartbeat_commands(device, _payload), do: Devices.pop_pending_commands(device)
 
   @doc """
   Builds the device-runtime heartbeat response shared by generated and legacy transports.
@@ -399,6 +402,8 @@ defmodule Nixstasis.Monitoring do
       |> Map.drop([
         "device_id",
         :device_id,
+        "pause_commands",
+        :pause_commands,
         "command_inventory",
         :command_inventory,
         "ssh_host_key",

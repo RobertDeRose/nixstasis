@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"reflect"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -173,34 +177,24 @@ func TestFailedFetchConsumesCommandID(t *testing.T) {
 	}
 }
 
-func TestProcessBatchRotatesFailedRetriesBehindNewResults(t *testing.T) {
-	var processor BatchProcessor
-	client := &fakeCommandClient{sendErr: fmt.Errorf("submit: %w", transport.ErrServiceUnavailable)}
-	handler := &fakeCommandHandler{}
-	for _, id := range []string{"first", "second"} {
-		handler.results = []transport.CommandResult{{CommandID: id, Status: transport.CommandStatusOK}}
-		if err := processor.ProcessBatch(t.Context(), client, handler, "device", []transport.CommandRequest{{CommandID: id}}); err == nil {
-			t.Fatal("unexpected success")
+func TestProcessBatchRetriesInterruptedSubmissions(t *testing.T) {
+	for _, cause := range []error{transport.ErrServiceUnavailable, context.DeadlineExceeded, io.ErrUnexpectedEOF, &net.OpError{Op: "write", Err: syscall.ECONNRESET}} {
+		var processor BatchProcessor
+		client := &fakeCommandClient{sendErr: fmt.Errorf("submit: %w", cause)}
+		handler := &fakeCommandHandler{results: []transport.CommandResult{{CommandID: "first", Status: transport.CommandStatusOK}}}
+		batch := []transport.CommandRequest{{CommandID: "first"}, {CommandID: "second", PayloadRef: "invalid ref"}}
+		if err := processor.ProcessBatch(t.Context(), client, handler, "device", batch); !errors.Is(err, cause) {
+			t.Fatalf("got %v, want %v", err, cause)
 		}
-	}
-
-	client.sendErr = nil
-	handler.called = false
-	for range 3 {
-		if err := processor.ProcessBatch(t.Context(), client, handler, "device", nil); err != nil {
-			t.Fatal(err)
+		client.sendErr = nil
+		handler.called = false
+		for range 2 {
+			if err := processor.ProcessBatch(t.Context(), client, handler, "device", nil); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	if handler.called {
-		t.Fatal("executed commands on retry")
-	}
-	want := []string{"first", "second", "first", "second", "first"}
-	if len(client.posts) != len(want) {
-		t.Fatalf("posts = %+v", client.posts)
-	}
-	for i, id := range want {
-		if len(client.posts[i]) != 1 || client.posts[i][0].CommandID != id {
-			t.Fatalf("post %d = %+v, want %s", i, client.posts[i], id)
+		if handler.called || len(client.posts) != 2 || len(client.posts[0]) != 2 || !reflect.DeepEqual(client.posts[0], client.posts[1]) {
+			t.Errorf("after %v: reran = %t, posts = %+v", cause, handler.called, client.posts)
 		}
 	}
 }
@@ -210,7 +204,8 @@ func TestProcessBatchDoesNotRetryOtherErrorsOrSwitchDevices(t *testing.T) {
 		err        error
 		nextDevice string
 	}{
-		{context.DeadlineExceeded, "device"},
+		{errors.New("permanent failure"), "device"},
+		{context.Canceled, "device"},
 		{transport.ErrServiceUnavailable, "other"},
 	} {
 		var processor BatchProcessor

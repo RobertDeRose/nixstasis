@@ -46,7 +46,14 @@ defmodule Nixstasis.Provisioning do
     GenServer.start_link(__MODULE__, opts, name: @name)
   end
 
-  @doc "Starts or resumes one explicitly authorized bootstrap attempt."
+  @doc """
+  Starts or resumes one explicitly authorized bootstrap attempt.
+
+  Reusing an `:attempt_id` returns the recorded outcome or resumes polling under
+  the original lease. A retry never renews the lease. An indeterminate delivery
+  without an explicit attempt ID returns `{:error, {:reconciliation_required, delivery}}`
+  so the operator can reconcile it before starting another attempt.
+  """
   @spec deliver(map(), String.t(), binary(), keyword()) :: delivery_result()
   def deliver(session, device_id, artifact, opts \\ []) do
     timeout =
@@ -363,7 +370,7 @@ defmodule Nixstasis.Provisioning do
   end
 
   defp wait_for_route_readiness(base_url, opts) do
-    readiness_fun = Keyword.get(opts, :readiness_fun, default_readiness_fun())
+    readiness_fun = Keyword.get(opts, :readiness_fun, &HTTPClient.probe/2)
     readiness_url = join_url(base_url, "/api/config")
     deadline = readiness_now(opts) + readiness_timeout(opts)
 
@@ -371,28 +378,20 @@ defmodule Nixstasis.Provisioning do
   end
 
   defp wait_for_route_readiness_until(readiness_fun, url, opts, deadline, attempt, last_reason) do
-    remaining = deadline - readiness_now(opts)
-
-    if remaining <= 0 do
-      {:error, {:timeout, last_reason || :not_ready}}
-    else
-      request_timeout_ms = min(request_timeout(opts), remaining)
-
-      case readiness_fun.(url, request_timeout_ms: request_timeout_ms) do
-        {:ok, @readiness_method_not_allowed_status} ->
+    with remaining when remaining > 0 <- deadline - readiness_now(opts),
+         result = readiness_fun.(url, request_timeout_ms: min(request_timeout(opts), remaining)),
+         remaining when remaining > 0 <- deadline - readiness_now(opts) do
+      case result do
+        {:ok, status} when status in 200..299 or status == @readiness_method_not_allowed_status ->
           :ok
 
-        {:ok, status} when is_integer(status) and status >= 200 and status < 300 ->
-          :ok
-
-        result ->
+        _ ->
           reason = readiness_failure_reason(result)
-          remaining_after_request = max(0, deadline - readiness_now(opts))
-          delay = min(readiness_delay(attempt, opts), remaining_after_request)
-          sleep_fun(opts).(delay)
-
+          sleep_fun(opts).(min(readiness_delay(attempt, opts), remaining))
           wait_for_route_readiness_until(readiness_fun, url, opts, deadline, attempt + 1, reason)
       end
+    else
+      _ -> {:error, {:timeout, last_reason || :not_ready}}
     end
   end
 
@@ -873,12 +872,6 @@ defmodule Nixstasis.Provisioning do
   defp default_submit_fun(opts) do
     fn url, bytes, filename ->
       HTTPClient.submit(url, bytes, filename, request_timeout_ms: request_timeout(opts))
-    end
-  end
-
-  defp default_readiness_fun do
-    fn url, request_opts ->
-      HTTPClient.probe(url, request_opts)
     end
   end
 

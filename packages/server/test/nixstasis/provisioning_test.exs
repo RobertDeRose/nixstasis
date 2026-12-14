@@ -104,6 +104,41 @@ defmodule Nixstasis.ProvisioningTest do
     assert_received :artifact_submitted
   end
 
+  test "only readiness responses strictly before the deadline can trigger an upload" do
+    clock = start_supervised!({Agent, fn -> 0 end})
+    parent = self()
+
+    for {elapsed, status} <- [{9, 200}, {10, 200}, {11, 405}] do
+      device = device_fixture(%{mac_address: "AA:BB:CC:DD:CF:#{elapsed + 10}"})
+      Agent.update(clock, fn _ -> 0 end)
+
+      assert {:ok, delivery} =
+               Provisioning.deliver(operator_session(device), device.id, "bundle",
+                 readiness_timeout_ms: 10,
+                 readiness_clock_fun: fn -> Agent.get(clock, & &1) end,
+                 readiness_fun: fn _, _ ->
+                   Agent.update(clock, fn _ -> elapsed end)
+                   {:ok, status}
+                 end,
+                 submit_fun: fn _, _, _ ->
+                   send(parent, :uploaded)
+                   {:error, {:http, 400, "stop after submission"}}
+                 end
+               )
+
+      if elapsed < 10 do
+        assert_received :uploaded
+      else
+        refute_received :uploaded
+        assert delivery.state == :failed
+        assert delivery.error =~ "route readiness"
+        assert delivery.error =~ "timeout"
+        assert delivery.lease_withdrawn_at
+        refute Devices.get_device!(device.id).remote_access_requested
+      end
+    end
+  end
+
   test "fails and withdraws access when the route never becomes ready" do
     device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:31"})
     readiness_state = start_supervised!({Agent, fn -> %{clock: 0, max_request_timeout: 0} end})

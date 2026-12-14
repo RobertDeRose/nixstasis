@@ -182,33 +182,11 @@ authenticated device runtime actions consume the separate per-device quotas:
   again. Pending devices have no runtime API token. Success remains `201`.
   Invalid schema or required new credentials are `422`, invalid proof is `403`,
   and exceeding either pre-authentication limit is `429`.
-- **Heartbeat — `POST /api/v1/devices/:device_id/heartbeat`:** the controller
-  fetches the device before authenticating the `Authorization` bearer token;
-  approved devices require a secure token match. After successful device
-  authentication, the route is limited to 30 requests per 60 seconds per device,
-  in addition to the pre-authentication limits. A successful `200` response
-  contains `data.commands` and may contain the
-  server-owned `command_inventory_probe` and the FRPS `remote_access_token`.
-  Telemetry is sanitized so top-level and nested `command_inventory` do not enter
-  the telemetry event; inventory is persisted separately and malformed inventory
-  is best effort. The heartbeat updates last-seen state, resolves offline alerts,
-  evaluates rules, and claims at most 50 queued pending commands in FIFO order.
-  Failure classes are `404` device-not-found, `401` missing/invalid key, `403`
-  unapproved device, `422` heartbeat failure, and `429` rate limit.
-- **Command results — `POST /api/v1/devices/:device_id/command_results`:** the
-  request requires a list under `results`; success is `202` with
-  `data.acknowledged_count`. Scripts and command-policy consumers ingest results
-  before matching pending commands are acknowledged. Unknown or non-matching
-  command IDs are ignored. A repeated ID currently re-reads an already-acked
-  pending command, merges the result again, and increments the acknowledgement
-  count; this is the observed compatibility behavior, not an idempotency guarantee.
-  Missing/invalid keys, unknown devices, and unapproved devices retain
-  `401`/`404`/`403`; a non-list body is `400`. The current controller has no
-  reachable `422` processing-error branch for a list input, so the generated action must not
-  invent one or silently change replay behavior; any future hardening requires an
-  explicit versioned contract decision. After successful device authentication,
-  the route has a separate 120-requests-per-60-seconds per-device command-result
-  quota. Exceeding that quota or either pre-authentication limit returns `429`.
+- **Heartbeat** and **command results** share their domain behavior across transports. The
+  [heartbeat contract](../../client-server-interface.md#heartbeat) defines how a client can pause command
+  claims while continuing to report telemetry. The [command results contract](../../client-server-interface.md#command-results)
+  defines acknowledgement counts, replay after partial success, and when the client releases a rejected batch.
+  Use the [device OpenAPI reference](../../reference/openapi/device-api.yaml) for request fields and response codes.
 - **Deferred payload — `GET /api/v1/devices/:device_id/command_payloads/:ref`:**
   lookup and bearer-token authentication use the same precedence. After
   successful device authentication, a separate command-payload quota allows 120

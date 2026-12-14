@@ -154,7 +154,7 @@ func (c *Client) doJSONWithBearer(ctx context.Context, method, endpoint, bearerT
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		// url.Error includes the URL, which may contain the runtime API key.
+		// Keep the request URL out of errors returned to callers.
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err

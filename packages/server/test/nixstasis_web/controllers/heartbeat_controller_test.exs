@@ -41,12 +41,14 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
     payload = %{"scripts" => %{"disk" => %{"data" => %{"usage_pct" => 73.2}}}}
     conn = post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/heartbeat", payload)
 
-    assert %{"commands" => commands} = data = json_response(conn, 200)["data"]
+    assert %{"commands" => [command]} = data = json_response(conn, 200)["data"]
     refute Map.has_key?(data, "remote_access_token")
     refute Map.has_key?(data, "remote_access_requested")
-    assert length(commands) == 1
-    assert hd(commands)["payload"] == %{"cmd" => "update"}
-    assert hd(commands)["command_id"]
+    assert command["payload"] == %{"cmd" => "update"}
+    assert command["command_id"]
+    assert command["type"] == "unknown"
+    assert {:ok, _} = validate_command(command)
+    assert {:error, _} = validate_command(Map.put(command, "type", "typo"))
 
     # Verify last_seen updated
     updated = Devices.get_device!(device.id)

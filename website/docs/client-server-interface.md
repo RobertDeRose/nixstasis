@@ -376,6 +376,9 @@ profile version. The server only ever sends a name and a version, never route de
 targets. For example, the `Host: localhost` rewrite used by the `device-bootstrap` route comes from the client's own
 profile, not from the heartbeat.
 
+If a queued command lacks a type, the server sends `type: "unknown"` with the original payload. The client reports
+`FAILED` for that command ID because it cannot execute the command.
+
 Command delivery response:
 
 ```json

@@ -613,6 +613,12 @@ components:
               type: string
               enum: [list_scripts, install_script, remove_script, run_script]
         - type: object
+          description: The server uses unknown for a command without a type. The client reports it as unsupported.
+          properties:
+            type:
+              type: string
+              enum: [unknown]
+        - type: object
           properties:
             type:
               type: string

@@ -35,6 +35,39 @@ func TestBoundTelemetryRetainsHealthyReports(t *testing.T) {
 	}
 }
 
+func TestBoundTelemetryBudgetsEscapedKeysAndValues(t *testing.T) {
+	fits := strings.Repeat("x", maxStringBytes-3) + "\x00"
+	output := map[string]any{"a\x00b": fits, "a\\u0000b": "literal"}
+	reports := map[string]telemetry.Report{
+		"fits":    {Data: output},
+		"value":   {Data: fits + "!"},
+		"key":     {Data: map[string]int{strings.Repeat("a", maxKeyBytes-5) + "\x00": 1}},
+		"sibling": {Data: map[string]int{"\x00": 1, strings.Repeat("\\", maxKeyBytes/2+1): 2}},
+	}
+	req := PollRequest{Telemetry: telemetry.Payload{Scripts: reports}}
+	req.boundTelemetry()
+	if data, ok := req.Telemetry.Scripts["fits"].Data.(map[string]any); !ok || data["a\x00b"] != fits {
+		t.Fatal("lost the valid report")
+	}
+	for _, name := range []string{"value", "key", "sibling"} {
+		if data, ok := req.Telemetry.Scripts[name].Data.(map[string]any); !ok || data["status"] != "error" {
+			t.Errorf("expected a diagnostic for %s", name)
+		}
+	}
+}
+
+func TestTelemetryBudgetIncludesEncodedKeyExpansion(t *testing.T) {
+	object := map[string]int{"\x00": 1, "\\": 2}
+	body, err := json.Marshal(object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size, _, ok := measureTelemetry(object, 0)
+	if !ok || size != len(body)+3 {
+		t.Fatalf("got size %d (valid %t), want %d", size, ok, len(body)+3)
+	}
+}
+
 func TestBoundTelemetryAggregate(t *testing.T) {
 	req := PollRequest{}
 	req.Telemetry.Scripts = map[string]telemetry.Report{}
@@ -59,7 +92,7 @@ func TestBoundTelemetryAggregate(t *testing.T) {
 }
 
 func TestBoundTelemetrySkipsInvalidNames(t *testing.T) {
-	reports := map[string]telemetry.Report{strings.Repeat("!", 129): {Data: 1}, "good": {Data: "ok"}}
+	reports := map[string]telemetry.Report{strings.Repeat("!", 129): {Data: 1}, "a\x00b": {Data: 2}, "good": {Data: "ok"}}
 	req := PollRequest{Telemetry: telemetry.Payload{Scripts: reports}}
 	req.boundTelemetry()
 	if req.Telemetry.Scripts["good"].Data != "ok" {

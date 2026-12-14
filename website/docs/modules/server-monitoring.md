@@ -26,8 +26,9 @@ here.
 
 - **Telemetry limits:** persisted telemetry is capped at 65,536 encoded bytes, nesting depth 8, 512 total keys, 128 keys
   per object, 128 bytes per key, 256 items per array, and 16,384 bytes per string, and must contain only JSON values.
-  The `Telemetry` resource enforces the same limits on every write. A heartbeat with rejected telemetry changes
-  nothing: the device is not marked as seen, and no host key, inventory, alert, or command is processed.
+  The heartbeat and direct `Telemetry` writes check the input and the [normalized JSON](../client-server-interface.md#heartbeat)
+  before persistence. Alert rules see the stored values. A rejected heartbeat leaves the last-seen time, host key,
+  inventory, alerts and command queue unchanged.
 - **Host keys during heartbeat:** a concurrent host-key change or persistence failure is logged and retried on the next
   heartbeat; it never blocks telemetry or commands.
 - **Alert visibility:** active alerts are read with the operator's device scope, so scoped viewers see only alerts for

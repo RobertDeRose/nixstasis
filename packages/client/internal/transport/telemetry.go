@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
@@ -74,7 +75,7 @@ func (req *PollRequest) fitReports(reports map[string]telemetry.Report, size, ke
 			return false
 		}
 		nameJSON, err := json.Marshal(name)
-		if err != nil || len(name) > maxKeyBytes {
+		if err != nil || len(name) > maxKeyBytes || strings.ContainsRune(name, '\x00') {
 			complete = false
 			continue
 		}
@@ -122,7 +123,8 @@ func withinTelemetryLimits(value any, depth int, keys, size *int) bool {
 	case float64:
 		*size += serverNumberPadding(v)
 	case string:
-		return len(v) <= maxStringBytes
+		// Storage replaces each NUL byte with the three-byte U+FFFD.
+		return len(v)+2*strings.Count(v, "\x00") <= maxStringBytes
 	case []any:
 		if len(v) > maxArrayItems {
 			return false
@@ -137,10 +139,35 @@ func withinTelemetryLimits(value any, depth int, keys, size *int) bool {
 		if len(v) > maxObjectEntries || *keys > maxTelemetryKeys {
 			return false
 		}
-		for key, child := range v {
-			if len(key) > maxKeyBytes || !withinTelemetryLimits(child, depth+1, keys, size) {
+		if !keysFitStorage(v, size) {
+			return false
+		}
+		for _, child := range v {
+			if !withinTelemetryLimits(child, depth+1, keys, size) {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+// StorageJSON escapes NUL and doubles backslashes in every key of an
+// affected object. JSON already encodes NUL as six bytes on the wire.
+func keysFitStorage(object map[string]any, size *int) bool {
+	escape := false
+	for key := range object {
+		if len(key) > maxKeyBytes {
+			return false
+		}
+		escape = escape || strings.ContainsRune(key, '\x00')
+	}
+	if escape {
+		for key := range object {
+			nuls, slashes := strings.Count(key, "\x00"), strings.Count(key, "\\")
+			if len(key)+5*nuls+slashes > maxKeyBytes {
+				return false
+			}
+			*size += nuls + 2*slashes
 		}
 	}
 	return true

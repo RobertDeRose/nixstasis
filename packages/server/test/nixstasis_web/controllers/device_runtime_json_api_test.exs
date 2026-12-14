@@ -225,7 +225,7 @@ defmodule NixstasisWeb.DeviceRuntimeJSONAPITest do
 
     payload = %{
       "data" => %{
-        "telemetry" => %{"scripts" => %{"disk" => %{"usage_pct" => 73.2}}},
+        "telemetry" => %{"scripts" => %{"disk" => %{"usage_pct" => 73.2}, "sample" => "A\0B"}},
         "connection_status" => %{"connected" => true},
         "command_inventory" => %{
           "schema_version" => 1,
@@ -272,6 +272,7 @@ defmodule NixstasisWeb.DeviceRuntimeJSONAPITest do
 
     assert [%{payload: telemetry_payload}] = telemetry
     assert telemetry_payload["scripts"]["disk"]["usage_pct"] == 73.2
+    assert telemetry_payload["scripts"]["sample"] == "A�B"
     assert telemetry_payload["connection_status"]["connected"]
     refute Map.has_key?(telemetry_payload, "command_inventory")
 

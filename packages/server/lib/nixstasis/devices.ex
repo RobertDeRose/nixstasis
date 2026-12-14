@@ -1593,7 +1593,7 @@ defmodule Nixstasis.Devices do
           nil
 
         {:ok, command} ->
-          result = replace_nuls(result)
+          result = Nixstasis.StorageJSON.replace_nuls(result)
 
           payload = merge_command_result(command.command_payload, result)
 
@@ -1612,27 +1612,6 @@ defmodule Nixstasis.Devices do
     |> Map.put("result", result)
     |> Map.put("result_status", if(status in ["OK", :OK], do: "ok", else: "failed"))
     |> Map.put("result_received_at", DateTime.utc_now())
-  end
-
-  # PostgreSQL rejects NUL in both text and JSONB. Normalize once for the
-  # command record and its policy or workbench write in the same transaction.
-  defp replace_nuls(value) when is_binary(value), do: String.replace(value, "\0", "�")
-  defp replace_nuls(values) when is_list(values), do: Enum.map(values, &replace_nuls/1)
-
-  defp replace_nuls(values) when is_map(values) do
-    # Replacing NUL with U+FFFD in keys could silently combine distinct fields.
-    escape_keys? = Enum.any?(values, fn {key, _} -> is_binary(key) and String.contains?(key, "\0") end)
-
-    Map.new(values, fn {key, value} ->
-      key = if escape_keys? and is_binary(key), do: escape_result_key(key), else: key
-      {key, replace_nuls(value)}
-    end)
-  end
-
-  defp replace_nuls(value), do: value
-
-  defp escape_result_key(key) do
-    key |> String.replace("\\", "\\\\") |> String.replace("\0", "\\u0000")
   end
 
   # A standalone payload reference may also be a UUID. Only workbench commands own a run.

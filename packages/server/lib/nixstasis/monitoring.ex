@@ -28,9 +28,7 @@ defmodule Nixstasis.Monitoring do
   proceeds. Oversized telemetry rejects the entire heartbeat before any commands are claimed.
   """
   def heartbeat(%Device{} = device, payload \\ %{}) do
-    telemetry_payload = normalize_telemetry_payload(payload)
-
-    with :ok <- validate_telemetry_payload(telemetry_payload),
+    with {:ok, telemetry_payload} <- prepare_telemetry_payload(payload),
          {:ok, device} <- Devices.update_last_seen(device),
          {:ok, device} <- record_heartbeat_ssh_host_key(device, payload),
          {:ok, _event} <- persist_telemetry_event(device, telemetry_payload),
@@ -347,9 +345,9 @@ defmodule Nixstasis.Monitoring do
     end)
   end
 
-  defp validate_telemetry_payload(payload) do
-    case TelemetryLimits.validate(payload) do
-      :ok -> :ok
+  defp prepare_telemetry_payload(payload) do
+    case TelemetryLimits.prepare(normalize_telemetry_payload(payload)) do
+      {:ok, telemetry} -> {:ok, telemetry}
       {:error, message} -> {:error, {:telemetry_limits, message}}
     end
   end

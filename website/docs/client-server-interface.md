@@ -249,6 +249,12 @@ The optional boolean `pause_commands` defaults to `false`. When set to `true`, t
 `data.commands` list and leaves queued commands available for a later heartbeat. Telemetry, inventory, host keys
 and remote access continue normally. The flag applies only to the current request.
 
+Telemetry and command results share the same PostgreSQL storage rules. The server replaces embedded NUL
+characters in string values with U+FFFD. If any key in an object contains NUL, the server escapes NULs as
+`\u0000` and doubles literal backslashes in all keys of that object so distinct fields stay distinct.
+The [telemetry limits](modules/server-monitoring.md#boundaries) apply both before and after normalization.
+An over-limit `/api/v1` heartbeat returns HTTP `413` before any state changes.
+
 Request:
 
 ```json
@@ -444,9 +450,7 @@ Results are matched to the device's commands by `command_id`. Malformed and unkn
 acknowledgement commits together with its script or policy changes. Repeating a committed result counts
 toward `acknowledged_count` without changing the original outcome or repeating its side effects.
 
-PostgreSQL cannot store embedded NUL characters. The server replaces them in string values with the Unicode
-replacement character (U+FFFD). If an object has a NUL in a key, the server escapes NULs as `\u0000` and
-doubles literal backslashes in that object's keys so distinct fields stay distinct.
+Command results use the same [NUL handling as heartbeat telemetry](#heartbeat).
 
 If a write fails, the server still processes the other results. The `/api/v1` endpoint returns HTTP `503`
 with code `acknowledgement_failed` if any write failed. All successful acknowledgements remain committed.

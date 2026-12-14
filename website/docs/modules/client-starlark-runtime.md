@@ -44,7 +44,8 @@ searches its own home directory, the packaged scripts in `/usr/libexec/nixstasis
 Remote installations use that directory too.
 
 The server accepts at most 16,384 bytes per string and 65,536 bytes for the normalized telemetry document,
-including connection status. The client budgets for the server's encoding of numbers in exponent notation.
+including connection status. The client budgets for exponent notation and for the server's
+[handling of embedded NULs](../client-server-interface.md#heartbeat) in keys and string values.
 It considers reports in name order and replaces oversized results with a small error report when it fits.
 When a report must be omitted, the client reserves space for a notice in the poll metadata and retains
 the earlier reports that fit. If device metadata alone exceeds the limits, the client replaces it with

@@ -63,6 +63,27 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
     assert hd(telemetry).payload["scripts"]["disk"]["data"]["usage_pct"] == 73.2
   end
 
+  test "NULs in script output preserve distinct keys, neighboring reports and command delivery", %{
+    conn: conn,
+    device: device,
+    token: token
+  } do
+    {:ok, queued} = Devices.queue_command(device, %{"type" => "list_scripts"})
+    output = %{"a\0b" => ["A\0B"], "a\\u0000b" => "literal", "a�b" => "replacement"}
+    payload = %{"telemetry" => %{"scripts" => %{"sample" => output, "healthy" => 42}}}
+
+    conn =
+      conn
+      |> put_device_bearer(token)
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/v1/devices/#{device.id}/heartbeat", Jason.encode!(payload))
+
+    assert [%{"command_id" => id}] = json_response(conn, 200)["data"]["commands"]
+    assert id == queued.id
+    assert [%{payload: %{"scripts" => %{"healthy" => 42, "sample" => stored}}}] = Domain.list_telemetry_events!()
+    assert stored == %{"a\\u0000b" => ["A�B"], "a\\\\u0000b" => "literal", "a�b" => "replacement"}
+  end
+
   test "oversized telemetry is rejected before heartbeat side effects", %{
     conn: conn,
     device: device,

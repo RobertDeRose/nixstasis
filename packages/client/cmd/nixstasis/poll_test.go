@@ -535,8 +535,7 @@ func TestRuntimeFRPConfigFallsBackToGeneratedDeviceIDNameOnly(t *testing.T) {
 	if got.AuthToken != "" {
 		t.Fatalf("runtimeFRPConfig() should not default auth token, got %q", got.AuthToken)
 	}
-	// ServerAddr is not defaulted here; Viper provides that default at config
-	// load time. runtimeFRPConfig only derives Name from MAC.
+	// Viper supplies the server address at config load time.
 	if got.ServerAddr != "" {
 		t.Fatalf("runtimeFRPConfig() should not default server addr, got %q", got.ServerAddr)
 	}

@@ -59,7 +59,7 @@ type ScriptsConfig struct {
 // FRPConfig holds configuration for FRP tunnel connectivity.
 type FRPConfig struct {
 	AuthToken              string                     `mapstructure:"auth_token"`
-	Name                   string                     `mapstructure:"name"`
+	Name                   string                     `mapstructure:"-"`
 	ServerAddr             string                     `mapstructure:"server_addr"`
 	ServerPort             int                        `mapstructure:"server_port"`
 	WebServerAddr          string                     `mapstructure:"web_server_addr"`
@@ -103,7 +103,6 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("poll.interval", 10*time.Second)
 	v.SetDefault("scripts.dir", defaultScriptsDir)
 	v.SetDefault("frp.auth_token", "")
-	v.SetDefault("frp.name", "")
 	v.SetDefault("frp.server_addr", "nixstasis.example.com")
 	v.SetDefault("frp.server_port", 7000)
 	v.SetDefault("frp.web_server_addr", "127.0.0.1")

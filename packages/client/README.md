@@ -270,9 +270,8 @@ validated localhost or loopback-IP Host rewrite; the client-owned
 `device-bootstrap` profile uses `localhost` for its loopback provisioning
 route. A remote access token must arrive with a supported profile reference.
 The poller rejects a missing or unknown profile and stops any active tunnel.
-Device subdomains are requested under
-`atom-<normalized-device-id>.<base-domain>` unless `frp.name` is explicitly set
-as an override.
+Device subdomains use the registered device UUID. The
+[FRP manager guide](../../website/docs/modules/client-frp-manager.md) describes how the client builds each name.
 
 The container image also carries a disabled-by-default
 `nixstasis-simulator-http.service`. Compose dev-lab enables it with

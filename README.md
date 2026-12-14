@@ -326,9 +326,8 @@ This repo includes a fully deployable configuration for the server designed for 
 connect to the device via a terminal using `ssh` if for some reason the Web UI becomes unreachable due to a
 configuration issue.
 
-The client derives its FRP name from the registered device UUID, using the form
-`atom-<normalized-device-id>` unless `frp.name` overrides it. See the
-[FRP manager](website/docs/modules/client-frp-manager.md) for profile selection and naming.
+The client derives its FRP name from the registered device UUID. See the
+[FRP manager](website/docs/modules/client-frp-manager.md) for naming and profile selection.
 
 ## Caddy Server
 

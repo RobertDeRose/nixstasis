@@ -24,6 +24,34 @@ defmodule Nixstasis.Devices.RemoteAccessLeasesTest do
     assert_receive {:device_remote_access_changed, %{id: ^id, remote_access_requested: false}}
   end
 
+  test "recovery uses the same number of queries for one or many leases on a device" do
+    device = device()
+    {:ok, _, _} = Devices.open_remote_access_lease(device)
+    {[_], baseline} = measured_restore()
+    assert baseline > 0
+
+    for _ <- 1..5, do: {:ok, _, _} = Devices.open_remote_access_lease(device)
+    {leases, count} = measured_restore()
+    assert length(leases) == 6
+    assert count == baseline
+  end
+
+  defp measured_restore do
+    counter = :counters.new(1, [])
+    handler = make_ref()
+    :ok = :telemetry.attach(handler, [:nixstasis, :repo, :query], &__MODULE__.count_query/4, {self(), counter})
+
+    try do
+      {RemoteAccess.restore(), :counters.get(counter, 1)}
+    after
+      :telemetry.detach(handler)
+    end
+  end
+
+  def count_query(_event, _measurements, _metadata, {pid, counter}) do
+    if self() == pid, do: :counters.add(counter, 1, 1)
+  end
+
   test "restart restores the original owner's monitor" do
     device = device()
 

@@ -48,8 +48,10 @@ owners. `Devices.RemoteAccess` selects the applicable lease from the database. T
     or proxy ([Gateway FRP](gateway-frp.md)).
   - `set_remote_access(device, false)` withdraws every lease for the device; session and delivery cleanup close only
     their own lease. Changing the profile saves a preference for future leases without altering an open one.
-  - The lease manager restores timers from the original deadlines. An application-owned ETS table lets it reconnect
-    session monitors to the original processes after a manager restart. A process exit closes its sessions.
+  - On restart, `RemoteAccess.restore/0` locks each affected device, revokes inactive leases in one update and
+    rebuilds the device's access state. The lease manager restores timers from the original deadlines.
+    An application-owned ETS table lets it reconnect session monitors to the original processes after a manager
+    restart. A process exit closes its sessions.
   - A full application restart clears those process bindings, so recovery revokes orphaned sessions. Direct leases
     and provisioning leases remain eligible until their original expiry or revocation.
   - Lease updates run under the device row lock, so a concurrent heartbeat or profile change cannot overwrite them.

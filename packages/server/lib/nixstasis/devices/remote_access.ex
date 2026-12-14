@@ -128,22 +128,28 @@ defmodule Nixstasis.Devices.RemoteAccess do
     end)
   end
 
+  @doc """
+  Revokes inactive leases, rebuilds each affected device's access state and returns
+  the surviving leases so the manager can restore timers and owner monitors.
+  """
   def restore do
-    # Old device-level flags cannot recreate authorization without a lease.
-    leases = Repo.all(from l in Lease, where: is_nil(l.revoked_at))
+    leased = from l in Lease, where: is_nil(l.revoked_at), select: l.device_id
 
-    {active, inactive} = Enum.split_with(leases, &active?(&1.id))
-    Enum.each(inactive, fn lease -> {:ok, _} = close(lease.id) end)
-
-    ids = Repo.all(from d in Device, where: d.remote_access_requested == true, select: d.id)
-
-    Enum.each(Enum.uniq(ids ++ Enum.map(leases, & &1.device_id)), fn id ->
-      {:ok, _} =
-        Repo.transaction(fn ->
-          if device = lock_device(id), do: project(device)
-        end)
+    # Include stale device flags even when no lease remains.
+    Repo.all(from d in Device, where: d.remote_access_requested or d.id in subquery(leased), select: d.id)
+    |> Enum.flat_map(fn id ->
+      {:ok, leases} = Repo.transaction(fn -> restore_device(lock_device(id)) end)
+      leases
     end)
+  end
 
+  defp restore_device(nil), do: []
+
+  defp restore_device(device) do
+    active = Repo.all(from l in active_query(), where: l.device_id == ^device.id)
+    ids = Enum.map(active, & &1.id)
+    revoke(from l in Lease, where: l.device_id == ^device.id and l.id not in ^ids)
+    project(device)
     active
   end
 

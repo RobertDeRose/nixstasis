@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/commands"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
@@ -149,19 +150,23 @@ func (s *server) handlePoll(w http.ResponseWriter, r *http.Request, id string) {
 
 	state.lastTelemetry = body
 	state.lastPollAt = time.Now()
-	var commands []transport.CommandRequest
+	var batch []transport.CommandRequest
 	if body["pause_commands"] != true {
-		commands = state.pendingCommands
-		state.pendingCommands = nil
+		n := min(len(state.pendingCommands), commands.MaxCommandsPerPoll)
+		batch = state.pendingCommands[:n]
+		state.pendingCommands = state.pendingCommands[n:]
+		if len(state.pendingCommands) == 0 {
+			state.pendingCommands = nil
+		}
 	}
 	s.mu.Unlock()
 
-	s.config.Logger.Info("poll", "device", id, "commands", len(commands))
+	s.config.Logger.Info("poll", "device", id, "commands", len(batch))
 
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
 			"remote_access_token": s.config.RemoteAccessToken,
-			"commands":            commands,
+			"commands":            batch,
 		},
 	})
 }
@@ -226,7 +231,7 @@ func (s *server) handleQueueCommands(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 
-	commands, err := parseCommands(payload)
+	batch, err := parseCommands(payload)
 	if err != nil {
 		s.writeError(w, http.StatusBadRequest, "invalid commands payload", err)
 		return
@@ -234,11 +239,11 @@ func (s *server) handleQueueCommands(w http.ResponseWriter, r *http.Request, id 
 
 	s.mu.Lock()
 	state := s.ensureDevice(id)
-	state.pendingCommands = append(state.pendingCommands, commands...)
+	state.pendingCommands = append(state.pendingCommands, batch...)
 	s.mu.Unlock()
 
-	s.config.Logger.Info("queued commands", "device", id, "count", len(commands))
-	s.writeJSON(w, http.StatusAccepted, map[string]any{"queued": len(commands)})
+	s.config.Logger.Info("queued commands", "device", id, "count", len(batch))
+	s.writeJSON(w, http.StatusAccepted, map[string]any{"queued": len(batch)})
 }
 
 func (s *server) handleCommandPayload(w http.ResponseWriter, r *http.Request, id, ref string) {
@@ -334,7 +339,7 @@ func parseCommands(payload any) ([]transport.CommandRequest, error) {
 		}
 		return []transport.CommandRequest{cmd}, nil
 	case []any:
-		var commands []transport.CommandRequest
+		batch := make([]transport.CommandRequest, 0, len(v))
 		for _, item := range v {
 			itemMap, ok := item.(map[string]any)
 			if !ok {
@@ -344,9 +349,9 @@ func parseCommands(payload any) ([]transport.CommandRequest, error) {
 			if err != nil {
 				return nil, err
 			}
-			commands = append(commands, cmd)
+			batch = append(batch, cmd)
 		}
-		return commands, nil
+		return batch, nil
 	default:
 		return nil, fmt.Errorf("unexpected payload type")
 	}

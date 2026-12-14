@@ -245,6 +245,7 @@ Validation error response when the schema payload is missing or invalid:
 A heartbeat authenticates with the device's runtime token. It marks the device as seen (`last_seen_at`), delivers its
 telemetry, and collects any commands or remote-access instructions. A device over its limit gets HTTP `429`.
 
+A heartbeat claims up to 50 commands in queue order. The mock API uses the same batch limit.
 The optional boolean `pause_commands` defaults to `false`. When set to `true`, the server returns an empty
 `data.commands` list and leaves queued commands available for a later heartbeat. Telemetry, inventory, host keys
 and remote access continue normally. The flag applies only to the current request.

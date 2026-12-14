@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/commandpolicy"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/commands"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
@@ -538,6 +539,37 @@ func TestRuntimeFRPConfigFallsBackToGeneratedDeviceIDNameOnly(t *testing.T) {
 	// Viper supplies the server address at config load time.
 	if got.ServerAddr != "" {
 		t.Fatalf("runtimeFRPConfig() should not default server addr, got %q", got.ServerAddr)
+	}
+}
+
+func TestMockHeartbeatPreservesOverflowInOrder(t *testing.T) {
+	server := httptest.NewServer(api.NewHandler(api.Config{}))
+	defer server.Close()
+	client, err := transport.NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range commands.MaxCommandsPerPoll + 1 {
+		queueMockCommand(t, server, fmt.Sprint(i))
+	}
+	next := 0
+	for _, step := range []struct {
+		pause bool
+		want  int
+	}{{true, 0}, {false, commands.MaxCommandsPerPoll}, {false, 1}, {false, 0}} {
+		response, err := client.Poll(t.Context(), "device-1", transport.PollRequest{PauseCommands: step.pause})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(response.Commands) != step.want {
+			t.Fatalf("got %d commands, want %d", len(response.Commands), step.want)
+		}
+		for _, cmd := range response.Commands {
+			if cmd.CommandID != fmt.Sprint(next) {
+				t.Fatalf("got command %s, want %d", cmd.CommandID, next)
+			}
+			next++
+		}
 	}
 }
 

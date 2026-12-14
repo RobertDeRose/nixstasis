@@ -50,8 +50,9 @@ rewrite.
   reconciliation. Operators can withdraw a retained lease while another device is polling.
 - **Each delivery owns its lease.** A delivery's route lease belongs to its UUID and is saved. Withdrawing, or resuming
   after a restart, uses that same lease, never a new one with a fresh expiry. Finishing or withdrawing a delivery voids
-  its credential, regardless of other operators' leases. While a delivery runs, its profile takes priority; afterwards,
-  other leases get their own profiles and expiries back.
+  its credential, regardless of other operators' leases. If the lease expires during downtime, recovery records the
+  withdrawal and marks any active delivery `indeterminate`. While a delivery runs, its profile takes priority.
+  Afterwards, other leases get their own profiles and expiries back.
 
 ## Not included
 

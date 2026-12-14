@@ -334,8 +334,7 @@ defmodule Nixstasis.DevicesTest do
       assert opened.remote_access_owner == "operator@example.invalid"
       assert Devices.remote_access_lease_active?(lease_ref)
 
-      restart_remote_access_leases!()
-      Devices.sync_remote_access_leases()
+      restart_worker(Devices.RemoteAccessLeases)
 
       restored = Devices.get_device!(device.id)
       assert restored.remote_access_requested
@@ -363,8 +362,7 @@ defmodule Nixstasis.DevicesTest do
       refute Devices.remote_access_active?(expired)
       assert is_nil(FrpsToken.for_heartbeat(expired))
 
-      restart_remote_access_leases!()
-      Devices.sync_remote_access_leases()
+      restart_worker(Devices.RemoteAccessLeases)
 
       refreshed = Devices.get_device!(device.id)
       refute refreshed.remote_access_requested
@@ -944,11 +942,6 @@ defmodule Nixstasis.DevicesTest do
 
       assert log =~ "failed to queue terminal revoke for device #{missing_device.id}"
     end
-  end
-
-  defp restart_remote_access_leases! do
-    :ok = Supervisor.terminate_child(Nixstasis.Supervisor, Devices.RemoteAccessLeases)
-    {:ok, _} = Supervisor.restart_child(Nixstasis.Supervisor, Devices.RemoteAccessLeases)
   end
 
   defp eventually(fun, attempts \\ 100)

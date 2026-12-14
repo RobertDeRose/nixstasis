@@ -1125,7 +1125,7 @@ defmodule Nixstasis.Devices do
          {:ok, device} <-
            if(is_nil(profile), do: {:ok, device}, else: set_remote_access_profile(device, normalized_profile)) do
       if requested? do
-        case open_remote_access_lease(device, owner: nil, owner_kind: "direct", profile: normalized_profile) do
+        case open_remote_access_lease(device, owner: nil, profile: normalized_profile) do
           {:ok, updated, _ref} -> {:ok, updated}
           error -> error
         end
@@ -1168,8 +1168,9 @@ defmodule Nixstasis.Devices do
   def normalize_remote_access_profile(_profile), do: {:error, :invalid_remote_access_profile}
 
   @doc """
-  Opens a durable individually owned lease. A provisioning owner ID is its
-  delivery UUID; reopening that owner reuses the same lease without renewal.
+  Opens a lease tied to the caller or the supplied owner PID. Passing a nil
+  owner opens a direct lease that does not depend on a session process.
+  Provisioning uses the delivery UUID to reuse its lease without renewal.
   """
   def open_remote_access_lease(%Device{} = device, opts \\ []) do
     ensure_remote_access_leases_manager!()
@@ -1178,11 +1179,12 @@ defmodule Nixstasis.Devices do
     ttl_ms = Keyword.get(opts, :ttl_ms, @remote_access_lease_ttl_ms)
     profile = Keyword.get(opts, :profile)
     lease_ref = Ecto.UUID.generate()
-    owner_kind = Keyword.get(opts, :owner_kind, "session")
+    owner_kind = Keyword.get(opts, :owner_kind, if(is_nil(owner), do: "direct", else: "session"))
     owner_id = Keyword.get(opts, :owner_id, lease_ref)
 
     with true <- is_integer(ttl_ms) and ttl_ms > 0 and ttl_ms <= 4_294_967_295,
          true <- owner_kind in ["session", "direct", "provisioning"] and (is_pid(owner) or is_nil(owner)),
+         true <- owner_kind != "session" or is_pid(owner),
          {:ok, owner_id} <- Ecto.UUID.cast(owner_id),
          {:ok, normalized_profile} <- normalize_remote_access_profile(profile || device.remote_access_default_profile) do
       attrs = %{

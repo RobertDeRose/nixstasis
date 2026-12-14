@@ -41,9 +41,14 @@ remote-access permission for the target device.
 ### Each delivery holds its own lease
 
 A delivery owns exactly one lease, recorded against its UUID in PostgreSQL. Withdrawing, resuming, polling, and
-finishing all use that same lease, even after a server restart. Resuming never opens a new lease or extends the old
-one; if the lease is gone or expired, the delivery stops. When a delivery finishes or is withdrawn, its credential
-stops working, even if another operator still has access to the device.
+finishing all use that same lease, even after a server restart. Resuming never opens a new lease or extends the
+original deadline. When a delivery finishes or is withdrawn, its credential stops working, even if another operator
+still has access to the device.
+
+On startup the lease manager revokes expired leases. Both the manager and the provisioning worker check for
+revoked leases with missing withdrawal timestamps when they start. An active delivery that lost its lease becomes
+`indeterminate`. Recovery preserves terminal outcomes and earlier withdrawal timestamps. It never uploads the
+artifact or polls the device.
 
 Provisioning leases outrank browser leases, so an operator opening the device page cannot interrupt an upload. The full
 precedence rules are in [Server Devices](server-devices.md).

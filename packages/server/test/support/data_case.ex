@@ -59,6 +59,18 @@ defmodule Nixstasis.DataCase do
     end)
   end
 
+  @doc "Restarts a supervised worker around a downtime simulation and waits for lease recovery."
+  def restart_worker(name, while_stopped \\ fn -> :ok end) do
+    :ok = Supervisor.terminate_child(Nixstasis.Supervisor, name)
+
+    try do
+      while_stopped.()
+    after
+      {:ok, _} = Supervisor.restart_child(Nixstasis.Supervisor, name)
+      if name == Devices.RemoteAccessLeases, do: Devices.sync_remote_access_leases()
+    end
+  end
+
   @doc """
   A helper that transforms changeset errors into a map of messages.
 

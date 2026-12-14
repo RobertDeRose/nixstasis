@@ -132,9 +132,8 @@ defmodule Nixstasis.Devices.RemoteAccess do
     # Old device-level flags cannot recreate authorization without a lease.
     leases = Repo.all(from l in Lease, where: is_nil(l.revoked_at))
 
-    Enum.each(leases, fn lease ->
-      unless active?(lease.id), do: close(lease.id)
-    end)
+    {active, inactive} = Enum.split_with(leases, &active?(&1.id))
+    Enum.each(inactive, fn lease -> {:ok, _} = close(lease.id) end)
 
     ids = Repo.all(from d in Device, where: d.remote_access_requested == true, select: d.id)
 
@@ -145,15 +144,28 @@ defmodule Nixstasis.Devices.RemoteAccess do
         end)
     end)
 
-    Enum.filter(leases, &active?(&1.id))
+    active
+  end
+
+  @doc "Finds delivery owners still awaiting withdrawal, even if recovery stopped after revocation."
+  def revoked_delivery_ids do
+    Repo.all(
+      from [l, d] in leases_with_delivery(),
+        where: not is_nil(l.revoked_at) and not is_nil(d.id) and is_nil(d.lease_withdrawn_at),
+        select: d.id
+    )
+  end
+
+  defp leases_with_delivery do
+    from l in Lease,
+      left_join: delivery in Delivery,
+      on: l.owner_kind == "provisioning" and l.owner_id == delivery.id and l.device_id == delivery.device_id
   end
 
   defp active_query do
     now = DateTime.utc_now()
 
-    from l in Lease,
-      left_join: delivery in Delivery,
-      on: l.owner_kind == "provisioning" and l.owner_id == delivery.id and l.device_id == delivery.device_id,
+    from [l, delivery] in leases_with_delivery(),
       where: is_nil(l.revoked_at) and l.expires_at > ^now,
       where:
         l.owner_kind != "provisioning" or

@@ -9,10 +9,12 @@ defmodule Nixstasis.Devices.RemoteAccessLeases do
 
   alias Nixstasis.Devices
   alias Nixstasis.Devices.RemoteAccess
+  alias Nixstasis.Provisioning
 
   @impl true
-  def init(_opts) do
-    {:ok, %{leases: %{}, device_refs: %{}}, {:continue, :restore_remote_access_leases}}
+  def init(opts) do
+    state = %{leases: %{}, device_refs: %{}, owners: Keyword.fetch!(opts, :owners)}
+    {:ok, state, {:continue, :restore_remote_access_leases}}
   end
 
   def start_link(opts) do
@@ -115,12 +117,35 @@ defmodule Nixstasis.Devices.RemoteAccessLeases do
   end
 
   defp restore_remote_access_leases(state) do
-    Enum.reduce(RemoteAccess.restore(), state, fn lease, state ->
-      state = cache_remote_access_lease(state, lease, nil)
-      Devices.broadcast_remote_access_change(lease.device_id)
-      state
-    end)
+    leases = RemoteAccess.restore()
+    Provisioning.reconcile_lease_expiries()
+    state = Enum.reduce(leases, state, &restore_lease/2)
+
+    # Leases can expire or be deleted while the manager is down.
+    for {id, _} <- :ets.tab2list(state.owners), not Map.has_key?(state.leases, id) do
+      :ets.delete(state.owners, id)
+    end
+
+    state
   end
+
+  defp restore_lease(lease, state) do
+    owner = :ets.lookup_element(state.owners, lease.id, 2, nil)
+
+    state =
+      if lease.owner_kind == "session" and not live_owner?(owner) do
+        {:ok, _} = RemoteAccess.close(lease.id)
+        state
+      else
+        cache_remote_access_lease(state, lease, owner)
+      end
+
+    Devices.broadcast_remote_access_change(lease.device_id)
+    state
+  end
+
+  defp live_owner?(nil), do: false
+  defp live_owner?(pid), do: node(pid) != node() or Process.alive?(pid)
 
   defp cache_remote_access_lease(state, lease, owner) do
     state = drop_cached_remote_access_lease(state, lease.id)
@@ -129,7 +154,7 @@ defmodule Nixstasis.Devices.RemoteAccessLeases do
       device_id: lease.device_id,
       owner: owner,
       timer: schedule_remote_access_expiry(lease.id, lease.expires_at),
-      monitor: if(lease.owner_kind == "session", do: monitor_remote_access_owner(owner))
+      monitor: if(lease.owner_kind == "session", do: monitor_session(state.owners, lease.id, owner))
     }
 
     put_remote_access_lease(state, lease.id, cached)
@@ -161,6 +186,7 @@ defmodule Nixstasis.Devices.RemoteAccessLeases do
         state
 
       {%{device_id: device_id, timer: timer, monitor: monitor}, leases} ->
+        :ets.delete(state.owners, lease_ref)
         Process.cancel_timer(timer)
         demonitor_remote_access_owner(monitor)
         %{state | leases: leases, device_refs: delete_remote_access_device_ref(state.device_refs, device_id, lease_ref)}
@@ -184,14 +210,16 @@ defmodule Nixstasis.Devices.RemoteAccessLeases do
     Enum.find(state.leases, fn {_lease_ref, lease} -> lease.monitor == monitor end)
   end
 
-  defp monitor_remote_access_owner(owner) when is_pid(owner), do: Process.monitor(owner)
-  defp monitor_remote_access_owner(_owner), do: nil
+  defp monitor_session(owners, id, owner) do
+    :ets.insert(owners, {id, owner})
+    Process.monitor(owner)
+  end
 
   defp demonitor_remote_access_owner(nil), do: false
   defp demonitor_remote_access_owner(monitor), do: Process.demonitor(monitor, [:flush])
 
   defp notify_remote_access_owner(%{kind: "provisioning"}, lease_ref) do
-    if pid = Process.whereis(Nixstasis.Provisioning), do: send(pid, {:remote_access_lease_expired, lease_ref})
+    if pid = Process.whereis(Provisioning), do: send(pid, {:remote_access_lease_expired, lease_ref})
   end
 
   defp notify_remote_access_owner(%{pid: pid}, lease_ref) when is_pid(pid) do

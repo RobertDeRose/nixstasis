@@ -10,7 +10,7 @@ defmodule Nixstasis.Devices.RemoteAccessLeasesTest do
     device = device()
     {:ok, _, first} = Devices.open_remote_access_lease(device, ttl_ms: 60_000, audit_owner: "first")
     {:ok, _, second} = Devices.open_remote_access_lease(device, ttl_ms: 30_000, audit_owner: "second")
-    restart_manager()
+    restart_worker(Devices.RemoteAccessLeases)
     assert Devices.remote_access_lease_active?(first)
     assert Devices.remote_access_lease_active?(second)
     :ok = Phoenix.PubSub.subscribe(Nixstasis.PubSub, "devices")
@@ -22,6 +22,64 @@ defmodule Nixstasis.Devices.RemoteAccessLeasesTest do
 
     assert :ok = Devices.close_remote_access_lease(first)
     assert_receive {:device_remote_access_changed, %{id: ^id, remote_access_requested: false}}
+  end
+
+  test "restart restores the original owner's monitor" do
+    device = device()
+
+    owner = Task.async(fn -> Process.sleep(:infinity) end)
+    {:ok, _, ref} = Devices.open_remote_access_lease(device, owner: owner.pid)
+    restart_worker(Devices.RemoteAccessLeases)
+    assert Devices.remote_access_lease_active?(ref)
+
+    :ok = Phoenix.PubSub.subscribe(Nixstasis.PubSub, "devices")
+    id = device.id
+    Task.shutdown(owner)
+    assert_receive {:device_remote_access_changed, %{id: ^id, remote_access_requested: false}}, 1_000
+    refute Devices.remote_access_lease_active?(ref)
+  end
+
+  test "a session that ended during downtime is revoked on recovery" do
+    device = device()
+    owner = Task.async(fn -> Process.sleep(:infinity) end)
+    {:ok, _, ref} = Devices.open_remote_access_lease(device, owner: owner.pid)
+
+    restart_worker(Devices.RemoteAccessLeases, fn -> Task.shutdown(owner) end)
+    refute Devices.remote_access_lease_active?(ref)
+    refute Devices.get_device!(device.id).remote_access_requested
+  end
+
+  test "closing a restored owner's leases leaves direct access alone" do
+    device = device()
+    {:ok, _, direct} = Devices.open_remote_access_lease(device, owner: nil)
+    {:ok, _, session} = Devices.open_remote_access_lease(device)
+    restart_worker(Devices.RemoteAccessLeases)
+
+    assert :ok = Devices.close_remote_access_leases_for(self())
+    refute Devices.remote_access_lease_active?(session)
+    assert Devices.remote_access_lease_active?(direct)
+    assert :ok = Devices.close_remote_access_lease(direct)
+  end
+
+  test "recovery retires a persisted session with no process binding" do
+    device = device()
+    {:ok, _, direct} = Devices.open_remote_access_lease(device, owner: nil)
+    id = Ecto.UUID.generate()
+
+    {:ok, _} =
+      RemoteAccess.open(device.id, %{
+        id: id,
+        owner_kind: "session",
+        owner_id: id,
+        profile: "bootstrap",
+        expires_at: DateTime.add(DateTime.utc_now(), 60, :second)
+      })
+
+    restart_worker(Devices.RemoteAccessLeases)
+    assert RemoteAccess.get(id).revoked_at
+    assert RemoteAccess.selected(device.id).id == direct
+    assert Devices.get_device!(device.id).remote_access_profile == "default"
+    assert :ok = Devices.close_remote_access_lease(direct)
   end
 
   test "newest lease selects its own profile and expiry and closing it restores the previous lease" do
@@ -84,7 +142,7 @@ defmodule Nixstasis.Devices.RemoteAccessLeasesTest do
     Devices.sync_remote_access_leases()
     assert is_nil(RemoteAccess.selected(device.id))
     refute Devices.get_device!(device.id).remote_access_requested
-    restart_manager()
+    restart_worker(Devices.RemoteAccessLeases)
     assert is_nil(RemoteAccess.selected(device.id))
     refute Devices.remote_access_lease_active?(first)
     refute Devices.remote_access_lease_active?(second)
@@ -247,11 +305,5 @@ defmodule Nixstasis.Devices.RemoteAccessLeasesTest do
   defp device do
     {:ok, device} = Devices.create_device(%{mac_address: "02:00:00:99:00:01", approval_status: :approved})
     device
-  end
-
-  defp restart_manager do
-    :ok = Supervisor.terminate_child(Nixstasis.Supervisor, Devices.RemoteAccessLeases)
-    {:ok, _} = Supervisor.restart_child(Nixstasis.Supervisor, Devices.RemoteAccessLeases)
-    Devices.sync_remote_access_leases()
   end
 end

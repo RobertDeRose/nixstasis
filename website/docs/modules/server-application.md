@@ -21,8 +21,8 @@ The supervisor starts these children in order:
 | `Nixstasis.Monitoring.TelemetryRetentionWorker`          | Prunes telemetry older than the retention window; started unless disabled.              |
 | `DNSCluster`                                             | Node discovery when a DNS cluster query is configured.                                  |
 | `Phoenix.PubSub` (`Nixstasis.PubSub`)                    | Broadcasts for LiveViews and channels.                                                  |
-| `Nixstasis.Devices.RemoteAccessLeases`                   | Holds and restores remote-access leases and expires them.                               |
-| `Nixstasis.Provisioning`                                 | Tracks device bootstrap route leases and expires them.                                  |
+| `Nixstasis.Devices.RemoteAccessLeases`                   | Restores lease timers and session monitors and revokes expired leases.                  |
+| `Nixstasis.Provisioning`                                 | Coordinates bootstrap deliveries and records route lease withdrawals.                   |
 | `Nixstasis.Devices.SshKeyManager` (`:terminal_sessions`) | Issues ephemeral SSH keys for browser terminal sessions and expires them.               |
 | `NixstasisWeb.RateLimiterStore`                          | ETS-backed rate-limit buckets, pruned every minute.                                     |
 | `Nixstasis.Monitoring.OfflineChecker`                    | Marks devices offline when heartbeats stop.                                             |

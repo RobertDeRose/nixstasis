@@ -134,7 +134,10 @@ defmodule Nixstasis.Provisioning do
   end
 
   @impl true
-  def init(_opts), do: {:ok, nil}
+  def init(_opts) do
+    reconcile_lease_expiries()
+    {:ok, nil}
+  end
 
   @impl true
   def handle_call({:deliver, session, device_id, bytes, opts}, _from, state) do
@@ -517,20 +520,34 @@ defmodule Nixstasis.Provisioning do
     {:ok, updated}
   end
 
-  defp record_lease_expiry(delivery_id) do
-    with {:ok, delivery} <- fetch_delivery(delivery_id),
-         false <- delivery.lease_withdrawn_at != nil do
-      attrs =
-        if delivery.state in @active_states do
-          %{state: :indeterminate, error: "remote-access lease expired while provisioning"}
-        else
-          %{}
-        end
+  @doc "Reconciles missed withdrawals when either worker restarts."
+  def reconcile_lease_expiries do
+    Enum.each(RemoteAccess.revoked_delivery_ids(), &record_lease_expiry/1)
+  end
 
-      updated = update_delivery(delivery, Map.put(attrs, :lease_withdrawn_at, DateTime.utc_now()))
-      Audit.emit(:bootstrap_lease_expired, delivery.actor_id, delivery_attributes(updated))
+  defp record_lease_expiry(delivery_id) do
+    # Both workers can recover the same lease. Only the first withdrawal emits an event.
+    {:ok, updated} =
+      Ash.transact(Delivery, fn ->
+        delivery =
+          Delivery
+          |> Ash.Query.filter(id == ^delivery_id and is_nil(lease_withdrawn_at))
+          |> Ash.Query.lock(:for_update)
+          |> Ash.read_one!(domain: Domain)
+
+        if delivery, do: update_delivery(delivery, expiry_attributes(delivery))
+      end)
+
+    if updated, do: Audit.emit(:bootstrap_lease_expired, updated.actor_id, delivery_attributes(updated))
+  end
+
+  defp expiry_attributes(delivery) do
+    attrs = %{lease_withdrawn_at: DateTime.utc_now()}
+
+    if delivery.state in @active_states do
+      Map.merge(attrs, %{state: :indeterminate, error: "remote-access lease expired while provisioning"})
     else
-      _ -> :ok
+      attrs
     end
   end
 

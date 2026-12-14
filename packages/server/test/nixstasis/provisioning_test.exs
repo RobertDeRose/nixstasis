@@ -516,9 +516,8 @@ defmodule Nixstasis.ProvisioningTest do
                submit_fun: fn _, _, _ -> {:error, {:transport, :timeout}} end
              )
 
-    restart_process(Devices.RemoteAccessLeases)
-    Devices.sync_remote_access_leases()
-    restart_process(Provisioning)
+    restart_worker(Devices.RemoteAccessLeases)
+    restart_worker(Provisioning)
     assert Devices.remote_access_active?(Devices.get_device!(device.id))
     assert :ok = Provisioning.withdraw_delivery(operator_session(device), delivery.id)
     refute Devices.remote_access_active?(Devices.get_device!(device.id))
@@ -537,9 +536,8 @@ defmodule Nixstasis.ProvisioningTest do
                lease_ttl_ms: 60_000
              )
 
-    restart_process(Devices.RemoteAccessLeases)
-    Devices.sync_remote_access_leases()
-    restart_process(Provisioning)
+    restart_worker(Devices.RemoteAccessLeases)
+    restart_worker(Provisioning)
     assert :ok = Provisioning.withdraw_delivery(operator_session(device), delivery.id)
     remaining = Devices.get_device!(device.id)
     assert Devices.remote_access_lease_active?(operator_lease)
@@ -570,9 +568,8 @@ defmodule Nixstasis.ProvisioningTest do
     device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:43"})
     {:ok, original, operator_id} = Devices.open_remote_access_lease(device, profile: "default", ttl_ms: 120_000)
     {delivery, lease} = running_delivery(device)
-    restart_process(Devices.RemoteAccessLeases)
-    Devices.sync_remote_access_leases()
-    restart_process(Provisioning)
+    restart_worker(Devices.RemoteAccessLeases)
+    restart_worker(Provisioning)
 
     assert {:ok, finished} =
              Provisioning.deliver(operator_session(device), device.id, "bundle",
@@ -593,28 +590,71 @@ defmodule Nixstasis.ProvisioningTest do
     assert Devices.get_device!(device.id).remote_access_expires_at == original.remote_access_expires_at
   end
 
-  test "resume cannot renew an expired original lease" do
+  test "recovery records an expiry during manager downtime before any resume or withdrawal" do
     device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:44"})
     {delivery, lease} = running_delivery(device)
+    session = operator_session(device)
+    :ok = Phoenix.PubSub.subscribe(Nixstasis.PubSub, "provisioning_audit")
 
-    Repo.update_all(from(l in Nixstasis.Devices.RemoteAccessLease, where: l.id == ^lease.id),
-      set: [expires_at: DateTime.add(DateTime.utc_now(), -1, :second)]
-    )
+    restart_worker(Devices.RemoteAccessLeases, fn ->
+      Repo.update_all(from(l in Nixstasis.Devices.RemoteAccessLease, where: l.id == ^lease.id),
+        set: [expires_at: DateTime.add(DateTime.utc_now(), -1, :second)]
+      )
+    end)
 
-    restart_process(Devices.RemoteAccessLeases)
-    Devices.sync_remote_access_leases()
-    restart_process(Provisioning)
+    assert {:ok, recovered} = Provisioning.get_delivery(session, delivery.id)
+    assert recovered.state == :indeterminate
+    assert recovered.lease_withdrawn_at
+    assert Nixstasis.Devices.RemoteAccess.get(lease.id).revoked_at
+    id = delivery.id
+    assert_receive {:provisioning_audit, %{action: :bootstrap_lease_expired, delivery_id: ^id}}
+    assert :ok = Provisioning.withdraw_delivery(session, delivery.id)
 
-    assert {:error, :inactive_authorization} =
-             Provisioning.deliver(operator_session(device), device.id, "bundle",
+    restart_worker(Devices.RemoteAccessLeases)
+    restart_worker(Provisioning)
+    send(Provisioning, {:remote_access_lease_expired, lease.id})
+
+    assert {:error, {:reconciliation_required, updated}} =
+             Provisioning.deliver(session, device.id, "bundle",
                submit_fun: fn _, _, _ -> flunk("must not upload") end,
                get_job_fun: fn _, _ -> flunk("must not poll without the original authorization") end
              )
 
+    assert updated.id == delivery.id
+    assert updated.lease_withdrawn_at == recovered.lease_withdrawn_at
+    refute_received {:provisioning_audit, %{action: :bootstrap_lease_expired, delivery_id: ^id}}
     assert Repo.aggregate(Nixstasis.Devices.RemoteAccessLease, :count) == 1
     refute Devices.remote_access_active?(Devices.get_device!(device.id))
-    {:ok, updated} = Provisioning.get_delivery(operator_session(device), delivery.id)
-    assert updated.lease_withdrawn_at
+  end
+
+  test "recovery finishes a missed withdrawal even before the provisioning worker starts" do
+    device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:46"})
+    {delivery, lease} = running_delivery(device)
+
+    restart_worker(Provisioning, fn ->
+      # Simulate interruption between revoking the lease and recording the expiry.
+      assert :ok = Devices.close_remote_access_lease(lease.id)
+      restart_worker(Devices.RemoteAccessLeases)
+
+      assert {:ok, recovered} = Provisioning.get_delivery(operator_session(device), delivery.id)
+      assert recovered.state == :indeterminate
+      assert recovered.lease_withdrawn_at
+    end)
+  end
+
+  test "a timer firing while the provisioning worker is down is reconciled when it starts" do
+    device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:47"})
+    {delivery, lease} = running_delivery(device)
+
+    restart_worker(Provisioning, fn ->
+      send(Devices.RemoteAccessLeases, {:remote_access_lease_expired, lease.id})
+      Devices.sync_remote_access_leases()
+      refute Devices.remote_access_lease_active?(lease.id)
+    end)
+
+    assert {:ok, recovered} = Provisioning.get_delivery(operator_session(device), delivery.id)
+    assert recovered.state == :indeterminate
+    assert recovered.lease_withdrawn_at
   end
 
   test "a terminal delivery invalidates its credential before lease cleanup" do
@@ -624,9 +664,11 @@ defmodule Nixstasis.ProvisioningTest do
     {:ok, _} = Nixstasis.Domain.update_provisioning_delivery(delivery, %{state: :succeeded})
     refute Devices.remote_access_lease_active?(lease.id)
     assert {:error, :inactive_authorization} = Nixstasis.Devices.FrpsToken.verify(token)
-    restart_process(Devices.RemoteAccessLeases)
-    Devices.sync_remote_access_leases()
+    restart_worker(Devices.RemoteAccessLeases)
     refute Devices.get_device!(device.id).remote_access_requested
+    assert {:ok, recovered} = Provisioning.get_delivery(operator_session(device), delivery.id)
+    assert recovered.state == :succeeded
+    assert recovered.lease_withdrawn_at
   end
 
   test "a terminal response cannot complete a delivery whose lease expired during the request" do
@@ -719,11 +761,6 @@ defmodule Nixstasis.ProvisioningTest do
       )
 
     {delivery, Nixstasis.Devices.RemoteAccess.get(ref)}
-  end
-
-  defp restart_process(name) do
-    :ok = Supervisor.terminate_child(Nixstasis.Supervisor, name)
-    {:ok, _} = Supervisor.restart_child(Nixstasis.Supervisor, name)
   end
 
   defp readiness_success_fun do

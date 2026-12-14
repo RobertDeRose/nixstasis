@@ -48,7 +48,8 @@ still has access to the device.
 On startup the lease manager revokes expired leases. Both the manager and the provisioning worker check for
 revoked leases with missing withdrawal timestamps when they start. An active delivery that lost its lease becomes
 `indeterminate`. Recovery preserves terminal outcomes and earlier withdrawal timestamps. It never uploads the
-artifact or polls the device.
+artifact or polls the device. If a pending upload or poll returns after recovery has recorded withdrawal, the
+caller gets the recorded outcome. The late response cannot change it or emit another expiry event.
 
 Provisioning leases outrank browser leases, so an operator opening the device page cannot interrupt an upload. The full
 precedence rules are in [Server Devices](server-devices.md).

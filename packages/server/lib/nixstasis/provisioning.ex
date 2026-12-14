@@ -79,9 +79,7 @@ defmodule Nixstasis.Provisioning do
           {:error, {:existing_delivery, delivery}}
 
         true ->
-          updated = close_lease(delivery)
-          Audit.emit(:bootstrap_lease_withdrawn, delivery.actor_id, delivery_attributes(updated))
-          :ok
+          with {:ok, _} <- withdraw_lease(delivery, delivery.actor_id, :bootstrap_lease_withdrawn, %{}), do: :ok
       end
     end
   end
@@ -332,17 +330,8 @@ defmodule Nixstasis.Provisioning do
   end
 
   defp handle_accepted_upload(delivery, actor_id, response, base_url, opts) do
-    with {:ok, submission} <- normalize_submission(response, base_url) do
-      delivery =
-        update_delivery(delivery, %{
-          # A terminal delivery would invalidate the lease before we can verify the job.
-          state: if(submission.state == "running", do: :running, else: :submitted),
-          job_id: submission.job_id,
-          job_url: submission.job_url,
-          job_state: submission.state,
-          job_payload: submission.payload
-        })
-
+    with {:ok, submission} <- normalize_submission(response, base_url),
+         {:updated, delivery} <- update_open_delivery(delivery.id, submission_attributes(submission)) do
       cond do
         is_binary(submission.job_url) ->
           poll_delivery(delivery, actor_id, opts)
@@ -357,8 +346,20 @@ defmodule Nixstasis.Provisioning do
           finish_indeterminate(delivery, actor_id, "accepted response did not include job_url")
       end
     else
+      {:ok, _withdrawn} = result -> result
       {:error, reason} -> finish_indeterminate(delivery, actor_id, "invalid accepted response: #{inspect(reason)}")
     end
+  end
+
+  defp submission_attributes(submission) do
+    # A terminal delivery would invalidate the lease before we can verify the job.
+    %{
+      state: if(submission.state == "running", do: :running, else: :submitted),
+      job_id: submission.job_id,
+      job_url: submission.job_url,
+      job_state: submission.state,
+      job_payload: submission.payload
+    }
   end
 
   defp wait_for_route_readiness(base_url, opts) do
@@ -460,28 +461,7 @@ defmodule Nixstasis.Provisioning do
       {:ok, payload} ->
         case normalize_job(payload, delivery.job_id) do
           {:ok, job} ->
-            delivery_attrs =
-              if job.state == "succeeded" do
-                Map.put(job_attributes(job), :state, delivery.state)
-              else
-                job_attributes(job)
-              end
-
-            delivery = update_delivery(delivery, delivery_attrs)
-
-            case job.state do
-              "succeeded" ->
-                finish_succeeded(delivery, actor_id)
-
-              "failed" ->
-                finish_failed(delivery, actor_id, job_error(job))
-
-              job_state when job_state in ["submitted", "running"] ->
-                poll_again(delivery, actor_id, opts, deadline, nil)
-
-              _ ->
-                finish_indeterminate(delivery, actor_id, "provisioning service returned an unknown job state")
-            end
+            apply_job_response(job, delivery, actor_id, opts, deadline)
 
           {:error, reason} ->
             poll_again(delivery, actor_id, opts, deadline, reason)
@@ -502,6 +482,21 @@ defmodule Nixstasis.Provisioning do
     end
   end
 
+  defp apply_job_response(job, delivery, actor_id, opts, deadline) do
+    # Validate a successful result before committing the terminal state.
+    attrs = job_attributes(job)
+    attrs = if job.state == "succeeded", do: Map.put(attrs, :state, delivery.state), else: attrs
+
+    with {:updated, updated} <- update_open_delivery(delivery.id, attrs) do
+      case job.state do
+        "succeeded" -> finish_succeeded(updated, actor_id)
+        "failed" -> finish_failed(updated, actor_id, job_error(job))
+        state when state in ["submitted", "running"] -> poll_again(updated, actor_id, opts, deadline, nil)
+        _ -> finish_indeterminate(updated, actor_id, "provisioning service returned an unknown job state")
+      end
+    end
+  end
+
   defp poll_again(delivery, actor_id, opts, deadline, reason) do
     delay = min(poll_delay(opts), max(0, deadline - poll_now(opts)))
     sleep_fun(opts).(delay)
@@ -513,11 +508,8 @@ defmodule Nixstasis.Provisioning do
   defp lease_active?(delivery_id), do: RemoteAccess.active_for_owner?("provisioning", delivery_id)
 
   defp finish_expired(delivery, actor_id, message) do
-    updated = update_delivery(delivery, %{state: :indeterminate, error: truncate(message)})
-    updated = close_lease(updated)
-    Audit.emit(:bootstrap_lease_expired, actor_id, delivery_attributes(updated))
-    Audit.emit(:bootstrap_indeterminate, actor_id, delivery_attributes(updated))
-    {:ok, updated}
+    revoke_lease(delivery.id)
+    record_lease_expiry(delivery.id, actor_id, message)
   end
 
   @doc "Reconciles missed withdrawals when either worker restarts."
@@ -525,27 +517,19 @@ defmodule Nixstasis.Provisioning do
     Enum.each(RemoteAccess.revoked_delivery_ids(), &record_lease_expiry/1)
   end
 
-  defp record_lease_expiry(delivery_id) do
-    # Both workers can recover the same lease. Only the first withdrawal emits an event.
-    {:ok, updated} =
-      Ash.transact(Delivery, fn ->
-        delivery =
-          Delivery
-          |> Ash.Query.filter(id == ^delivery_id and is_nil(lease_withdrawn_at))
-          |> Ash.Query.lock(:for_update)
-          |> Ash.read_one!(domain: Domain)
-
-        if delivery, do: update_delivery(delivery, expiry_attributes(delivery))
-      end)
-
-    if updated, do: Audit.emit(:bootstrap_lease_expired, updated.actor_id, delivery_attributes(updated))
+  defp record_lease_expiry(delivery_id, actor_id \\ nil, message \\ "remote-access lease expired while provisioning") do
+    with {:updated, updated} <- update_open_delivery(delivery_id, &expiry_attributes(&1, message)) do
+      Audit.emit(:bootstrap_lease_expired, actor_id || updated.actor_id, delivery_attributes(updated))
+      if actor_id, do: Audit.emit(:bootstrap_indeterminate, actor_id, delivery_attributes(updated))
+      {:ok, updated}
+    end
   end
 
-  defp expiry_attributes(delivery) do
+  defp expiry_attributes(delivery, message) do
     attrs = %{lease_withdrawn_at: DateTime.utc_now()}
 
     if delivery.state in @active_states do
-      Map.merge(attrs, %{state: :indeterminate, error: "remote-access lease expired while provisioning"})
+      Map.merge(attrs, %{state: :indeterminate, error: truncate(message)})
     else
       attrs
     end
@@ -609,39 +593,41 @@ defmodule Nixstasis.Provisioning do
   end
 
   defp finish_succeeded_with_valid_result(delivery, actor_id) do
-    updated = update_delivery(delivery, %{state: :succeeded, completed_at: DateTime.utc_now()})
-    updated = close_lease(updated)
-    Audit.emit(:bootstrap_succeeded, actor_id, delivery_attributes(updated))
-    {:ok, updated}
+    withdraw_lease(delivery, actor_id, :bootstrap_succeeded, %{state: :succeeded, completed_at: DateTime.utc_now()})
   end
 
   defp finish_failed(delivery, actor_id, message) do
-    updated =
-      update_delivery(delivery, %{
-        state: :failed,
-        error: truncate(message),
-        completed_at: DateTime.utc_now()
-      })
+    withdraw_lease(delivery, actor_id, :bootstrap_failed, %{
+      state: :failed,
+      error: truncate(message),
+      completed_at: DateTime.utc_now()
+    })
+  end
 
-    updated = close_lease(updated)
-    Audit.emit(:bootstrap_failed, actor_id, delivery_attributes(updated))
-    {:ok, updated}
+  defp withdraw_lease(delivery, actor_id, event, attrs) do
+    attrs = Map.put(attrs, :lease_withdrawn_at, DateTime.utc_now())
+
+    with {:updated, updated} <- update_open_delivery(delivery.id, attrs) do
+      revoke_lease(delivery.id)
+      Audit.emit(event, actor_id, delivery_attributes(updated))
+      {:ok, updated}
+    end
   end
 
   defp finish_indeterminate(delivery, actor_id, message) do
-    updated = update_delivery(delivery, %{state: :indeterminate, error: truncate(message)})
-    Audit.emit(:bootstrap_indeterminate, actor_id, delivery_attributes(updated))
-    {:ok, updated}
+    attrs = %{state: :indeterminate, error: truncate(message)}
+
+    with {:updated, updated} <- update_open_delivery(delivery.id, attrs) do
+      Audit.emit(:bootstrap_indeterminate, actor_id, delivery_attributes(updated))
+      {:ok, updated}
+    end
   end
 
-  defp close_lease(delivery) do
-    lease_ref = delivery_lease_ref(delivery.id)
-
-    if lease_ref do
-      :ok = Devices.close_remote_access_lease(lease_ref)
+  defp revoke_lease(delivery_id) do
+    case RemoteAccess.for_owner("provisioning", delivery_id) do
+      %{id: ref, revoked_at: nil} -> :ok = Devices.close_remote_access_lease(ref)
+      _ -> :ok
     end
-
-    update_delivery(delivery, %{lease_withdrawn_at: DateTime.utc_now()})
   end
 
   defp fetch_device(device_id) do
@@ -702,6 +688,29 @@ defmodule Nixstasis.Provisioning do
     |> Ash.Query.filter(device_id == ^device_id and artifact_sha256 == ^sha256)
     |> Ash.Query.sort(inserted_at: :desc)
     |> Ash.read!(domain: Domain)
+  end
+
+  # Recovery can withdraw a lease while a request is in flight. Only the writer
+  # that changed the row may continue processing or emit events after commit.
+  defp update_open_delivery(id, attrs) when is_map(attrs), do: update_open_delivery(id, fn _ -> attrs end)
+
+  defp update_open_delivery(id, attrs_for) do
+    {:ok, result} =
+      Ash.transact(Delivery, fn ->
+        delivery =
+          Delivery
+          |> Ash.Query.filter(id == ^id)
+          |> Ash.Query.lock(:for_update)
+          |> Ash.read_one!(domain: Domain)
+
+        cond do
+          is_nil(delivery) -> :missing
+          delivery.lease_withdrawn_at -> {:ok, delivery}
+          true -> {:updated, update_delivery(delivery, attrs_for.(delivery))}
+        end
+      end)
+
+    if result == :missing, do: {:error, :not_found}, else: result
   end
 
   defp update_delivery(%Delivery{} = delivery, attrs) do

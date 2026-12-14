@@ -23,9 +23,24 @@ defmodule NixstasisWeb.LiveDashboard.E2ELogPresenter do
                             ))
   @action_data_body_keys MapSet.new(~w(body_json body_preview))
 
-  @doc "Bounds a log at a code point boundary before repairing malformed bytes."
+  @doc "Limits the raw log bytes, omitting only a valid code point split by the cutoff."
   def parse_preview(content, max_bytes) do
-    content |> String.byte_slice(0, max_bytes) |> parse_entries()
+    content |> preview_prefix(max_bytes) |> parse_entries()
+  end
+
+  defp preview_prefix(content, limit) when byte_size(content) <= limit, do: content
+
+  defp preview_prefix(content, limit) do
+    # A UTF-8 code point crossing the limit can start at most three bytes before it.
+    cutoff =
+      Enum.find(max(0, limit - 3)..(limit - 1)//1, limit, fn offset ->
+        case content do
+          <<_::binary-size(offset), point::utf8, _::binary>> -> offset + byte_size(<<point::utf8>>) > limit
+          _ -> false
+        end
+      end)
+
+    binary_part(content, 0, cutoff)
   end
 
   def parse_entries(content) do

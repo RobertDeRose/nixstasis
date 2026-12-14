@@ -14,6 +14,34 @@ defmodule NixstasisWeb.LiveDashboard.E2ELogPresenterTest do
     assert Jason.decode!(last.payload_pretty) == %{"raw_line" => "end"}
   end
 
+  test "leading continuation bytes count toward the raw preview limit" do
+    assert [entry] = E2ELogPresenter.parse_preview(<<0x80, "abcZ">>, 4)
+    assert Jason.decode!(entry.payload_pretty) == %{"raw_line" => "�abc"}
+  end
+
+  test "a malformed final byte is repaired even at the cutoff" do
+    for content <- [<<"ab", 0xE2>>, <<"ab", 0xE2, 10>>] do
+      assert [entry] = E2ELogPresenter.parse_preview(content, 3)
+      assert Jason.decode!(entry.payload_pretty) == %{"raw_line" => "ab�"}
+    end
+  end
+
+  test "only a valid character spanning the cutoff is omitted" do
+    assert [] = E2ELogPresenter.parse_preview("🌎", 0)
+
+    for char <- ["é", "€", "🌎"] do
+      log = "a" <> char <> "z"
+
+      for limit <- 1..byte_size(char) do
+        assert [entry] = E2ELogPresenter.parse_preview(log, limit)
+        assert Jason.decode!(entry.payload_pretty) == %{"raw_line" => "a"}
+      end
+
+      assert [entry] = E2ELogPresenter.parse_preview(log, 1 + byte_size(char))
+      assert Jason.decode!(entry.payload_pretty) == %{"raw_line" => "a" <> char}
+    end
+  end
+
   test "journey start/complete-only logs are suppressed" do
     log =
       encode_lines([

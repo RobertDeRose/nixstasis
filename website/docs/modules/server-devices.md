@@ -26,7 +26,9 @@ owners. `Devices.RemoteAccess` selects the applicable lease from the database. T
 - **Authentication:** `authenticate_device/2` checks the runtime token sent as `Authorization: Bearer`.
 - **Fleet queries:** `list_devices/1` applies search, `authorized_device_ids`, `group_id`, sorting, and `limit` in SQL.
   Search covers product name, MAC address, account number, and IPv4 address, and `:select` limits the loaded fields.
-- **Commands:** `queue_command/2` and `queue_terminal_revoke/2` enqueue work. Policy retries go through
+- **Commands:** `queue_command/2` and `queue_terminal_revoke/2` enqueue work. `CommandAllowlists.AssignmentPreview`
+  resolves the policies and source snapshots for the selected devices. `CommandAllowlists.confirm_assignment/2`
+  rechecks that selection and queues only the policies the operator confirmed. Policy retries go through
   `CommandAllowlists.retry_assignment/2`, which reloads the latest revision under the device lock.
   `pop_pending_commands/1` claims work for a heartbeat and `get_command_payload/2` serves large payloads by
   reference. `acknowledge_command_results/2` commits each result with its script or policy updates.

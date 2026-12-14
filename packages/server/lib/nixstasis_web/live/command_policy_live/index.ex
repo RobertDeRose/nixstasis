@@ -5,6 +5,7 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   require Ash.Query
 
   alias Nixstasis.CommandAllowlists
+  alias Nixstasis.CommandAllowlists.AssignmentPreview
   alias Nixstasis.CommandAllowlists.Audit
   alias Nixstasis.CommandAllowlists.Category
   alias Nixstasis.CommandAllowlists.CommandEntry
@@ -193,17 +194,13 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   def handle_event("preview_assignment", %{"assignment" => attrs}, socket) do
     attrs = normalize_assignment_attrs(attrs)
 
-    case build_assignment_preview(socket, attrs) do
-      {:ok, scoped_attrs, preview} ->
-        {:noreply, assign(socket, assignment_form: scoped_attrs, assignment_preview: preview)}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, preview_error_message(reason))}
+    case AssignmentPreview.build(scope_assignment_attrs(attrs, socket)) do
+      {:ok, preview} -> {:noreply, show_preview(socket, preview)}
+      {:error, reason} -> {:noreply, preview_error(socket, reason)}
     end
   end
 
   def handle_event("confirm_assignment", _params, socket) do
-    form = socket.assigns.assignment_form
     preview = socket.assigns.assignment_preview
 
     cond do
@@ -214,24 +211,30 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
         {:noreply, put_flash(socket, :error, "Preview before confirming assignment")}
 
       true ->
-        case build_assignment_preview(socket, form) do
-          {:ok, scoped_form, current_preview}
-          when current_preview.conflicts == [] and current_preview.catalog_blockers == [] ->
-            {ok_count, error_count} = queue_assignments(socket, scoped_form, current_preview)
+        socket = assign(socket, :devices, approved_devices(socket.assigns.session))
+        selection = scope_assignment_attrs(preview.selection, socket)
 
+        case CommandAllowlists.confirm_assignment(preview, selection) do
+          {:ok, {ok_count, error_count}} ->
             {:noreply,
              socket
              |> put_flash(:info, "Queued #{ok_count} assignment(s), #{error_count} failed")
              |> push_patch(to: ~p"/scripts/command-policies?#{socket.assigns.current_params}")}
 
-          {:ok, scoped_form, current_preview} ->
+          {:changed, current} ->
             {:noreply,
              socket
-             |> assign(assignment_form: scoped_form, assignment_preview: current_preview)
-             |> put_flash(:error, "Preview must be conflict-free and catalog-compatible before assignment")}
+             |> show_preview(current)
+             |> put_flash(:error, "Policy changed. Review the updated preview and confirm again.")}
+
+          {:blocked, current} ->
+            {:noreply,
+             socket
+             |> show_preview(current)
+             |> put_flash(:error, "Resolve conflicts before confirming the updated preview.")}
 
           {:error, reason} ->
-            {:noreply, put_flash(socket, :error, preview_error_message(reason))}
+            {:noreply, preview_error(socket, reason)}
         end
     end
   end
@@ -442,10 +445,14 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   defp device_label(device), do: device.mac_address
 
   # One row per device and catalog command in an assignment preview.
-  defp catalog_preview_rows(catalog) do
-    for {device_id, device_preview} <- catalog.devices,
-        {name, result} <- device_preview.commands,
-        do: %{device_id: device_id, name: name, result: result}
+  defp policy_payloads(preview) do
+    # Show shared manual commands only once, even for a fleet-wide selection.
+    catalog =
+      Map.new(preview.assignments, fn {id, policy} ->
+        {id, Map.take(policy.commands, Map.keys(policy.snapshot.catalog_resolution))}
+      end)
+
+    %{manual: %{commands: preview.commands}, catalog: catalog, catalog_blockers: preview.catalog_blockers}
   end
 
   defp list_command_policy_categories do
@@ -583,57 +590,15 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
     Map.update!(attrs, "device_ids", &Enum.filter(&1, fn id -> MapSet.member?(allowed_device_ids, id) end))
   end
 
-  defp build_assignment_preview(socket, attrs) do
-    requested_attrs = attrs
-    attrs = scope_assignment_attrs(attrs, socket)
-
-    with {:ok, bounds} <- Domain.preflight_command_policy(attrs),
-         scoped_attrs =
-           attrs
-           |> Map.put("entry_ids", bounds.manual.active_entry_ids)
-           |> Map.put("category_ids", bounds.manual.valid_category_ids)
-           |> Map.put("catalog_command_ids", bounds.catalog.direct_command_ids)
-           |> Map.put("catalog_category_ids", bounds.catalog.valid_category_ids),
-         {:ok, manual_preview} <-
-           Domain.preview_command_policy(%{
-             entry_ids: scoped_attrs["entry_ids"],
-             category_ids: scoped_attrs["category_ids"]
-           }),
-         {:ok, catalog_preview} <-
-           Domain.preview_catalog_command_compatibility(%{
-             device_ids: scoped_attrs["device_ids"],
-             catalog_command_ids: scoped_attrs["catalog_command_ids"],
-             catalog_category_ids: scoped_attrs["catalog_category_ids"]
-           }) do
-      preview =
-        manual_preview
-        |> Map.put(:device_ids, scoped_attrs["device_ids"])
-        |> Map.put(:catalog, catalog_preview)
-        |> Map.put(
-          :catalog_blockers,
-          catalog_blockers(catalog_preview, manual_preview.commands) ++
-            dropped_catalog_blockers(requested_attrs, catalog_preview)
-        )
-        |> Map.put(:catalog_commands, catalog_commands_for_devices(catalog_preview))
-
-      {:ok, scoped_attrs, preview}
-    end
+  defp show_preview(socket, preview) do
+    assign(socket, assignment_form: preview.selection, assignment_preview: preview)
   end
 
-  defp dropped_catalog_blockers(requested_attrs, catalog_preview) do
-    requested_command_ids = MapSet.new(requested_attrs["catalog_command_ids"])
-    selected_command_ids = MapSet.new(catalog_preview.selected_catalog_command_ids)
-
-    requested_command_ids
-    |> MapSet.difference(selected_command_ids)
-    |> Enum.map(fn id ->
-      %{
-        status: :catalog_command_unavailable,
-        catalog_command_id: id,
-        name: id
-      }
-    end)
+  defp preview_error(socket, reason) do
+    socket |> assign(:assignment_preview, nil) |> put_flash(:error, preview_error_message(reason))
   end
+
+  defp preview_error_message(:invalid_device_selection), do: "Select at least one available approved device"
 
   defp preview_error_message({:command_policy_limit_exceeded, %{kind: :commands, limit: limit}}) do
     "Selection resolves to more than #{limit} commands; narrow the selected entries, categories, or catalog commands"
@@ -652,54 +617,6 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   end
 
   defp preview_error_message(_reason), do: "Failed to preview assignment"
-
-  defp catalog_blockers(catalog_preview, manual_commands) do
-    catalog_preview.devices
-    |> Enum.flat_map(fn {device_id, device_preview} ->
-      status_blockers =
-        device_preview.commands
-        |> Enum.reject(fn {_name, result} -> result.status == :command_path_resolved end)
-        |> Enum.map(fn {name, result} -> Map.put(result, :device_id, device_id) |> Map.put(:name, name) end)
-
-      path_blockers =
-        device_preview.commands
-        |> Enum.filter(fn {_name, result} -> result.status == :command_path_resolved end)
-        |> Enum.filter(fn {name, result} -> Map.get(manual_commands, name) not in [nil, result.command_path] end)
-        |> Enum.map(fn {name, result} ->
-          result
-          |> Map.put(:status, :conflict)
-          |> Map.put(:device_id, device_id)
-          |> Map.put(:name, name)
-          |> Map.put(:manual_path, Map.get(manual_commands, name))
-        end)
-
-      status_blockers ++ path_blockers
-    end)
-  end
-
-  defp catalog_commands_for_devices(catalog_preview) do
-    Map.new(catalog_preview.devices, fn {device_id, device_preview} ->
-      commands =
-        device_preview.commands
-        |> Enum.filter(fn {_name, result} -> result.status == :command_path_resolved end)
-        |> Map.new(fn {name, result} -> {name, result.command_path} end)
-
-      {device_id, commands}
-    end)
-  end
-
-  defp queue_assignments(socket, form, preview) do
-    allowed_device_ids = MapSet.new(Enum.map(socket.assigns.devices, & &1.id))
-
-    form["device_ids"]
-    |> Enum.filter(&MapSet.member?(allowed_device_ids, &1))
-    |> Enum.reduce({0, 0}, fn device_id, {ok_count, error_count} ->
-      case CommandAllowlists.queue_assignment(device_id, form, preview) do
-        {:ok, _} -> {ok_count + 1, error_count}
-        _ -> {ok_count, error_count + 1}
-      end
-    end)
-  end
 
   defp latest_result(delivery_results, assignment_id), do: Map.get(delivery_results, assignment_id)
 

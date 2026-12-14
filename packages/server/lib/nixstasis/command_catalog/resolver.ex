@@ -81,12 +81,16 @@ defmodule Nixstasis.CommandCatalog.Resolver do
   def preview(attrs) when is_map(attrs) do
     device_ids = normalize_ids(Map.get(attrs, :device_ids, Map.get(attrs, "device_ids", [])))
 
-    with {:ok, bounds} <- preflight(attrs),
-         {:ok, selected_commands} <- selected_catalog_commands(bounds.command_ids),
+    with {:ok, bounds} <- preflight(attrs), do: preview_from_bounds(bounds, device_ids)
+  end
+
+  @doc "Resolves a checked catalog selection against the target devices' current inventories."
+  def preview_from_bounds(bounds, device_ids) do
+    with {:ok, selected_commands} <- selected_catalog_commands(bounds.command_ids),
          {:ok, mappings} <- selected_mappings(selected_commands),
          {:ok, devices} <- selected_devices(device_ids),
          {:ok, snapshots} <- selected_snapshots(device_ids) do
-      snapshots_by_device = latest_snapshots(snapshots)
+      snapshots_by_device = Map.new(snapshots, &{&1.device_id, &1})
 
       {:ok,
        %{
@@ -309,12 +313,6 @@ defmodule Nixstasis.CommandCatalog.Resolver do
 
   defp mapping_for(command, os_family, mappings) do
     Enum.find(mappings, &(&1.catalog_command_id == command.id and &1.os_family == os_family and &1.supported))
-  end
-
-  defp latest_snapshots(snapshots) do
-    snapshots
-    |> Enum.sort_by(& &1.observed_at, {:desc, DateTime})
-    |> Map.new(&{&1.device_id, &1})
   end
 
   defp inventory_status(snapshot), do: if(stale_inventory?(snapshot), do: :stale_inventory, else: :current)

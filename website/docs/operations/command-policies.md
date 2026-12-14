@@ -31,6 +31,10 @@ In the **Device Assignments** section:
    confirming.
 4. Confirm once the preview shows no conflicts and every catalog command works on every selected device.
 
+Confirmation rechecks the entire selection before queueing anything. If a target, source or resolved path
+changes, review the updated preview and confirm again. If a selected source is unavailable, select valid
+sources and preview again. A blocked preview leaves every device's existing policy in place.
+
 The server sends the policy to each device as an `apply_command_policy` command on its next heartbeat. Even catalog
 commands arrive on the device as absolute paths: package names and inventory reports only help the server decide
 whether it can resolve a path safely. Large policies are fetched separately, like any other large command payload.

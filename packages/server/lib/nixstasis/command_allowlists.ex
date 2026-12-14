@@ -3,6 +3,7 @@ defmodule Nixstasis.CommandAllowlists do
   Saves command entries and queues versioned policies for individual devices.
   """
 
+  alias Nixstasis.CommandAllowlists.AssignmentPreview
   alias Nixstasis.CommandAllowlists.Audit
   alias Nixstasis.CommandAllowlists.DevicePolicyAssignment
   alias Nixstasis.CommandAllowlists.CommandEntryCategory
@@ -11,6 +12,9 @@ defmodule Nixstasis.CommandAllowlists do
   alias Nixstasis.Repo
 
   require Ash.Query
+
+  @command_policy_content_type "application/vnd.nixstasis.command-policy+json;version=1"
+  @inline_command_policy_payload_limit 4096
 
   @doc "Stores a policy result in the command transaction and returns the audit to run after commit."
   def ingest_command_result(assignment_id, result) do
@@ -135,23 +139,30 @@ defmodule Nixstasis.CommandAllowlists do
     end)
   end
 
-  @doc "Queues the previewed revision, source rows and command atomically for one device."
-  def queue_assignment(device_id, form, preview) do
-    resolution = catalog_resolution_snapshot(preview, device_id)
+  @doc """
+  Rechecks the selection before any writes. A changed or blocked preview queues nothing.
+  Each confirmed device's revision, source rows and command commit together.
+  """
+  def confirm_assignment(previous, attrs) do
+    with {:ok, current} <- AssignmentPreview.build(attrs) do
+      cond do
+        not AssignmentPreview.ready?(current) -> {:blocked, current}
+        not AssignmentPreview.unchanged?(previous, current) -> {:changed, current}
+        true -> {:ok, queue_assignments(current)}
+      end
+    end
+  end
 
-    snapshot = %{
-      entries: form["entry_ids"],
-      categories: form["category_ids"],
-      catalog_commands: Enum.map(resolution, fn {_name, value} -> value.catalog_command_id end),
-      catalog_categories: form["catalog_category_ids"],
-      catalog_version: preview.catalog.catalog_version,
-      catalog_resolution: resolution
-    }
+  defp queue_assignments(preview) do
+    Enum.reduce(preview.assignments, {0, 0}, fn {id, policy}, {ok, failed} ->
+      save_sources = fn assignment ->
+        create_assignment_sources(assignment, preview.selection, policy.snapshot, id)
+      end
 
-    commands = Map.merge(preview.commands, Map.get(preview.catalog_commands, device_id, %{}))
-
-    queue_revision(device_id, commands, snapshot, :assignment_queued, fn assignment ->
-      create_assignment_sources(assignment, form, snapshot, device_id)
+      case queue_revision(id, policy.commands, policy.snapshot, :assignment_queued, save_sources) do
+        {:ok, _} -> {ok + 1, failed}
+        _ -> {ok, failed + 1}
+      end
     end)
   end
 
@@ -228,24 +239,6 @@ defmodule Nixstasis.CommandAllowlists do
 
   defp source_snapshot(_kind, _source_id, _preview, _device_id), do: %{}
 
-  defp catalog_resolution_snapshot(preview, device_id) do
-    preview.catalog.devices
-    |> Map.get(device_id, %{commands: %{}})
-    |> Map.get(:commands)
-    |> Enum.filter(fn {_name, result} -> result.status == :command_path_resolved end)
-    |> Map.new(fn {name, result} ->
-      {name,
-       %{
-         status: Atom.to_string(result.status),
-         catalog_command_id: result.catalog_command_id,
-         os_family: result.os_family,
-         package_manager: result.package_manager,
-         package_name: result.package_name,
-         command_path: result.command_path
-       }}
-    end)
-  end
-
   @doc """
   Resends the current assignment, leaving a newer queued policy intact on a stale retry.
 
@@ -269,7 +262,7 @@ defmodule Nixstasis.CommandAllowlists do
       Devices.lock_policy_device(device_id)
 
       with {:ok, assignment} <- select_assignment.() do
-        {command, notifications} = Devices.replace_command_policy(assignment)
+        {command, notifications} = Devices.replace_command_policy(device_id, command_payload(assignment))
         {:ok, {assignment, command, notifications}}
       end
     end)
@@ -281,6 +274,29 @@ defmodule Nixstasis.CommandAllowlists do
       error ->
         error
     end
+  end
+
+  defp command_payload(assignment) do
+    payload_data =
+      Jason.encode!(%{
+        assignment_id: assignment.id,
+        version: assignment.version,
+        revision: assignment.revision,
+        commands: Map.get(assignment.resolved_policy, "commands", %{})
+      })
+
+    deferred? = byte_size(payload_data) > @inline_command_policy_payload_limit
+
+    %{
+      "type" => "apply_command_policy",
+      "payload_ref" => assignment.id,
+      "defer_payload" => deferred?,
+      "payload" => %{
+        "content_type" => @command_policy_content_type,
+        "name" => assignment.version,
+        "data" => payload_data
+      }
+    }
   end
 
   defp latest_assignment(device_id, fields) do

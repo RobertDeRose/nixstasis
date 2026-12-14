@@ -332,6 +332,91 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
     refute html =~ "Confirm and queue"
   end
 
+  test "a valid path change requires confirmation of the updated preview", %{conn: conn, entry: entry} do
+    device = approved_device!("AA:BB:CC:AA:BC:09", "changed-path")
+    {:ok, view, _} = live(conn, ~p"/scripts/command-policies")
+
+    view
+    |> form("form[phx-submit='preview_assignment']", assignment: %{device_ids: [device.id], entry_ids: [entry.id]})
+    |> render_submit()
+
+    assert has_element?(view, "#manual-preview td code", "/usr/bin/df")
+    {:ok, _} = Domain.update_command_allowlist_entry(entry, %{command_path: "/bin/df"})
+    assert render_click(element(view, "button", "Confirm and queue")) =~ "Review the updated preview"
+    assert has_element?(view, "#manual-preview td code", "/bin/df")
+    assert {:ok, []} = Domain.list_command_policy_assignments()
+
+    render_click(element(view, "button", "Confirm and queue"))
+    assert {:ok, [assignment]} = Domain.list_command_policy_assignments()
+    assert assignment.resolved_policy["commands"] == %{"df" => "/bin/df"}
+  end
+
+  test "removing a category link requires review even when a direct entry keeps the path", %{
+    conn: conn,
+    entry: entry,
+    category: category
+  } do
+    device = approved_device!("AA:BB:CC:AA:BC:13", "changed-source")
+    {:ok, view, _} = live(conn, ~p"/scripts/command-policies")
+
+    view
+    |> form("form[phx-submit='preview_assignment']",
+      assignment: %{device_ids: [device.id], entry_ids: [entry.id], category_ids: [category.id]}
+    )
+    |> render_submit()
+
+    [link] = Nixstasis.CommandAllowlists.entry_categories(entry.id)
+    :ok = Domain.destroy_command_allowlist_entry_category(link)
+    assert render_click(element(view, "button", "Confirm and queue")) =~ "Review the updated preview"
+    assert has_element?(view, "#manual-preview td code", entry.command_path)
+    assert {:ok, []} = Domain.list_command_policy_assignments()
+  end
+
+  test "losing a target refreshes the entire selection before queueing", %{conn: conn, entry: entry} do
+    first = approved_device!("AA:BB:CC:AA:BC:10", "first")
+    second = approved_device!("AA:BB:CC:AA:BC:11", "second")
+    {:ok, view, _} = live(conn, ~p"/scripts/command-policies")
+
+    view
+    |> form("form[phx-submit='preview_assignment']",
+      assignment: %{device_ids: [first.id, second.id], entry_ids: [entry.id]}
+    )
+    |> render_submit()
+
+    :ok = Nixstasis.Devices.delete_device(second)
+    assert render_click(element(view, "button", "Confirm and queue")) =~ "Review the updated preview"
+    assert {:ok, []} = Domain.list_command_policy_assignments()
+    render_click(element(view, "button", "Confirm and queue"))
+    assert {:ok, [assignment]} = Domain.list_command_policy_assignments()
+    assert assignment.device_id == first.id
+  end
+
+  test "a new catalog mapping needs confirmation even when the new path resolves", %{conn: conn} do
+    %{command: command, mapping: mapping} = create_catalog_fixture()
+    device = approved_device!("AA:BB:CC:AA:BC:12", "catalog-path")
+    inventory!(device, package_installed: true, command_path: mapping.command_path)
+    {:ok, view, _} = live(conn, ~p"/scripts/command-policies")
+
+    view
+    |> form("form[phx-submit='preview_assignment']",
+      assignment: %{device_ids: [device.id], catalog_command_ids: [command.id]}
+    )
+    |> render_submit()
+
+    assert has_element?(view, "#catalog-preview td code", "/usr/bin/df")
+    {:ok, _} = Domain.update_command_catalog_mapping(mapping, %{command_path: "/bin/df"})
+    inventory!(device, package_installed: true, command_path: "/bin/df")
+
+    assert render_click(element(view, "button", "Confirm and queue")) =~ "Review the updated preview"
+    assert has_element?(view, "#catalog-preview td code", "/bin/df")
+    assert {:ok, []} = Domain.list_command_policy_assignments()
+
+    render_click(element(view, "button", "Confirm and queue"))
+    assert {:ok, [assignment]} = Domain.list_command_policy_assignments()
+    assert assignment.resolved_policy["commands"] == %{"df" => "/bin/df"}
+    assert assignment.source_snapshot["catalog_resolution"]["df"]["command_path"] == "/bin/df"
+  end
+
   test "catalog confirmation rechecks current compatibility", %{conn: conn} do
     %{command: command} = create_catalog_fixture()
     device = approved_device!("AA:BB:CC:AA:BC:08", "catalog-rechecked")
@@ -357,6 +442,7 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
     assert render_click(element(view, "button", "Confirm and queue")) =~
              "catalog commands or categories are no longer available"
 
+    refute has_element?(view, "#assignment-preview")
     assignments = Domain.list_command_policy_assignments() |> elem(1)
     refute Enum.any?(assignments, &(&1.device_id == device.id))
   end
@@ -563,7 +649,7 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
         active: true
       })
 
-    {:ok, _mapping} =
+    {:ok, mapping} =
       Domain.create_command_catalog_mapping(%{
         catalog_command_id: command.id,
         os_family: "debian",
@@ -573,7 +659,7 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
         install_hint: "apt install coreutils"
       })
 
-    %{category: category, command: command}
+    %{category: category, command: command, mapping: mapping}
   end
 
   defp approved_device!(mac_address, product_name) do

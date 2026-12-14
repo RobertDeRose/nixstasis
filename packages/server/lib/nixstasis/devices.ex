@@ -1323,33 +1323,21 @@ defmodule Nixstasis.Devices do
     |> AshPhoenix.Form.for_update(:update, domain: Domain, params: attrs)
   end
 
-  @command_policy_content_type "application/vnd.nixstasis.command-policy+json;version=1"
-  @inline_command_policy_payload_limit 4096
-
   @doc "Stores a command for the next available heartbeat and returns the queued record or a write error."
   def queue_command(%Device{} = device, payload) do
-    Domain.create_pending_command(%{
-      device_id: device.id,
-      command_payload: payload,
-      status: :queued,
-      queued_at: DateTime.utc_now()
-    })
+    Domain.create_pending_command(pending_command_attrs(device.id, payload))
+  end
+
+  defp pending_command_attrs(device_id, payload) do
+    %{device_id: device_id, command_payload: payload, status: :queued, queued_at: DateTime.utc_now()}
   end
 
   @doc "Replaces a queued policy inside the caller's transaction. Dispatch notifications after commit."
-  def replace_command_policy(assignment) do
-    payload = command_policy_command_payload(assignment)
-    :ok = supersede_queued_command_policies(assignment.device_id)
-
-    pending_command_attrs = %{
-      device_id: assignment.device_id,
-      command_payload: payload,
-      status: :queued,
-      queued_at: DateTime.utc_now()
-    }
+  def replace_command_policy(device_id, payload) do
+    :ok = supersede_queued_command_policies(device_id)
 
     PendingCommand
-    |> Ash.Changeset.for_create(:create, pending_command_attrs)
+    |> Ash.Changeset.for_create(:create, pending_command_attrs(device_id, payload))
     |> Ash.create(domain: Domain, return_notifications?: true)
     |> case do
       {:ok, command, notifications} -> {command, notifications}
@@ -2117,29 +2105,6 @@ defmodule Nixstasis.Devices do
       _ ->
         :pending
     end
-  end
-
-  defp command_policy_command_payload(assignment) do
-    payload_data =
-      Jason.encode!(%{
-        assignment_id: assignment.id,
-        version: assignment.version,
-        revision: assignment.revision,
-        commands: Map.get(assignment.resolved_policy, "commands", %{})
-      })
-
-    deferred? = byte_size(payload_data) > @inline_command_policy_payload_limit
-
-    %{
-      "type" => "apply_command_policy",
-      "payload_ref" => assignment.id,
-      "defer_payload" => deferred?,
-      "payload" => %{
-        "content_type" => @command_policy_content_type,
-        "name" => assignment.version,
-        "data" => payload_data
-      }
-    }
   end
 
   defp supersede_queued_command_policies(device_id) do

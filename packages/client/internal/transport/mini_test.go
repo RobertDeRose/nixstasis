@@ -1,7 +1,6 @@
 package transport
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -72,6 +71,17 @@ func TestMiniHeartbeat(t *testing.T) {
 	}
 }
 
+type miniRoundTrip func(*http.Request) string
+
+func (f miniRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close()
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(f(r)))}, nil
+}
+
+func miniTestClient(handler miniRoundTrip) *Client {
+	return &Client{baseURL: "https://mini.example.test", apiKey: "fake-token", httpClient: &http.Client{Transport: handler}}
+}
+
 func TestMiniRejectsCommandsAndMalformedResponses(t *testing.T) {
 	for _, body := range []string{
 		"", `{}`, `{"data":{"commands":null}}`,
@@ -80,15 +90,14 @@ func TestMiniRejectsCommandsAndMalformedResponses(t *testing.T) {
 		`{"data":{"commands":[],"cloudflare":{"origin":"private"}}}`,
 		`{"data":{"commands":[],"remote_access_expires_at_ms":"private"}}`,
 		`{"data":{"commands":[],"commands":[]}}`,
+		`{"data":{"commands":[],"ssh_authorize":null}}`,
+		`{"data":{"commands":[],"ssh_authorize":{}}}`,
+		`{"data":{"commands":[],"ssh_authorize":{"session_ref":"s","target_user":"u","public_key":"p","host_public_key":"h","ttl_seconds":30}}}`,
+		`{"data":{"commands":[],"ssh_authorize":{"session_ref":"s","target_user":"u","public_key":"p","host_public_key":"h","private_key":"private"}}}`,
+		`{"data":{"commands":[],"ssh_authorize":{"session_ref":"s","target_user":"u","public_key":"p","host_public_key":null}}}`,
 	} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }))
-		client, err := NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
-		if err != nil {
-			t.Fatal(err)
-		}
-		client.SetAPIKey("fake-token")
-		_, err = client.MiniHeartbeat(context.Background(), "device", MiniReport{})
-		server.Close()
+		client := miniTestClient(func(*http.Request) string { return body })
+		_, err := client.MiniHeartbeat(t.Context(), "device", MiniReport{})
 		if err == nil || strings.Contains(err.Error(), "private") {
 			t.Errorf("unexpected result for %s: %v", body, err)
 		}
@@ -158,6 +167,42 @@ func TestMiniIdentificationIsOptionalAndStrict(t *testing.T) {
 		server.Close()
 		if err != nil || got.Identify != nil || got.Provider != "cloudflare" {
 			t.Errorf("unexpected result for %s: %+v, %v", tt.action, got, err)
+		}
+	}
+}
+
+func TestMiniSSHHeartbeat(t *testing.T) {
+	const (
+		lease    = "11111111-1111-4111-8111-111111111111"
+		host     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+		operator = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC"
+		base     = `{"capabilities":["cloudflare-web-v1","cloudflare-ssh-v1"],"connection_status":{"active":`
+		id       = `,"remote_access_lease_id":"` + lease + `"`
+		pin      = `,"ssh_host_key":"` + host + `"`
+		ack      = `,"ssh_authorized_key":"` + operator + `"`
+	)
+	for _, tt := range []struct {
+		active      bool
+		lease, want string
+	}{
+		{false, "", base + `false}` + pin + `}`},
+		{false, lease, base + `false}` + id + pin + `}`},
+		{true, "", base + `true}` + pin + `}`},
+		{true, lease, base + `true}` + id + pin + ack + `}`},
+	} {
+		client := miniTestClient(func(r *http.Request) string {
+			if body, err := io.ReadAll(r.Body); err != nil || string(body) != tt.want {
+				t.Errorf("wrong SSH heartbeat %s (%v)", body, err)
+			}
+			return `{"data":{"commands":[],"remote_access_profile":{"name":"ssh","version":1}` + id +
+				`,"ssh_authorize":{"session_ref":"` + lease + `","target_user":"nixstasis-support","public_key":"` + operator + `","host_public_key":"` + host + `"}}}`
+		})
+		got, err := client.MiniHeartbeat(t.Context(), "device", MiniReport{
+			Status: telemetry.ConnectionStatus{Active: tt.active}, LeaseID: tt.lease, SSHHostKey: host, SSHAuthorizedKey: operator,
+		})
+		want := MiniSSHAuthorize{SessionRef: lease, TargetUser: "nixstasis-support", PublicKey: operator, HostPublicKey: host}
+		if err != nil || got.LeaseID != lease || got.Profile.Name != "ssh" || got.SSHAuthorize != want {
+			t.Fatalf("SSH authorization did not round trip: %v", err)
 		}
 	}
 }

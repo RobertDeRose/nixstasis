@@ -117,7 +117,7 @@
 							><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
 								<rect x="2" y="4" width="20" height="16" rx="2" />
 								<path d="M2 12h20M6 8h3m-3 8h3m8 0h.01M17 8h.01" /></svg
-							>Device web UI</strong
+							><span id="detail-title">Device web UI</span></strong
 						>
 						<span class="host"></span>
 					</div>
@@ -136,7 +136,7 @@
 							<dd class="status"></dd>
 						</div>
 						<div>
-							<dt>Web access</dt>
+							<dt id="access-label">Web access</dt>
 							<dd class="access"></dd>
 						</div>
 						<div>
@@ -156,6 +156,50 @@
 							<dd>Shared public IP</dd>
 						</div>
 					</dl>
+					<section id="ssh" aria-labelledby="ssh-title" hidden>
+						<div class="between">
+							<h2 id="ssh-title">SSH</h2>
+							<strong id="host-key"></strong>
+						</div>
+						<p id="ssh-note"></p>
+						<form id="ssh-form" hidden>
+							<p id="pin-guide">
+								Obtain the host fingerprint independently from the device or a trusted admin. Enter
+								it here to verify the reported key before pinning.
+							</p>
+							<p id="key-guide">
+								Run <code>nixstasis-mini-ssh</code> locally and leave it waiting. Paste only its
+								fresh public key on one line. Never paste a private key.
+							</p>
+							<label for="ssh-input" id="ssh-label"></label>
+							<textarea
+								id="ssh-input"
+								rows="2"
+								autocomplete="off"
+								autocapitalize="off"
+								spellcheck="false"
+								required
+							></textarea>
+							<p role="alert" id="ssh-problem" hidden></p>
+							<button type="submit" class="primary" id="ssh-submit"></button>
+						</form>
+						<div id="ssh-ready" hidden>
+							<label for="ssh-line"
+								>Paste this line into the waiting nixstasis-mini-ssh helper.</label
+							>
+							<textarea
+								id="ssh-line"
+								rows="3"
+								readonly
+								autocomplete="off"
+								spellcheck="false"
+							></textarea>
+							<div class="flex">
+								<button type="button" id="ssh-copy">Copy connection</button>
+								<span id="ssh-result" role="status"></span>
+							</div>
+						</div>
+					</section>
 				</article>
 				<div class="tools flex">
 					<button class="link" data-action="label">Check label</button>

@@ -7,6 +7,7 @@ import { sweep } from "../src/leases";
 import { hash } from "../src/common";
 import { provision, retire } from "../broker.mjs";
 import identification from "../migrations/0002_identification.sql?raw";
+import sshMigration from "../migrations/0003_ssh.sql?raw";
 import migration from "../migrations/0001_mini.sql?raw";
 
 vi.mock("../broker.mjs", () => ({ provision: vi.fn(), retire: vi.fn() }));
@@ -64,7 +65,13 @@ async function devices(email: string) {
 	expect(res.status).toBe(200);
 	return (
 		await res.json<{
-			data: { devices: { id: string; session: { state: string; url: string; id: string } }[] };
+			data: {
+				devices: {
+					id: string;
+					ssh: { fingerprint: string } | null;
+					session: { state: string; url: string; id: string };
+				}[];
+			};
 		}>()
 	).data.devices;
 }
@@ -109,8 +116,8 @@ beforeEach(async () => {
 	await applyD1Migrations(config.DB, [
 		{
 			name: "migration",
-			queries: (migration + identification)
-				.split(";")
+			queries: (migration + identification + sshMigration)
+				.split(/;(?!\s*END;)/)
 				.map((x) => x.trim())
 				.filter(Boolean),
 		},
@@ -344,3 +351,145 @@ it("allows only one indicator per scope and prioritizes the latest physical sign
 	await config.DB.prepare("UPDATE lights SET expires=0").run();
 	expect((await call(api + "/" + second + "/flash", {}, support)).status).toBe(200);
 });
+// Real SSH wire layout, deterministic public bytes and no corresponding private keys.
+const edKey = (byte: number) =>
+	"ssh-ed25519 " + btoa("\0\0\0\x0bssh-ed25519\0\0\0\x20" + String.fromCharCode(byte).repeat(32));
+const host = edKey(1);
+const ephemeral = edKey(2);
+const sshReport = {
+	...present,
+	capabilities: [...present.capabilities, "cloudflare-ssh-v1"],
+	ssh_host_key: host,
+};
+const sshOperator = "tech@example.com";
+
+async function sshFixture() {
+	const unit = await enroll();
+	config.OPERATORS = JSON.stringify({
+		...JSON.parse(config.OPERATORS),
+		[sshOperator]: { scope: "lab", ssh: true },
+	});
+	expect((await call(unit.beat, sshReport, runtime)).status).toBe(200);
+	const fingerprint = (await devices(admin))[0].ssh?.fingerprint;
+	return { ...unit, fingerprint };
+}
+
+it("separates host approval from SSH permission and validates exact public key encodings", async () => {
+	const { path, beat, fingerprint } = await sshFixture();
+	expect(fingerprint).toBe("SHA256:RXm/ruZ0eTzRXKwi1AQEDynB0VgHQ2ac9KPSFdf/YnA");
+	const open = (publicKey: unknown, user = sshOperator) => call(path + "/ssh", { publicKey }, user);
+	expect((await open(ephemeral)).status).toBe(409);
+	expect((await call(path + "/pin-ssh", { fingerprint }, sshOperator)).status).toBe(403);
+	expect((await call(path + "/pin-ssh", { fingerprint: "SHA256:incorrect" }, admin)).status).toBe(
+		409,
+	);
+	expect((await call(path + "/pin-ssh", { fingerprint }, admin)).status).toBe(200);
+	expect((await open(ephemeral, admin)).status).toBe(403);
+	expect((await open(ephemeral, support)).status).toBe(403);
+	expect((await open(host)).status).toBe(409);
+	for (const key of [
+		undefined,
+		"ssh-rsa AAAA",
+		ephemeral + "\n",
+		ephemeral + " " + host,
+		ephemeral.slice(0, 37) + "Z" + ephemeral.slice(38),
+		{ key: ephemeral },
+	]) {
+		expect((await open(key)).status).toBe(400);
+	}
+	await call(beat, { ...sshReport, ssh_host_key: "bad" }, runtime);
+	expect((await devices(admin))[0].ssh).toBeNull();
+	expect((await open(ephemeral)).status).toBe(409);
+	expect(provision).not.toHaveBeenCalled();
+});
+
+it("waits for the exact SSH key and lease acknowledgment and discloses the connection to the owner only", async () => {
+	const { path, beat, fingerprint } = await sshFixture();
+	await call(path + "/pin-ssh", { fingerprint }, admin);
+	expect((await call(path + "/ssh", { publicKey: ephemeral }, sshOperator)).status).toBe(200);
+	expect((await call(path + "/open", {}, support)).status).toBe(409);
+	const session = async (user = sshOperator) => (await devices(user))[0].session;
+	const lease = (await session()).id;
+	const hostname = "ssh-" + lease + ".example.com";
+	expect(vi.mocked(provision).mock.calls[0][1]).toMatchObject({ email: sshOperator, hostname });
+	const grant = await (await call(beat, sshReport, runtime)).json();
+	expect(grant).toMatchObject({
+		data: {
+			commands: [],
+			remote_access_profile: { name: "ssh", version: 1 },
+			ssh_authorize: {
+				session_ref: lease,
+				target_user: "nixstasis-support",
+				public_key: ephemeral,
+				host_public_key: host,
+			},
+			cloudflare: { hostname },
+		},
+	});
+	const report = {
+		...sshReport,
+		remote_access_lease_id: lease,
+		connection_status: { active: true },
+	};
+	for (const extra of [
+		{},
+		{ ssh_authorized_key: edKey(3) },
+		{ ssh_authorized_key: ephemeral, remote_access_lease_id: crypto.randomUUID() },
+	]) {
+		await call(beat, { ...report, ...extra }, runtime);
+		expect(await session()).toMatchObject({
+			kind: "ssh",
+			state: "waiting",
+			url: null,
+			sshConnection: null,
+		});
+	}
+	await call(beat, { ...report, ssh_authorized_key: ephemeral }, runtime);
+	expect(await session()).toMatchObject({
+		kind: "ssh",
+		state: "ready",
+		url: null,
+		sshConnection: hostname + " " + host + " SHA256:baqJQcVDEweKmw1OiZxGooCG2MGxYtwsQQzzOstxmiA",
+	});
+	expect(await session(admin)).toMatchObject({ state: "busy", url: null, sshConnection: null });
+	expect((await call(path + "/close", { lease }, support)).status).toBe(409);
+	expect((await call(path + "/close", { lease }, sshOperator)).status).toBe(200);
+	expect(await (await call(beat, report, runtime)).json()).toEqual({ data: { commands: [] } });
+	expect(retire).toHaveBeenCalledOnce();
+});
+
+it.each(["rotated", "disabled", "withdrawn", "swept", "expired"])(
+	"cancels SSH when %s and does not resume stale access",
+	async (reason) => {
+		const { path, beat, fingerprint } = await sshFixture();
+		await call(path + "/pin-ssh", { fingerprint }, admin);
+		await call(path + "/ssh", { publicKey: ephemeral }, sshOperator);
+		const saved = config.OPERATORS;
+		if (reason === "withdrawn" || reason === "swept")
+			config.OPERATORS = JSON.stringify({
+				...JSON.parse(saved),
+				[sshOperator]: { scope: "lab", ssh: false },
+			});
+		if (reason === "expired") await config.DB.prepare("UPDATE leases SET expires=0").run();
+		if (reason === "swept") await sweep(config);
+		const report =
+			reason === "disabled"
+				? present
+				: reason === "rotated"
+					? { ...sshReport, ssh_host_key: edKey(3) }
+					: sshReport;
+		expect(await (await call(beat, report, runtime)).json()).toEqual({ data: { commands: [] } });
+		if (reason === "rotated") {
+			const info = (await devices(admin))[0].ssh;
+			expect(info).toMatchObject({ changed: true, pinned: false });
+			expect(
+				(await call(path + "/pin-ssh", { fingerprint: info?.fingerprint }, admin)).status,
+			).toBe(409);
+		}
+		config.OPERATORS = saved;
+		expect(await (await call(beat, sshReport, runtime)).json()).toEqual({ data: { commands: [] } });
+		await sweep(config);
+		expect(retire).toHaveBeenCalledOnce();
+		expect((await devices(sshOperator))[0].session).toBeNull();
+	},
+);

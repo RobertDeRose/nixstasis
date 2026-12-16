@@ -2,8 +2,8 @@
 
 Mini runs the existing Linux client against a Cloudflare Worker, static dashboard and D1.
 The default Nixstasis installation still uses Phoenix and FRP. Mini provides enrollment, identification
-and a time-limited web connection. SSH, Stary execution, provisioning and the Full command queue are outside
-this mode.
+and time-limited web or native SSH access. Stary execution, provisioning and the Full command queue are
+outside this mode.
 
 ## Local checks
 
@@ -36,6 +36,7 @@ device's physical location. Use dedicated first-level hostnames under an active 
 - `ACCESS_TEAM` is the team slug. `ACCESS_AUD` is the dashboard Access application audience.
 - `OPERATORS` is a JSON map keyed by lowercase verified email. Each entry specifies a scope and optional administrator
   permission. An example is `{"tech@example.com":{"scope":"lab"},"lead@example.com":{"scope":"lab","admin":true}}`.
+  SSH access requires a separate `"ssh":true` in the operator's entry, including for administrators.
 - `CF_IDP_ID` identifies the Entra provider. `CF_ACCOUNT_ID`, `CF_ZONE_ID`, `CF_API_TOKEN` and `TUNNEL_ZONE`
   target the Cloudflare account and zone. Use the bare zone name for `TUNNEL_ZONE`.
 - `TUNNEL_SEED` is 32 random bytes encoded as 64 lowercase hexadecimal characters. It derives a unique
@@ -53,6 +54,7 @@ poll:
   interval: 30s
 mini:
   enabled: true
+  ssh_enabled: false
   team_name: example
   zone: example.com
   origin: http://127.0.0.1:9090
@@ -80,6 +82,47 @@ host, origin, redirect and WebSocket rules. The label and host are optional disp
    a retry succeeds. Removing an operator also requires ending any live session and revoking their Access session.
 4. Rejecting or revoking blocks the old credentials. A fresh registration requires new local enrollment secrets
    and another approval. Closing a web session preserves enrollment.
+
+## Native SSH
+
+Mini uses [client-side cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/use-cases/ssh/ssh-cloudflared-authentication/)
+and OpenSSH. One device can have one active lease, either web or SSH, for up to ten minutes.
+
+**Grant SSH only to trusted device administrators.** The packaged `nixstasis-support` account has
+passwordless sudo. Ending access closes the stream and removes the temporary authorization. It cannot
+undo changes made during the session.
+
+### Enable a device
+
+1. Install the Linux client package, OpenSSH server and cloudflared. Ensure the device has a unique Ed25519
+   host key. Run `systemctl enable --now nixstasis-mini-sshd.service` on the device. The service uses
+   `/etc/ssh/nixstasis-mini-sshd.conf` and only listens on `127.0.0.1:2222`. Keep that standalone configuration
+   separate from the system SSH daemon. The Mini helper uses `/run/nixstasis/mini-ssh-authority.sock`.
+2. Set `mini.ssh_enabled: true` and restart `nixstasis-poll.service`. The agent advertises SSH when the
+   dedicated daemon and key authority are available. Web and identification remain usable independently.
+3. An approver obtains the host fingerprint through a trusted device console or inventory. On the device,
+   run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256`. Enter just the `SHA256:…` field on the
+   device detail page and choose **Pin host key**. A changed key cancels the lease. Investigate the change
+   and verify the replacement independently before approving it. Restart the dedicated daemon after rotation.
+4. In `OPERATORS`, grant the appropriate scoped account SSH permission. For example, use
+   `{"lead@example.com":{"scope":"lab","admin":true},"support@example.com":{"scope":"lab","ssh":true}}`
+   to separate approval and SSH roles. A device's SSH controls are visible only to these roles.
+
+### Open and end a session
+
+1. Install OpenSSH and cloudflared on a Mac or Linux technician machine. Run
+   `packages/mini/bin/nixstasis-mini-ssh example.com` from the repository, substituting the bare tunnel
+   zone. The helper also accepts `NIXSTASIS_MINI_ZONE` or prompts for the zone.
+2. Leave the helper running. Paste its temporary **public** key into the device detail page and choose
+   **Request SSH**. Only the public key goes to the Worker. Mini accepts a single canonical Ed25519 line.
+3. After the device confirms the exact key, lease and connector, choose **Copy connection**. Paste that
+   line into the waiting helper. It checks the zone and temporary key fingerprint, pins the approved
+   host key for this connection and starts OpenSSH. Complete the Access sign-in when prompted.
+4. Choose **Stop access** when finished. Closing the terminal removes the helper's temporary key files on
+   normal exit but does not close the lease. Withdrawal, expiry, host-key loss or losing authorization for
+   30 seconds stops the connector and drops the in-memory device key. A fresh request uses a new key.
+5. To disable SSH, close the lease, set `mini.ssh_enabled: false`, restart the poll service and run
+   `systemctl disable --now nixstasis-mini-sshd.service`.
 
 ## Identification hooks
 

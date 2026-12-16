@@ -1,5 +1,6 @@
 import { audit, body, check, hash, json, type Device, type Operator } from "./common";
 import { credentialHash, lightGrant, networkHint } from "./identify";
+import { publicKey } from "./ssh";
 import { grantFor } from "./leases";
 
 const credential = (v: unknown): v is string =>
@@ -71,6 +72,7 @@ export async function heartbeat(req: Request, env: Env, id: string) {
 	const data = await body(req);
 	const features = Array.isArray(data.capabilities) ? data.capabilities : [];
 	const web = features.includes("cloudflare-web-v1");
+	const sshHost = features.includes("cloudflare-ssh-v1") ? publicKey(data.ssh_host_key) : null;
 	const identify = features.includes("identify-v1");
 	const label =
 		typeof data.label === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}$/.test(data.label)
@@ -83,27 +85,31 @@ export async function heartbeat(req: Request, env: Env, id: string) {
 	const connection = data.connection_status as { active?: boolean; error?: unknown } | undefined;
 	const lease = data.remote_access_lease_id;
 	const active =
-		web && connection?.active === true && typeof lease === "string" && lease.length === 36
-			? lease
-			: null;
-	const device =
-		await env.DB.prepare(`UPDATE devices SET last_seen=?,web=?,active_id=?,fault=?,identify=?,label=?,host=?,network=?
+		connection?.active === true && typeof lease === "string" && lease.length === 36 ? lease : null;
+	const device = await env.DB.prepare(`UPDATE devices SET last_seen=?,web=?,ssh_host=?,
+    active_id=(SELECT l.id FROM leases l WHERE l.id=? AND l.device_id=devices.id AND l.phase='waiting'
+      AND ((l.kind='web' AND ?=1) OR (l.kind='ssh' AND l.ssh_key=? AND devices.ssh_pin=?))),
+    fault=?,identify=?,label=?,host=?,network=?
     WHERE id=? AND status='approved' AND runtime_hash=? RETURNING scope`)
-			.bind(
-				Date.now(),
-				Number(web),
-				active,
-				connection?.error ? 1 : 0,
-				Number(identify),
-				label,
-				host,
-				await networkHint(req, env),
-				id,
-				token,
-			)
-			.first<{ scope: string }>();
+		.bind(
+			Date.now(),
+			Number(web),
+			sshHost,
+			active,
+			Number(web),
+			publicKey(data.ssh_authorized_key),
+			sshHost,
+			connection?.error ? 1 : 0,
+			Number(identify),
+			label,
+			host,
+			await networkHint(req, env),
+			id,
+			token,
+		)
+		.first<{ scope: string }>();
 	check(device, 403, "Device is not approved");
-	const grant = web ? await grantFor(env, id, device.scope) : null;
+	const grant = await grantFor(env, id, device.scope);
 	const action = identify ? await lightGrant(env, device.scope, id, data.identify) : {};
 	return json({ commands: [], ...grant, ...action });
 }

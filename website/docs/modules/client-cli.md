@@ -20,7 +20,7 @@ polling loop, and manages Stary scripts. Installing it is covered in
 | `nixstasis register`              | Detects the device identity and registers it with the server (`register.go`).                                                                     |
 | `nixstasis pairing-code`          | Prints the pairing code for a pending Mini enrollment.                                                                                            |
 | `nixstasis button-pressed`        | Sends a physical button event from the local Mini handler.                                                                                        |
-| `nixstasis poll`                  | Runs Full telemetry, commands and FRP by default. Mini uses a separate heartbeat for web access and identification.                               |
+| `nixstasis poll`                  | Runs Full telemetry, commands and FRP by default. Mini uses a separate heartbeat for web, SSH and identification.                                 |
 | `nixstasis script install <path>` | Installs a Stary script.                                                                                                                          |
 | `nixstasis script list`           | Lists installed scripts.                                                                                                                          |
 | `nixstasis script remove <name>`  | Removes an installed script.                                                                                                                      |

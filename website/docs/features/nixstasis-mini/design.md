@@ -3,6 +3,7 @@
 ## Purpose
 
 A field technician can identify an unassigned device, check its label and reach its web UI through a browser.
+An authorized operator can also start an approved native SSH session.
 Keep the Nixstasis Linux agent and make Mini an explicit deployment choice. Full retains its Phoenix and FRP
 workflow. Mini uses a Worker, static assets, Access and D1. No shared wildcard key is needed for remote HTTPS.
 
@@ -31,8 +32,12 @@ The lifecycle must survive lost responses and partial creation. Remove DNS and d
 retiring the Access policy. Preserve an interrupted creation for a second reconciliation pass.
 
 Full integration can reuse the connector contract at the heartbeat authorization boundary in
-`packages/server/lib/nixstasis/monitoring.ex`. An SSH provider must preserve host verification and the existing
-temporary SSH key authorization and revocation protocol. Keep the device and web lease permissions separate.
+`packages/server/lib/nixstasis/monitoring.ex`. Mini SSH uses a separate, opt-in operator permission,
+a dedicated loopback daemon and the existing in-memory key authority. The technician helper creates a fresh
+key locally. An administrator pins the independently verified device host key. The device confirms the exact
+operator key before the Worker releases connection details. Web and SSH share one exclusive reservation per
+device. A missing grant withdraws authorization without depending on another command or a running queue.
+A host key change invalidates the reservation even if the original key reappears.
 
 ## Validation and documentation
 

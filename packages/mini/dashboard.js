@@ -5,12 +5,15 @@ const dialog = el("decision");
 const finder = el("finder");
 const detail = el("detail");
 const list = el("list");
+const sshInput = el("ssh-input");
+const sshLine = el("ssh-line");
 el("brand").src = logo;
 
 let model, poll, request, clock, decision, visitKey;
+let sshContext, sshFresh;
 let found = new Set();
 const tried = new Set();
-const pending = new Set();
+const pending = new Map();
 const completed = new Set();
 const rows = new Map();
 
@@ -97,7 +100,11 @@ function ask(action, d) {
 	const verify = action === "press";
 	const pairing = !label && !verify && d.pending;
 	const title = { approve: "Approve", reject: "Reject", revoke: "Revoke" }[action];
-	decision = { action, d };
+	// Keep only the identity and pairing state needed to recheck the dialog.
+	decision = {
+		action,
+		d: d && { id: d.id, mac: d.mac, name: name(d), pending: d.pending, pressedAt: d.pressedAt },
+	};
 	el("confirm-form").reset();
 	el("code").disabled = el("pair").hidden = !pairing;
 	el("label").disabled = el("label-field").hidden = !label;
@@ -177,8 +184,14 @@ el("confirm-form").onsubmit = (event) => {
 	void change(d, action === "approve" ? "approve" : "reject", input);
 };
 
+// Account for time spent fetching the list. A slow response must not extend
+// the device's last ready acknowledgment or the session's absolute expiry.
+function freshSession(s) {
+	return s?.state === "ready" && performance.now() < s.readyUntil && s.expires > now();
+}
+
 function readyUrl(session) {
-	if (session?.state !== "ready" || !(session.expires > now())) return;
+	if (session?.kind === "ssh" || !freshSession(session)) return;
 	try {
 		const url = new URL(session.url);
 		if (url.protocol === "https:" && !url.username && !url.password) return url.href;
@@ -187,17 +200,21 @@ function readyUrl(session) {
 	}
 }
 
-function accessStatus(d, url) {
+function accessStatus(d, url, action) {
 	const s = d.session;
 	if (!s) {
-		if (pending.has("access:" + d.id)) return "Requesting access…";
+		if (action === "pin-ssh") return "Pinning host key…";
+		if (action) return "Requesting access…";
 		if (!d.online || !d.web || d.pending) return "Unavailable";
 		return d.failed ? "Connection failed" : "";
 	}
-	if (s.state === "closing" || s.expires <= now()) return "Closing…";
+	if (action === "close" || s.state === "closing" || s.expires <= now()) return "Closing…";
 	if (s.state === "busy") return "In use by another operator";
-	if (s.state === "ready")
-		return url ? "Ends " + new Date(s.expires).toLocaleTimeString() : "Link unavailable";
+	if (freshSession(s)) {
+		const end = new Date(s.expires).toLocaleTimeString();
+		if (s.kind === "ssh") return "Ready · Ends " + end;
+		return url ? "Ends " + end : "Link unavailable";
+	}
 	if (d.failed) return "Connection failed";
 	return s.state === "creating" ? "Preparing access…" : "Waiting for device…";
 }
@@ -208,21 +225,156 @@ function updateAccess(root, d) {
 	const link = web.querySelector("a");
 	const open = web.querySelector('[data-action="open"]');
 	const close = web.querySelector('[data-action="close"]');
-	const busy = pending.has("access:" + d.id);
-	const status = accessStatus(d, url);
+	const action = pending.get("access:" + d.id);
+	const busy = !!action;
+	const ssh = d.session ? d.session.kind === "ssh" : action === "ssh" || action === "pin-ssh";
+	const status = accessStatus(d, url, action);
 	const available = d.online && d.web && !d.pending;
 	open.hidden = !!d.session || !available || busy;
 	link.hidden = !url;
 	if (url) link.href = url;
 	else link.removeAttribute("href");
-	close.hidden = !d.session?.id || d.session.state === "closing";
+	close.hidden = !d.session?.id || d.session.state === "closing" || (ssh && root !== detail);
 	close.disabled = busy;
 	const connection = web.querySelector(".connection");
-	connection.textContent = status;
+	if (root === detail) {
+		el("detail-title").textContent = ssh || d.ssh ? "Device access" : "Device web UI";
+		el("access-label").textContent = ssh ? "SSH access" : "Web access";
+	}
+	connection.textContent = ssh && root !== detail ? "SSH · " + status : status;
 	connection.hidden =
 		!status || (root !== detail && (!!url || (!available && !d.session && !busy)));
 	web.hidden = root !== detail && open.hidden && link.hidden && connection.hidden && close.hidden;
 }
+
+function sshAction(d) {
+	if (!d?.ssh || !d.online || d.pending || d.session || pending.has("access:" + d.id)) return;
+	if (d.ssh.changed || !d.ssh.pinned) return model.admin ? "pin-ssh" : undefined;
+	if (model.ssh) return "ssh";
+}
+
+function connectionLine(d) {
+	const s = d?.session;
+	if (
+		!sshFresh ||
+		!model.ssh ||
+		!d?.ssh?.pinned ||
+		d.ssh.changed ||
+		d.pending ||
+		s?.kind !== "ssh" ||
+		!s.id ||
+		!freshSession(s) ||
+		pending.has("access:" + d.id)
+	)
+		return "";
+	const line = s.sshConnection;
+	return typeof line === "string" && !/[\r\n\u2028\u2029]/.test(line) ? line : "";
+}
+
+function updateSsh(d) {
+	const line = connectionLine(d);
+	if (sshLine.value !== line) {
+		sshLine.value = line;
+		message("ssh-result");
+	}
+	el("ssh-ready").hidden = !line;
+
+	// Keep a draft through ordinary polls, never across devices, identities or key changes.
+	const action = sshAction(d);
+	const context =
+		action && JSON.stringify([visitKey, d.id, d.mac, d.ssh.fingerprint, d.ssh.changed, action]);
+	if (sshContext !== context) {
+		sshContext = context;
+		sshInput.value = "";
+		message("ssh-problem");
+	}
+	el("ssh-form").hidden = !action;
+	el("ssh").hidden = !sshFresh || !d?.ssh || d.pending || (!model.admin && !model.ssh);
+	if (el("ssh").hidden) return;
+
+	const { pinned, changed } = d.ssh;
+	el("host-key").classList.toggle("changed", changed);
+	el("host-key").textContent = changed
+		? "Host key changed"
+		: pinned
+			? "Host key pinned"
+			: "Host key not pinned";
+	const notes = [];
+	if (changed) notes.push("Verify why the host key changed before trusting a replacement.");
+	if (!pinned || changed) {
+		if (!model.admin) notes.push("Ask an admin to verify and pin the host key.");
+		else if (d.session) notes.push("End the current session before pinning.");
+		else if (!d.online) notes.push("The device must be online to pin its host key.");
+	} else if (!model.ssh) notes.push("Your account cannot request SSH access.");
+	else if (d.session?.kind === "web") notes.push("End web access before requesting SSH.");
+	else if (!d.session && !d.online) notes.push("SSH requires an online device.");
+	else if (
+		freshSession(d.session) &&
+		!line &&
+		d.session.expires > now() &&
+		!pending.has("access:" + d.id)
+	)
+		notes.push("SSH connection line unavailable.");
+	message("ssh-note", notes.join(" "));
+
+	if (!action) return;
+	const pin = action === "pin-ssh";
+	el("pin-guide").hidden = !pin;
+	el("key-guide").hidden = pin;
+	sshInput.setAttribute("aria-describedby", pin ? "pin-guide" : "key-guide");
+	el("ssh-label").textContent = pin ? "Verified host fingerprint" : "Helper public key";
+	sshInput.placeholder = pin ? "SHA256:…" : "ssh-ed25519 …";
+	el("ssh-submit").textContent = pin
+		? changed
+			? "Replace host key"
+			: "Pin host key"
+		: "Request SSH";
+}
+
+function selectedDevice() {
+	return model?.devices.find((d) => deviceHash(d) === location.hash);
+}
+
+sshInput.oninput = () => {
+	if (/private key|[\r\n\u2028\u2029]/i.test(sshInput.value)) {
+		sshInput.value = "";
+		message("ssh-problem", "Enter a single line. Never paste a private key.");
+	} else message("ssh-problem");
+};
+
+el("ssh-form").onsubmit = (event) => {
+	event.preventDefault();
+	const d = selectedDevice();
+	const action = sshAction(d);
+	if (!sshFresh || !action || d.id !== detail.dataset.id) return;
+	const value = sshInput.value;
+	if (action === "pin-ssh") {
+		if (!value.startsWith("SHA256:") || value !== d.ssh.fingerprint)
+			return message("ssh-problem", "Fingerprint mismatch. Verify it independently and try again.");
+		void change(d, action, { fingerprint: value });
+	} else {
+		// Match the Ed25519 wire header and 32-byte key, with no comment or extra lines.
+		if (!/^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-P][A-Za-z0-9+/]{42}$/.test(value)) {
+			sshInput.value = "";
+			return message("ssh-problem", "Paste only the helper's one-line ssh-ed25519 public key.");
+		}
+		void change(d, action, { publicKey: value });
+	}
+};
+
+el("ssh-copy").onclick = async () => {
+	const line = connectionLine(selectedDevice());
+	if (!line || line !== sshLine.value) return;
+	try {
+		await navigator.clipboard.writeText(line);
+		if (line === sshLine.value) message("ssh-result", "Copied.");
+	} catch {
+		if (line !== sshLine.value) return;
+		sshLine.focus();
+		sshLine.select();
+		message("ssh-result", "Line selected. Copy it manually.");
+	}
+};
 
 function lightStatus(d) {
 	if (active(d)) {
@@ -398,13 +550,14 @@ function showList(review, current, count) {
 function render() {
 	if (!model) return;
 	if (dialog.open) validDecision();
-	const selected = model.devices.find((d) => deviceHash(d) === location.hash);
+	const selected = selectedDevice();
 	const count = model.devices.filter((d) => found.has(d.id)).length;
 	const current = light();
 	finder.hidden = !!selected;
 	detail.hidden = !selected;
 	detail.querySelector(".review").hidden = !count;
 	el("filter-toggle").hidden = !!selected;
+	updateSsh(selected);
 	if (selected) showDetail(selected, current);
 	else showList(location.hash === "#review", current, count);
 }
@@ -413,9 +566,9 @@ async function change(d, action, input) {
 	const key =
 		action === "flash" || action === "stop"
 			? "light"
-			: (action === "open" || action === "close" ? "access:" : "admin:") + d.id;
+			: (["open", "close", "ssh", "pin-ssh"].includes(action) ? "access:" : "admin:") + d.id;
 	if (pending.has(key)) return;
-	pending.add(key);
+	pending.set(key, action);
 	message("error");
 	render();
 	try {
@@ -449,10 +602,12 @@ document.querySelector("main").addEventListener("click", (event) => {
 			else if (!light()) void change(d, "flash", {});
 			break;
 		case "open":
+			if (d.pending || !d.online || !d.web || d.session) return;
 			location.hash = deviceHash(d);
 			void change(d, "open", {});
 			break;
 		case "close":
+			if (!d.session?.id || d.session.state === "closing") return;
 			void change(d, "close", { lease: d.session.id });
 			break;
 		case "confirm":
@@ -471,6 +626,7 @@ document.querySelector("main").addEventListener("click", (event) => {
 async function refresh() {
 	clearTimeout(poll);
 	request?.abort();
+	const started = performance.now();
 	const controller = new AbortController();
 	request = controller;
 	try {
@@ -484,8 +640,12 @@ async function refresh() {
 		completed.clear();
 		loadVisit(data);
 		model = data;
+		sshFresh = !document.hidden;
 		clock = performance.now();
 		for (const d of model.devices) {
+			if (d.session?.state === "ready") {
+				d.session.readyUntil = started + Math.min(d.lastSeen + 30000, d.session.expires) - data.now;
+			}
 			if (active(d) && d.flash.state === "flashing") tried.add(d.id);
 		}
 		el("operator").textContent = [model.email, model.admin ? "Admin" : "Operator"].join(" · ");
@@ -496,6 +656,8 @@ async function refresh() {
 	} catch (error) {
 		if (controller.signal.aborted) return;
 		model = null;
+		sshFresh = false;
+		updateSsh();
 		dialog.close();
 		detail.hidden = finder.hidden = el("filter-toggle").hidden = true;
 		el("operator").textContent = el("avatar").textContent = el("scope").textContent = "";
@@ -536,6 +698,8 @@ window.addEventListener("hashchange", () => {
 document.addEventListener("visibilitychange", () => {
 	if (document.hidden) {
 		clearTimeout(poll);
+		sshFresh = false;
+		updateSsh(selectedDevice());
 		return;
 	}
 	render();
@@ -548,7 +712,7 @@ setInterval(() => {
 		if (
 			(d.flash && d.flash.state !== "failed" && !active(d)) ||
 			(d.pressedAt != null && model.now - d.pressedAt < 60000 && !pressed(d)) ||
-			(d.session?.state === "ready" && d.session.expires <= now())
+			(d.session?.state === "ready" && !freshSession(d.session))
 		) {
 			render();
 			return;

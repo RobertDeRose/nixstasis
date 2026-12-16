@@ -87,4 +87,19 @@ fi
 [ "$(file_mode "$DROPIN")" = 644 ] ||
   fail "sshd drop-in must be mode 0644 in source tree"
 
+MINI_CONFIG="$CLIENT_DIR/build/root-dir/etc/ssh/nixstasis-mini-sshd.conf"
+MINI_HELPER="$CLIENT_DIR/build/root-dir/usr/libexec/nixstasis/mini-ssh-authorized-keys"
+require_literal "$DOCKERFILE" 'COPY build/root-dir/etc/ssh/nixstasis-mini-sshd.conf /etc/ssh/nixstasis-mini-sshd.conf'
+require_literal "$DOCKERFILE" '/usr/libexec/nixstasis/mini-ssh-authorized-keys'
+require_literal "$DOCKERFILE" 'COPY build/root-dir/lib/systemd/system/ /lib/systemd/system/'
+require_literal "$MINI_CONFIG" 'ListenAddress 127.0.0.1:2222'
+require_literal "$MINI_CONFIG" 'AllowUsers nixstasis-support'
+require_literal "$MINI_CONFIG" 'AuthorizedKeysFile none'
+require_literal "$MINI_CONFIG" 'AuthorizedKeysCommand /usr/libexec/nixstasis/mini-ssh-authorized-keys %u %t %k'
+require_literal "$MINI_HELPER" 'NIXSTASIS_SSH_AUTHORITY_SOCKET=/run/nixstasis/mini-ssh-authority.sock'
+[ "$(file_mode "$MINI_HELPER")" = 755 ] || fail "Mini helper must be executable"
+if grep -Fq 'nixstasis-mini-sshd.service' "$POSTINSTALL"; then
+  fail "Mini SSH must require explicit activation"
+fi
+
 echo "native packaging contract passed"

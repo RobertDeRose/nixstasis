@@ -22,15 +22,25 @@ export type Device = {
 	runtime_hash: string | null;
 	last_seen: number;
 	web: number;
+	ssh_host: string | null;
+	ssh_pin: string | null;
 	active_id: string | null;
 	fault: number;
 };
 
-export type Operator = { email: string; subject: string; scope: string; admin: boolean };
+export type Operator = {
+	email: string;
+	subject: string;
+	scope: string;
+	admin: boolean;
+	ssh: boolean;
+};
 
 export type Lease = {
 	id: string;
 	device_id: string;
+	kind: "web" | "ssh";
+	ssh_key: string | null;
 	email: string;
 	subject: string;
 	hostname: string;

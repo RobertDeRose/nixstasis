@@ -9,6 +9,7 @@ built, tested, and released on their own.
 |---------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------|
 | `packages/server`                                 | The server, written in Elixir with Phoenix.                                                                                  |
 | `packages/client`                                 | The client that runs on each device, written in Go.                                                                          |
+| `packages/mini`                                   | The optional Cloudflare Worker, D1 schema and technician dashboard.                                                          |
 | `packages/caddy`                                  | The Caddy image with the AuthCrunch plugin.                                                                                  |
 | `packages/frp`                                    | The FRPS image, the pinned FRP download script, and the FRPS config renderer.                                                |
 | `packages/shared/e2e_log_viewer`                  | The E2E log viewer shared by the static report export and LiveDashboard.                                                     |

@@ -48,6 +48,19 @@ for root in . packages/client packages/server; do
 done
 '''
 
+[tasks."mini:install"]
+description = "Install the Mini Worker dependencies from the npm lockfile"
+dir = "packages/mini"
+sources = ["package-lock.json", "package.json"]
+outputs = ["node_modules/.package-lock.json"]
+run = "npm ci --no-fund --no-audit"
+
+[tasks."mini:check"]
+description = "Validate the Mini Worker and dashboard locally"
+depends = ["mini:install"]
+dir = "packages/mini"
+run = "npm run check && npm test && npm run build"
+
 [tasks."docs:install"]
 description = "Install the documentation site dependencies from the npm lockfile"
 dir = "website"

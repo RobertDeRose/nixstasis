@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width,initial-scale=1" />
+		<meta name="referrer" content="same-origin" />
+		<title>Devices · Nixstasis Mini</title>
+		<link rel="stylesheet" href="./dashboard.css" />
+		<script type="module" src="./dashboard.js"></script>
+	</head>
+	<body>
+		<header>
+			<div class="shell">
+				<div class="top between">
+					<a class="brand flex" href="#devices"
+						><img id="brand" alt="" width="32" height="34" />Nixstasis <span>Mini</span></a
+					>
+					<div class="account flex">
+						<span id="operator"></span><span id="avatar" aria-hidden="true"></span>
+					</div>
+				</div>
+				<nav class="between" aria-label="Dashboard">
+					<a href="#devices" class="tab" aria-current="page">Devices</a>
+					<div class="flex">
+						<span id="scope"></span>
+						<button
+							id="filter-toggle"
+							class="link"
+							aria-expanded="false"
+							aria-controls="filters"
+							hidden
+						>
+							<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+								<circle cx="10" cy="10" r="7" />
+								<path d="m15 15 6 6" /></svg
+							>Filter
+						</button>
+						<button id="refresh" class="link" aria-label="Refresh devices" title="Refresh devices">
+							<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+								<path d="M21 6v5h-5M3 18v-5h5M5 8a8 8 0 0 1 14-1l2 4M3 13l2 4a8 8 0 0 0 14-1" />
+							</svg>
+						</button>
+					</div>
+				</nav>
+			</div>
+		</header>
+		<main class="shell">
+			<p role="alert" id="error" hidden></p>
+			<p id="loading" role="status">Checking your access…</p>
+			<section id="finder" hidden>
+				<a class="back" href="#devices" hidden>← Back to devices</a>
+				<div class="heading between">
+					<div>
+						<h1 tabindex="-1">Find a device</h1>
+						<p></p>
+					</div>
+					<div class="tools flex">
+						<button class="link" id="check">
+							<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+								<path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M7 8v8m3-8v8m4-8v8m3-8v8" /></svg
+							>Check label
+						</button>
+						<a href="#review" id="review" class="button" hidden></a>
+					</div>
+				</div>
+				<form id="filters" role="search" class="flex" hidden>
+					<input
+						type="search"
+						id="search"
+						aria-label="Find a device"
+						placeholder="Name, host, label or MAC"
+					/>
+					<select id="filter" aria-label="Device status">
+						<option value="all">All devices</option>
+						<option value="online">Online</option>
+						<option value="pending">Pending</option>
+						<option value="sessions">Sessions</option>
+					</select>
+					<button type="reset" class="link">Clear</button>
+				</form>
+				<div class="card">
+					<div class="list-head between">
+						<strong id="count"></strong><small id="light-info"></small>
+					</div>
+					<ul id="list" aria-label="Devices"></ul>
+					<p id="empty" hidden></p>
+				</div>
+				<details id="help">
+					<summary>
+						<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+							<path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 11v5m0-9h.01" /></svg
+						>How are devices matched?
+					</summary>
+					<p>
+						A shared public IP is a clue. Devices in different locations can share one. Press the
+						device button to bring it to the top for one minute, then confirm its ID or check its
+						label.
+					</p>
+					<p>
+						Choose the device name for details. Open device UI requests temporary access. When the
+						connection is ready, follow the web UI link.
+					</p>
+					<p>
+						Only devices you confirm are saved for this visit in this tab. Confirming a device does
+						not approve pairing.
+					</p>
+				</details>
+			</section>
+			<section id="detail" hidden>
+				<div class="between">
+					<a class="back" href="#devices">← Back to devices</a
+					><a href="#review" class="review" hidden>Review visit</a>
+				</div>
+				<article class="card">
+					<div class="web-top between">
+						<strong class="flex"
+							><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+								<rect x="2" y="4" width="20" height="16" rx="2" />
+								<path d="M2 12h20M6 8h3m-3 8h3m8 0h.01M17 8h.01" /></svg
+							>Device web UI</strong
+						>
+						<span class="host"></span>
+					</div>
+					<div class="hero">
+						<div class="illustration"></div>
+						<div>
+							<h1 tabindex="-1"></h1>
+							<p class="hint"></p>
+							<div class="actions flex"></div>
+							<div class="state"></div>
+						</div>
+					</div>
+					<dl>
+						<div>
+							<dt>Status</dt>
+							<dd class="status"></dd>
+						</div>
+						<div>
+							<dt>Web access</dt>
+							<dd class="access"></dd>
+						</div>
+						<div>
+							<dt>Last check-in</dt>
+							<dd class="seen"></dd>
+						</div>
+						<div>
+							<dt>Device name</dt>
+							<dd class="name"></dd>
+						</div>
+						<div>
+							<dt>MAC address</dt>
+							<dd class="mac"></dd>
+						</div>
+						<div class="network">
+							<dt>Network</dt>
+							<dd>Shared public IP</dd>
+						</div>
+					</dl>
+				</article>
+				<div class="tools flex">
+					<button class="link" data-action="label">Check label</button>
+					<button class="link danger" data-action="revoke">Revoke device</button>
+				</div>
+			</section>
+			<div id="live" role="status" class="visually-hidden"></div>
+		</main>
+
+		<template id="row">
+			<li>
+				<div class="identity flex">
+					<div>
+						<h2><a class="name"></a></h2>
+						<p class="host"></p>
+						<div class="state"></div>
+					</div>
+				</div>
+				<div class="matches"><span></span><small></small></div>
+				<div class="actions flex"></div>
+			</li>
+		</template>
+
+		<template id="controls">
+			<button class="flash primary" data-action="flash">
+				<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+					<path
+						d="M9 18h6M10 21h4M8.5 15.2c0-2.4-3-3.1-3-6.7a6.5 6.5 0 1 1 13 0c0 3.6-3 4.3-3 6.7m-4-3.2V9.7m-1.7-1.4L12 10l2.2-1.7"
+					/>
+				</svg>
+				<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z" /></svg>
+				<span>Flash light</span>
+			</button>
+			<div class="web flex">
+				<button data-action="open">
+					Open device UI<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+						<path
+							d="M14 4h6v6m0-6L10 14M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"
+						/>
+					</svg>
+				</button>
+				<a class="button primary" target="_blank" rel="noopener noreferrer" hidden>Open web UI ↗</a>
+				<span class="connection"></span>
+				<button class="link" data-action="close">Stop access</button>
+			</div>
+			<button class="danger" data-action="reject">Reject</button>
+			<button class="primary" data-action="approve">Approve</button>
+			<button class="link confirm" data-action="confirm"></button>
+		</template>
+
+		<template id="lamp">
+			<svg class="lamp" viewBox="0 0 82 60" aria-hidden="true">
+				<ellipse cx="40" cy="52" rx="32" ry="4" fill="#1c3f5810" />
+				<path
+					d="M7 21 17 12h52q5 0 5 5v22q0 3-3 5l-9 6H11q-5 0-5-5V26q0-3 1-5"
+					fill="#839bb0"
+					stroke="#4b687d"
+					stroke-width="1.3"
+				/>
+				<path d="M8 22 17 13h53l-9 9Z" fill="#e4edf3" />
+				<path d="m63 25 9-8v22l-9 7Z" fill="#72899b" />
+				<path stroke="#4c667a" stroke-width="1.4" d="m66 28 4-4m-4 8 4-4m-4 8 4-4m-4 8 4-4" />
+				<rect
+					x="6"
+					y="21"
+					width="57"
+					height="29"
+					rx="5"
+					fill="#f8fbfd"
+					stroke="#537188"
+					stroke-width="1.45"
+				/>
+				<rect x="10" y="25" width="49" height="7" rx="2" fill="#31516b" />
+				<rect class="lens" x="12" y="26.5" width="45" height="4" rx="1.7" />
+				<rect x="12" y="39" width="15" height="4" rx="1.3" fill="#9db2c1" />
+				<path d="M30 41h6" stroke="#9db2c1" stroke-width="3" />
+				<circle class="led" cx="53" cy="41" r="2.7" />
+				<path
+					class="beams"
+					stroke="#cc8300"
+					fill="none"
+					stroke-width="2.9"
+					stroke-linecap="round"
+					d="m29 11-4-6m16 5V2m11 9 5-6"
+				/>
+			</svg>
+		</template>
+
+		<dialog id="decision" aria-labelledby="title" aria-describedby="details">
+			<form id="confirm-form">
+				<h2 id="title"></h2>
+				<p id="details"></p>
+				<label id="pair"
+					>Device pairing code<input
+						id="code"
+						placeholder="12 hexadecimal digits"
+						autocomplete="off"
+						pattern="[a-fA-F0-9]{12}"
+						maxlength="12"
+						required
+				/></label>
+				<label id="label-field"
+					>Device label or MAC address<input id="label" autocomplete="off" maxlength="128" required
+				/></label>
+				<p id="problem" role="alert"></p>
+				<div class="flex">
+					<button type="button" id="cancel">Cancel</button>
+					<button type="submit" id="confirm" class="primary"></button>
+				</div>
+			</form>
+		</dialog>
+	</body>
+</html>

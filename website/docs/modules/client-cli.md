@@ -18,7 +18,9 @@ polling loop, and manages Stary scripts. Installing it is covered in
 | Command                           | Purpose                                                                                                                                           |
 |-----------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
 | `nixstasis register`              | Detects the device identity and registers it with the server (`register.go`).                                                                     |
-| `nixstasis poll`                  | Runs the heartbeat loop: sends telemetry, runs server commands, reports results, and starts or stops FRP tunnels (`poll.go`).                     |
+| `nixstasis pairing-code`          | Prints the pairing code for a pending Mini enrollment.                                                                                            |
+| `nixstasis button-pressed`        | Sends a physical button event from the local Mini handler.                                                                                        |
+| `nixstasis poll`                  | Runs Full telemetry, commands and FRP by default. Mini uses a separate heartbeat for web access and identification.                               |
 | `nixstasis script install <path>` | Installs a Stary script in the invoking user's `$HOME/.config/nixstasis/scripts`.                                                                 |
 | `nixstasis script list`           | Lists installed scripts.                                                                                                                          |
 | `nixstasis script remove <name>`  | Removes an installed script.                                                                                                                      |

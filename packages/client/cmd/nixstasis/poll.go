@@ -20,6 +20,7 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/inventory"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/mini"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/sshauth"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
@@ -63,6 +64,15 @@ func runPoll(cfg *config.Config) error {
 	uuid := credentials.UUID
 	slog.Info("Device identity loaded", "uuid", uuid)
 
+	client, err := transport.NewClient(cfg.API)
+	if err != nil {
+		return err
+	}
+	client.SetAPIKey(credentials.Token)
+	if cfg.Mini.Enabled {
+		return mini.Run(ctx, cfg.Mini, pollInterval(cfg), client, uuid)
+	}
+
 	// 2. Resolve the identity MAC once so heartbeats keep reporting the registered MAC.
 	mac, err := resolvePollMAC(ctx, cfg, store, credentials)
 	if err != nil {
@@ -70,11 +80,6 @@ func runPoll(cfg *config.Config) error {
 	}
 
 	// 3. Setup Components
-	client, err := transport.NewClient(cfg.API)
-	if err != nil {
-		return err
-	}
-	client.SetAPIKey(credentials.Token)
 	policyStore := commandpolicy.NewStore(config.CommandPolicyPath())
 	execCommandAllowlist, commandPolicyVersion, commandPolicyRevision := initialCommandPolicy(cfg, policyStore)
 	runtimeCfg := script.RuntimeConfig{
@@ -232,7 +237,7 @@ type scriptRunner interface {
 type frpController interface {
 	Start(configPath string, frpConfig config.FRPConfig) error
 	Stop() error
-	GetStatus() frp.ConnectionStatus
+	GetStatus() telemetry.ConnectionStatus
 }
 
 type pollState struct {

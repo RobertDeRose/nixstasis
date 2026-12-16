@@ -1,0 +1,194 @@
+import { provision, retire } from "../broker.mjs";
+import { scopeFor } from "./auth";
+import { audit, check, encode, Problem, type Lease, type Operator } from "./common";
+
+const minute = 60_000;
+const lifetime = 10 * minute;
+const lock = 2 * minute;
+
+// Derive the same single-tunnel credential on retries without storing it in D1.
+async function tunnelSecret(env: Env, id: string) {
+	check(/^[0-9a-f]{64}$/.test(env.TUNNEL_SEED), 503, "Tunnel seed missing");
+	const key = await crypto.subtle.importKey(
+		"raw",
+		encode(env.TUNNEL_SEED),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	const signature = await crypto.subtle.sign("HMAC", key, encode("mini:tunnel:v1:" + id));
+	return btoa(String.fromCharCode(...new Uint8Array(signature)));
+}
+
+function resourceLease(row: Lease) {
+	return {
+		id: row.id,
+		email: row.email,
+		hostname: row.hostname,
+		resources: JSON.parse(row.resources),
+	};
+}
+
+export async function grantFor(env: Env, device: string, scope: string) {
+	const row = await env.DB.prepare(`SELECT l.* FROM leases l JOIN devices d ON l.device_id=d.id
+    WHERE d.id=? AND d.status='approved' AND l.phase='waiting' AND l.expires>?`)
+		.bind(device, Date.now())
+		.first<Lease>();
+	if (!row) return null;
+	if (scopeFor(env, row.email)?.scope !== scope) {
+		await withdraw(env, row);
+		return null;
+	}
+	return {
+		remote_access_provider: "cloudflare",
+		remote_access_lease_id: row.id,
+		remote_access_expires_at_ms: row.expires,
+		remote_access_profile: { name: "web", version: 1 },
+		cloudflare: {
+			account_id: env.CF_ACCOUNT_ID,
+			tunnel_id: row.tunnel_id,
+			tunnel_secret: await tunnelSecret(env, row.id),
+			hostname: row.hostname,
+			team_name: env.ACCESS_TEAM,
+			aud: row.aud,
+		},
+	};
+}
+
+export async function open(env: Env, user: Operator, device: string) {
+	const db = env.DB;
+	const now = Date.now();
+	const id = crypto.randomUUID();
+	check(
+		/^(?:[a-z0-9][a-z0-9-]{0,61}\.)+[a-z]{2,63}$/.test(env.TUNNEL_ZONE),
+		503,
+		"Tunnel zone missing",
+	);
+	const secret = await tunnelSecret(env, id);
+	const hostname = "web-" + id + "." + env.TUNNEL_ZONE;
+	const [result] = await db.batch([
+		db
+			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck)
+      SELECT ?,id,?,?,?,'creating',?,?,1 FROM devices WHERE id=? AND scope=? AND status='approved' AND web=1 AND last_seen>=?
+      ON CONFLICT(device_id) DO NOTHING`)
+			.bind(
+				id,
+				user.email,
+				user.subject,
+				hostname,
+				now + lifetime,
+				now + lock,
+				device,
+				user.scope,
+				now - 6 * minute,
+			),
+		audit(db, device, user.subject, "requested", id),
+	]);
+	check(result.meta.changes === 1, 409, "Device unavailable or already in use");
+	try {
+		const lease = { id, email: user.email, hostname, resources: {} };
+		const grant = await provision(env, lease, secret, async (resources: unknown) => {
+			const updated = await db
+				.prepare(`UPDATE leases SET resources=? WHERE id=? AND phase='creating'
+        AND busy_until>? AND EXISTS(SELECT 1 FROM devices WHERE id=device_id AND status='approved')`)
+				.bind(JSON.stringify(resources), id, Date.now())
+				.run();
+			check(updated.meta.changes === 1, 409, "Session cancelled");
+		});
+		const [updated] = await db.batch([
+			db
+				.prepare(`UPDATE leases SET phase='waiting',busy_until=0,recheck=0,tunnel_id=?,aud=?
+      WHERE id=? AND phase='creating' AND busy_until>? AND EXISTS(SELECT 1 FROM devices WHERE id=device_id AND status='approved')`)
+				.bind(grant.tunnel_id, grant.aud, id, Date.now()),
+			audit(db, device, user.subject, "provisioned", id),
+		]);
+		check(updated.meta.changes === 1, 409, "Session cancelled");
+	} catch {
+		await db.batch([
+			db
+				.prepare(
+					"UPDATE leases SET phase='closing',busy_until=0 WHERE id=? AND busy_until=? AND phase IN ('creating','closing')",
+				)
+				.bind(id, now + lock),
+			audit(db, device, user.subject, "failed", id),
+		]);
+		await cleanup(env, id);
+		throw new Problem(502, "Unable to open the session");
+	}
+}
+
+// Keep history separate from the active row. A failed cleanup holds the device
+// reservation until a scheduled retry finishes. No second tunnel can overlap.
+async function cleanup(env: Env, id: string) {
+	const now = Date.now();
+	const row = await env.DB.prepare(`UPDATE leases SET busy_until=? WHERE id=? AND phase='closing'
+    AND busy_until<=? RETURNING *`)
+		.bind(now + lock, id, now)
+		.first<Lease>();
+	if (!row) return;
+	try {
+		await retire(env, resourceLease(row));
+		// After a failed or interrupted creation, a delayed provider write may
+		// arrive after the first lookup. Keep the reservation for a second pass.
+		if (row.recheck) {
+			await env.DB.prepare("UPDATE leases SET recheck=0 WHERE id=? AND busy_until=?")
+				.bind(id, now + lock)
+				.run();
+			return;
+		}
+		await env.DB.batch([
+			env.DB.prepare("DELETE FROM leases WHERE id=? AND phase='closing' AND busy_until=?").bind(
+				id,
+				now + lock,
+			),
+			audit(env.DB, row.device_id, "system", "closed", id),
+		]);
+	} catch {
+		console.error("Mini session cleanup scheduled for retry", id);
+	}
+}
+
+export async function close(env: Env, user: Operator, device: string, id: string) {
+	const db = env.DB;
+	const [result] = await db.batch([
+		db
+			.prepare(`UPDATE leases SET phase='closing' WHERE id=? AND device_id=?
+      AND (subject=? OR ?=1) AND phase!='closing'
+      AND EXISTS(SELECT 1 FROM devices WHERE id=? AND scope=?)`)
+			.bind(id, device, user.subject, Number(user.admin), device, user.scope),
+		audit(db, device, user.subject, "stopped", id),
+	]);
+	check(result.meta.changes === 1, 409, "No matching session");
+	await cleanup(env, id);
+}
+
+async function withdraw(env: Env, row: Lease) {
+	await env.DB.batch([
+		env.DB.prepare(
+			"UPDATE leases SET phase='closing' WHERE id=? AND phase=? AND busy_until<=?",
+		).bind(row.id, row.phase, Date.now()),
+		audit(env.DB, row.device_id, "system", "withdrawn", row.id),
+	]);
+}
+
+export async function sweep(env: Env) {
+	const now = Date.now();
+	const db = env.DB;
+	await db
+		.prepare("DELETE FROM presses WHERE at<?")
+		.bind(now - 86400000)
+		.run();
+	// Filter before limiting. Sort retries behind leases awaiting a first pass.
+	const { results } = await db
+		.prepare(`SELECT l.* FROM leases l JOIN devices d ON d.id=l.device_id
+  WHERE l.busy_until<=? AND (l.phase!='waiting' OR l.expires<=? OR d.status!='approved' OR
+    NOT EXISTS (SELECT 1 FROM json_each(?) AS allowed
+    WHERE allowed.key=l.email AND json_extract(allowed.value,'$.scope')=d.scope))
+  ORDER BY l.busy_until,l.expires LIMIT 2`)
+		.bind(now, now, env.OPERATORS)
+		.all<Lease>();
+	for (const row of results) {
+		if (row.phase !== "closing") await withdraw(env, row);
+		await cleanup(env, row.id);
+	}
+}

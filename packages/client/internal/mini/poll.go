@@ -1,0 +1,230 @@
+package mini
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json/v2"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
+)
+
+const (
+	activeInterval = 10 * time.Second
+	maxLoss        = 30 * time.Second
+)
+
+type connector struct {
+	done  <-chan struct{}
+	ready func(context.Context) bool
+}
+
+type heartbeatClient interface {
+	MiniHeartbeat(context.Context, string, transport.MiniReport) (transport.MiniResponse, error)
+}
+
+type session struct {
+	light indicator
+	cfg   config.MiniConfig
+	start func(context.Context, config.MiniConfig, transport.CloudflareGrant) (*connector, error)
+
+	leaseID  string
+	expires  int64
+	failure  string
+	current  [sha256.Size]byte
+	process  *connector
+	cancel   context.CancelFunc
+	watchdog *time.Timer
+}
+
+// Run polls only the Mini API. Connector lifetime is independent of any
+// individual request, including a stalled heartbeat or readiness probe.
+func Run(ctx context.Context, cfg config.MiniConfig, idle time.Duration, client *transport.Client, id string) error {
+	if err := validateLocal(cfg); err != nil {
+		return err
+	}
+	s := session{cfg: cfg, start: startConnector, light: indicator{run: identifyHelper(cfg.IdentifyPath)}}
+	s.poll(ctx, idle, client, id)
+	return nil
+}
+
+func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeatClient, id string) {
+	defer s.stop()
+	defer s.light.stop(ctx)
+
+	for ctx.Err() == nil {
+		before, ack := s.leaseID, s.light.ack
+		s.heartbeat(ctx, client, id)
+		// Bound immediate follow-ups to one per cycle. While flashing the
+		// regular fast poll also probes readiness without a five-second wait.
+		newLease := s.leaseID != "" && s.leaseID != before
+		if newLease || s.light.ack != ack && s.light.pending {
+			if newLease && s.light.timer == nil && !s.light.pending {
+				s.awaitReady(ctx)
+			}
+			s.heartbeat(ctx, client, id)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case err := <-s.light.done:
+			s.light.finish(err)
+		case <-time.After(s.delay(idle)):
+		}
+	}
+}
+
+func (s *session) delay(idle time.Duration) time.Duration {
+	if s.light.timer != nil || s.light.pending {
+		return time.Second
+	}
+	delay := min(max(idle, time.Second), 5*time.Minute)
+	// Identification requests expire after 90 seconds. Leave time for retries.
+	if s.light.run != nil {
+		delay = min(delay, 30*time.Second)
+	}
+	if s.leaseID != "" || s.failure != "" {
+		return min(delay, activeInterval)
+	}
+	return delay
+}
+
+func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id string) {
+	status := s.status(ctx)
+	if s.light.timer != nil && !time.Now().Before(s.light.deadline) {
+		s.light.stop(ctx)
+	}
+	requested := time.Now()
+	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	response, err := client.MiniHeartbeat(requestCtx, id, transport.MiniReport{
+		Status: status, LeaseID: s.leaseID, Label: s.cfg.Label, Host: s.cfg.Host,
+		IdentifyCapable: s.light.run != nil, Identify: s.light.ack,
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		slog.Warn("Mini heartbeat failed", "error", err)
+		if errors.Is(err, transport.ErrMiniUnavailable) {
+			// Leave the previous watchdogs armed without renewing them.
+			return
+		}
+		s.stop()
+		s.light.stop(ctx)
+		s.failure = "heartbeat failed"
+		return
+	}
+	s.apply(ctx, response.MiniGrant, requested)
+	s.light.pending = false
+	s.light.apply(ctx, response.Identify, requested)
+}
+
+func (s *session) apply(ctx context.Context, grant transport.MiniGrant, requested time.Time) {
+	s.failure = ""
+	if grant == (transport.MiniGrant{}) {
+		s.stop()
+		s.leaseID, s.expires = "", 0
+		return
+	}
+
+	if !validGrant(s.cfg, grant) || time.Since(requested) >= maxLoss {
+		s.stop()
+		s.failure = "invalid web grant"
+		return
+	}
+
+	// A retry can shorten an existing lease, never move its deadline out.
+	sameLease := grant.LeaseID == s.leaseID
+	if sameLease {
+		grant.ExpiresAtMS = min(grant.ExpiresAtMS, s.expires)
+	}
+	s.leaseID, s.expires = grant.LeaseID, grant.ExpiresAtMS
+	deadline := time.UnixMilli(s.expires)
+	// Compare all route and credential fields without retaining the secret.
+	data, err := json.Marshal(grant.Cloudflare)
+	if err != nil || !deadline.After(time.Now()) {
+		s.stop()
+		s.failure = "invalid or expired web grant"
+		return
+	}
+	digest := sha256.Sum256(data)
+	// Measure loss from dispatch, so time waiting on the API cannot buy time.
+	cutoff := requested.Add(maxLoss)
+	if sameLease && digest == s.current && s.running() && s.watchdog.Stop() {
+		s.watchdog.Reset(min(time.Until(deadline), time.Until(cutoff)))
+		return
+	}
+
+	s.stop()
+	if !time.Now().Before(cutoff) {
+		s.failure = "stale web grant"
+		return
+	}
+	runCtx, cancel := context.WithDeadline(ctx, deadline)
+	s.watchdog = time.AfterFunc(time.Until(cutoff), cancel)
+	s.cancel = cancel
+	process, err := s.start(runCtx, s.cfg, grant.Cloudflare)
+	if err != nil {
+		s.stop()
+		s.failure = "cloudflared start failed"
+		slog.Warn(s.failure)
+		return
+	}
+	s.process, s.current = process, digest
+}
+
+func (s *session) running() bool {
+	if s.process == nil {
+		return false
+	}
+	select {
+	case <-s.process.done:
+		return false
+	default:
+		return true
+	}
+}
+
+func (s *session) status(ctx context.Context) telemetry.ConnectionStatus {
+	switch {
+	case s.process == nil:
+		return telemetry.ConnectionStatus{Error: s.failure}
+	case !s.running():
+		return telemetry.ConnectionStatus{Error: "cloudflared stopped"}
+	case !s.process.ready(ctx) || !s.running() || s.expires <= time.Now().UnixMilli():
+		return telemetry.ConnectionStatus{Error: "cloudflared not ready"}
+	default:
+		return telemetry.ConnectionStatus{Active: true}
+	}
+}
+
+func (s *session) awaitReady(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for s.running() && !s.process.ready(ctx) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.process.done:
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+func (s *session) stop() {
+	if s.cancel != nil {
+		s.watchdog.Stop()
+		s.cancel()
+		if s.process != nil {
+			<-s.process.done
+		}
+	}
+	s.process, s.cancel, s.watchdog = nil, nil, nil
+	s.current = [sha256.Size]byte{}
+}

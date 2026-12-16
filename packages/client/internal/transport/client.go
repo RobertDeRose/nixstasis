@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
@@ -261,11 +260,11 @@ func (c *Client) RegisterDeviceCredentials(
 
 // PollRequest represents the body of the poll request.
 type PollRequest struct {
-	PauseCommands    bool                      `json:"pause_commands,omitzero"`
-	Telemetry        telemetry.Payload         `json:"telemetry"`
-	ConnectionStatus frp.ConnectionStatus      `json:"connection_status"`
-	CommandInventory *CommandInventoryEvidence `json:"command_inventory,omitempty"`
-	SSHHostKey       string                    `json:"ssh_host_key,omitempty"`
+	PauseCommands    bool                       `json:"pause_commands,omitzero"`
+	Telemetry        telemetry.Payload          `json:"telemetry"`
+	ConnectionStatus telemetry.ConnectionStatus `json:"connection_status"`
+	CommandInventory *CommandInventoryEvidence  `json:"command_inventory,omitempty"`
+	SSHHostKey       string                     `json:"ssh_host_key,omitempty"`
 }
 
 // CommandStatus represents the outcome of a server-issued command.

@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
@@ -252,10 +251,10 @@ func (c *Client) RegisterDeviceCredentials(
 
 // PollRequest represents the body of the poll request.
 type PollRequest struct {
-	Telemetry        telemetry.Payload         `json:"telemetry"`
-	ConnectionStatus frp.ConnectionStatus      `json:"connection_status"`
-	CommandInventory *CommandInventoryEvidence `json:"command_inventory,omitempty"`
-	SSHHostKey       string                    `json:"ssh_host_key,omitempty"`
+	Telemetry        telemetry.Payload          `json:"telemetry"`
+	ConnectionStatus telemetry.ConnectionStatus `json:"connection_status"`
+	CommandInventory *CommandInventoryEvidence  `json:"command_inventory,omitempty"`
+	SSHHostKey       string                     `json:"ssh_host_key,omitempty"`
 	// SchemaURLs to be added in Refinement
 }
 
@@ -342,22 +341,22 @@ type CommandEvidence struct {
 }
 
 // Poll sends the collected telemetry payload to the Nixstasis API.
-func (c *Client) Poll(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus) (*PollResponse, error) {
-	return c.PollWithInventoryAndHostKey(ctx, uuid, payload, frpStatus, nil, "")
+func (c *Client) Poll(ctx context.Context, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus) (*PollResponse, error) {
+	return c.PollWithInventoryAndHostKey(ctx, uuid, payload, status, nil, "")
 }
 
 // PollWithInventory sends telemetry and optional untrusted command inventory evidence to the heartbeat endpoint.
-func (c *Client) PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *CommandInventoryEvidence) (*PollResponse, error) {
-	return c.PollWithInventoryAndHostKey(ctx, uuid, payload, frpStatus, inventory, "")
+func (c *Client) PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus, inventory *CommandInventoryEvidence) (*PollResponse, error) {
+	return c.PollWithInventoryAndHostKey(ctx, uuid, payload, status, inventory, "")
 }
 
 // PollWithInventoryAndHostKey sends telemetry, inventory evidence, and the local sshd host public key.
-func (c *Client) PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *CommandInventoryEvidence, sshHostKey string) (*PollResponse, error) {
+func (c *Client) PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus, inventory *CommandInventoryEvidence, sshHostKey string) (*PollResponse, error) {
 	endpoint := c.baseURL + fmt.Sprintf("/api/v1/devices/%s/heartbeat", uuid)
 
 	reqBody := PollRequest{
 		Telemetry:        payload,
-		ConnectionStatus: frpStatus,
+		ConnectionStatus: status,
 		CommandInventory: inventory,
 		SSHHostKey:       sshHostKey,
 	}

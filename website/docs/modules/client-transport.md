@@ -15,12 +15,17 @@ exception, no redirects, and capped response sizes.
 |------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
 | `RegisterDeviceCredentials`                                | `POST /api/v1/devices/register`                                                                    |
 | `PollWithInventoryAndHostKey`, `PollWithInventory`, `Poll` | `POST /api/v1/devices/{id}/heartbeat`                                                              |
+| `MiniHeartbeat`                                            | `POST /api/v1/devices/{id}/heartbeat`                                                              |
+| `ButtonPressed`                                            | `POST /api/v1/devices/{id}/button`                                                                 |
 | `SendCommandResults`                                       | `POST /api/v1/devices/{id}/command_results`                                                        |
 | `FetchCommandPayload`                                      | `GET /api/v1/devices/{id}/command_payloads/{ref}`; `ValidatePayloadRef` checks the reference first |
 
-`SetAPIKey` installs the runtime token, sent as `Authorization: Bearer`. The poll loop uses
+`SetAPIKey` installs the runtime token, sent as `Authorization: Bearer`. The Full poll loop uses
 `PollWithInventoryAndHostKey`, the only variant that sends command inventory and the device's SSH host key. Request and
 response shapes are in the Device API under [OpenAPI Contracts](../reference/openapi/index.md).
+
+Mini sends a limited heartbeat with local capabilities, connection state and optional identification results.
+It rejects commands and keeps identification independent of tunnel authorization.
 
 ## Boundaries
 
@@ -33,4 +38,4 @@ response shapes are in the Device API under [OpenAPI Contracts](../reference/ope
 - **Redirects are never followed,** so registration bodies and runtime credentials cannot leak to another URL.
 - **Response bodies are limited to 1 MiB** before decoding.
 - Operators set these options as described in [Client Installation](../operations/client-installation.md#point-the-client-at-the-server).
-- This package depends on `internal/config`, `internal/identity`, `internal/frp`, and `internal/telemetry`.
+- This package depends on `internal/config`, `internal/identity`, and `internal/telemetry`.

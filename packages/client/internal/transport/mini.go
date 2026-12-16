@@ -1,0 +1,159 @@
+package transport
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
+)
+
+// ErrMiniUnavailable indicates a network failure without a new authorization decision.
+var ErrMiniUnavailable = errors.New("no response to Mini heartbeat")
+
+// MiniGrant authorizes web access independently of identification.
+type MiniGrant struct {
+	Provider    string                       `json:"remote_access_provider"`
+	LeaseID     string                       `json:"remote_access_lease_id"`
+	ExpiresAtMS int64                        `json:"remote_access_expires_at_ms"`
+	Profile     config.RouteProfileSelection `json:"remote_access_profile"`
+	Cloudflare  CloudflareGrant              `json:"cloudflare"`
+}
+
+// CloudflareGrant carries single-tunnel credentials and the Access audience.
+type CloudflareGrant struct {
+	AccountID    string `json:"account_id"`
+	TunnelID     string `json:"tunnel_id"`
+	TunnelSecret string `json:"tunnel_secret"`
+	Hostname     string `json:"hostname"`
+	TeamName     string `json:"team_name"`
+	AUD          string `json:"aud"`
+}
+
+// MiniReport contains only Mini device metadata and runtime status.
+type MiniReport struct {
+	Status          telemetry.ConnectionStatus
+	LeaseID         string
+	Label, Host     string
+	IdentifyCapable bool
+	Identify        IdentifyAck
+}
+
+// IdentifyAck reports the outcome of a locally approved identification action.
+type IdentifyAck struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+}
+
+// IdentifyAction holds the only fields the Worker can specify for the light.
+type IdentifyAction struct {
+	ID          string `json:"id"`
+	ExpiresAtMS int64  `json:"expires_at_ms"`
+	Stop        bool   `json:"stop"`
+}
+
+// MiniResponse contains independent web and identification decisions.
+type MiniResponse struct {
+	MiniGrant
+	Identify *IdentifyAction
+}
+
+func (c *Client) validMiniDevice(id string) bool {
+	return c.apiKey != "" && payloadRefPattern.MatchString(id)
+}
+
+// MiniHeartbeat sends lease-scoped health and optional identification status.
+// Never return decoder errors containing credential material.
+func (c *Client) MiniHeartbeat(ctx context.Context, id string, report MiniReport) (MiniResponse, error) {
+	if !c.validMiniDevice(id) {
+		return MiniResponse{}, errors.New("invalid Mini device credentials")
+	}
+	body := struct {
+		Capabilities []string `json:"capabilities"`
+		Status       struct {
+			Active bool   `json:"active"`
+			Error  string `json:"error,omitempty"`
+		} `json:"connection_status"`
+		LeaseID  string      `json:"remote_access_lease_id,omitempty"`
+		Label    string      `json:"label,omitempty"`
+		Host     string      `json:"host,omitempty"`
+		Identify IdentifyAck `json:"identify,omitzero"`
+	}{
+		Capabilities: []string{"cloudflare-web-v1"}, LeaseID: report.LeaseID,
+		Label: report.Label, Host: report.Host,
+	}
+	body.Status.Active, body.Status.Error = report.Status.Active, report.Status.Error
+	if report.IdentifyCapable {
+		body.Capabilities = append(body.Capabilities, "identify-v1")
+		body.Identify = report.Identify
+	}
+
+	var raw jsontext.Value
+	endpoint := c.baseURL + "/api/v1/devices/" + id + "/heartbeat"
+	if err := c.doDeviceJSON(ctx, http.MethodPost, endpoint, body, &raw, http.StatusOK, http.StatusAccepted); err != nil {
+		var networkError net.Error
+		if errors.As(err, &networkError) {
+			return MiniResponse{}, ErrMiniUnavailable
+		}
+		return MiniResponse{}, errors.New("failed Mini heartbeat")
+	}
+	var response struct {
+		Data struct {
+			MiniGrant
+			Commands []jsontext.Value `json:"commands"`
+			Identify jsontext.Value   `json:"identify"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &response, json.RejectUnknownMembers(true)); err != nil ||
+		response.Data.Commands == nil || len(response.Data.Commands) != 0 {
+		return MiniResponse{}, errors.New("invalid Mini heartbeat response")
+	}
+	result := MiniResponse{MiniGrant: response.Data.MiniGrant}
+	if report.IdentifyCapable && len(response.Data.Identify) > 0 {
+		result.Identify = decodeIdentify(response.Data.Identify)
+	}
+	return result, nil
+}
+
+// Malformed identification withdraws only the light. Missing or null stop must
+// never default to a start instruction.
+func decodeIdentify(raw jsontext.Value) *IdentifyAction {
+	var action struct {
+		ID          string `json:"id"`
+		ExpiresAtMS int64  `json:"expires_at_ms"`
+		Stop        *bool  `json:"stop"`
+	}
+	if json.Unmarshal(raw, &action, json.RejectUnknownMembers(true)) != nil || action.Stop == nil {
+		return nil
+	}
+	return &IdentifyAction{ID: action.ID, ExpiresAtMS: action.ExpiresAtMS, Stop: *action.Stop}
+}
+
+// ButtonPressed reports a fresh UUIDv4 for one local press without queuing or retrying.
+func (c *Client) ButtonPressed(ctx context.Context, id string) error {
+	if !c.validMiniDevice(id) {
+		return errors.New("invalid Mini device credentials")
+	}
+	var event [16]byte
+	_, _ = rand.Read(event[:])
+	event[6] = event[6]&0x0f | 0x40
+	event[8] = event[8]&0x3f | 0x80
+	eventID := fmt.Sprintf("%x-%x-%x-%x-%x", event[:4], event[4:6], event[6:8], event[8:10], event[10:])
+	body := map[string]string{"event_id": eventID}
+	var response struct {
+		Data struct {
+			OK bool `json:"ok"`
+		} `json:"data"`
+	}
+	endpoint := c.baseURL + "/api/v1/devices/" + id + "/button"
+	if err := c.doDeviceJSON(ctx, http.MethodPost, endpoint, body, &response, http.StatusOK); err != nil || !response.Data.OK {
+		return errors.New("button press was not acknowledged")
+	}
+	return nil
+}

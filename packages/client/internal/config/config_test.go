@@ -190,3 +190,36 @@ func TestLoadReadsLocalScriptArgumentAndFileCapabilities(t *testing.T) {
 		t.Fatalf("read files = %#v", cfg.Runtime.ReadFiles)
 	}
 }
+
+func TestMiniOptIn(t *testing.T) {
+	cfg, err := GetDefaultConfig()
+	if err != nil || cfg.Mini.Enabled || cfg.Mini.IdentifyPath != "" || cfg.Mini.Label != "" || cfg.Mini.Host != "" {
+		t.Fatalf("Mini must default off: %v", err)
+	}
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	const settings = `mini:
+  enabled: true
+  label: Front panel
+  host: box.local
+  team_name: example
+  zone: example.test
+  origin: http://127.0.0.1:80
+`
+	if err := os.WriteFile(file, []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NIXSTASIS_CONFIG_FILE", file)
+	t.Setenv("NIXSTASIS_MINI_CLOUDFLARED_PATH", "/opt/cloudflared")
+	t.Setenv("NIXSTASIS_MINI_IDENTIFY_PATH", "/opt/identify")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := MiniConfig{
+		Enabled: true, TeamName: "example", Zone: "example.test", Origin: "http://127.0.0.1:80",
+		CloudflaredPath: "/opt/cloudflared", IdentifyPath: "/opt/identify", Label: "Front panel", Host: "box.local",
+	}
+	if cfg.Mini != want {
+		t.Errorf("Mini config = %+v", cfg.Mini)
+	}
+}

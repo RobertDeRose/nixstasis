@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
@@ -184,7 +183,7 @@ func TestAPIRedirectsNeverForwardCredentials(t *testing.T) {
 				defer tr.CloseIdleConnections()
 				client.SetAPIKey("secret-runtime-token")
 				_, registerErr := client.RegisterDeviceCredentials(context.Background(), identity.DeviceIdentity{}, "secret-proof", "secret-replacement")
-				_, pollErr := client.Poll(context.Background(), "device", telemetry.Payload{}, frp.ConnectionStatus{})
+				_, pollErr := client.Poll(context.Background(), "device", telemetry.Payload{}, telemetry.ConnectionStatus{})
 				resultsErr := client.SendCommandResults(context.Background(), "device", nil)
 				_, payloadErr := client.FetchCommandPayload(context.Background(), "device", "ref")
 				for _, err := range []error{registerErr, pollErr, resultsErr, payloadErr} {

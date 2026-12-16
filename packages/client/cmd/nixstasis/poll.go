@@ -21,6 +21,7 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/inventory"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/mini"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/sshauth"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
@@ -64,6 +65,15 @@ func runPoll(cfg *config.Config) error {
 	uuid := credentials.UUID
 	slog.Info("Device identity loaded", "uuid", uuid)
 
+	client, err := transport.NewClient(cfg.API)
+	if err != nil {
+		return err
+	}
+	client.SetAPIKey(credentials.Token)
+	if cfg.Mini.Enabled {
+		return mini.Run(ctx, cfg.Mini, pollInterval(cfg), client, uuid)
+	}
+
 	// 2. Resolve the identity MAC once so heartbeats keep reporting the registered MAC.
 	mac, err := resolvePollMAC(ctx, cfg, store, credentials)
 	if err != nil {
@@ -71,11 +81,6 @@ func runPoll(cfg *config.Config) error {
 	}
 
 	// 3. Setup Components
-	client, err := transport.NewClient(cfg.API)
-	if err != nil {
-		return err
-	}
-	client.SetAPIKey(credentials.Token)
 	policyStore := commandpolicy.NewStore(config.CommandPolicyPath())
 	execCommandAllowlist, commandPolicyVersion, commandPolicyRevision := initialCommandPolicy(cfg, policyStore)
 	runtimeCfg := script.RuntimeConfig{
@@ -222,7 +227,7 @@ func backoffDelay(failures int, base time.Duration) time.Duration {
 }
 
 type pollClient interface {
-	Poll(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus) (*transport.PollResponse, error)
+	Poll(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus telemetry.ConnectionStatus) (*transport.PollResponse, error)
 	SendCommandResults(ctx context.Context, uuid string, results []transport.CommandResult) error
 	FetchCommandPayload(ctx context.Context, uuid, ref string) (*transport.CommandPayload, error)
 }
@@ -234,7 +239,7 @@ type scriptRunner interface {
 type frpController interface {
 	Start(configPath string, frpConfig config.FRPConfig) error
 	Stop() error
-	GetStatus() frp.ConnectionStatus
+	GetStatus() telemetry.ConnectionStatus
 }
 
 type remoteAccessPollState struct {
@@ -246,13 +251,13 @@ type remoteAccessPollState struct {
 }
 
 type inventoryPollClient interface {
-	PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error)
+	PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus telemetry.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error)
 }
 
 // secureHeartbeatPollClient is implemented by the real transport client. The
 // optional interface keeps lightweight test and E2E poll clients compatible.
 type secureHeartbeatPollClient interface {
-	PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error)
+	PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus telemetry.ConnectionStatus, inventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error)
 }
 
 func collectCommandInventory(ctx context.Context, state *remoteAccessPollState) *transport.CommandInventoryEvidence {
@@ -262,7 +267,7 @@ func collectCommandInventory(ctx context.Context, state *remoteAccessPollState) 
 	return inventory.Collect(ctx, state.commandInventoryProbe)
 }
 
-func sendHeartbeat(ctx context.Context, client pollClient, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, commandInventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error) {
+func sendHeartbeat(ctx context.Context, client pollClient, uuid string, payload telemetry.Payload, frpStatus telemetry.ConnectionStatus, commandInventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error) {
 	if secure, ok := client.(secureHeartbeatPollClient); ok {
 		return secure.PollWithInventoryAndHostKey(ctx, uuid, payload, frpStatus, commandInventory, sshHostKey)
 	}

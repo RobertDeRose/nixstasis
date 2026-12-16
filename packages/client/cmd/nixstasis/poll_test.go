@@ -12,7 +12,6 @@ import (
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/commandpolicy"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
@@ -111,7 +110,7 @@ type fakePollClient struct {
 }
 
 type fakeFRPController struct {
-	status         frp.ConnectionStatus
+	status         telemetry.ConnectionStatus
 	startCalls     int
 	stopCalls      int
 	startedConfig  config.FRPConfig
@@ -143,12 +142,12 @@ func (f *fakePayloadFetcher) FetchCommandPayload(ctx context.Context, _ string, 
 	}
 }
 
-func (f *fakePollClient) Poll(_ context.Context, _ string, payload telemetry.Payload, _ frp.ConnectionStatus) (*transport.PollResponse, error) {
+func (f *fakePollClient) Poll(_ context.Context, _ string, payload telemetry.Payload, _ telemetry.ConnectionStatus) (*transport.PollResponse, error) {
 	f.payload = payload
 	return f.response, nil
 }
 
-func (f *fakePollClient) PollWithInventory(_ context.Context, _ string, payload telemetry.Payload, _ frp.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error) {
+func (f *fakePollClient) PollWithInventory(_ context.Context, _ string, payload telemetry.Payload, _ telemetry.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error) {
 	f.payload = payload
 	f.inventory = inventory
 	return f.response, nil
@@ -174,7 +173,7 @@ func (f *fakeFRPController) Stop() error {
 	return nil
 }
 
-func (f *fakeFRPController) GetStatus() frp.ConnectionStatus {
+func (f *fakeFRPController) GetStatus() telemetry.ConnectionStatus {
 	return f.status
 }
 
@@ -289,7 +288,7 @@ func TestPollOnceRestartsFRPWhenSelectedRouteProfileChanges(t *testing.T) {
 		RemoteAccessToken:   "heartbeat-token",
 		RemoteAccessProfile: &config.RouteProfileSelection{Name: "default", Version: 1},
 	}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{ServerAddr: "frps.example"}}
 	state := &remoteAccessPollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "bootstrap:1"}
 
@@ -311,7 +310,7 @@ func TestPollOnceFailsClosedForUnknownRouteProfile(t *testing.T) {
 		RemoteAccessToken:   "heartbeat-token",
 		RemoteAccessProfile: &config.RouteProfileSelection{Name: "unknown", Version: 1},
 	}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{ServerAddr: "frps.example"}}
 	state := &remoteAccessPollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "default:1"}
 
@@ -425,7 +424,7 @@ func TestPollOnceStartsFRPWithRemoteAccessToken(t *testing.T) {
 // without a token stops active FRP and clears its tracked state.
 func TestPollOnceStopsFRPWhenRemoteAccessTokenAbsent(t *testing.T) {
 	client := &fakePollClient{response: &transport.PollResponse{}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
 
 	runtimeCfg := script.RuntimeConfig{}
@@ -472,7 +471,7 @@ func TestPollOnceDoesNothingWhenTokenAbsentAndFRPInactive(t *testing.T) {
 // access credentials leave an active FRP session running.
 func TestPollOnceKeepsActiveFRPWhenTokenPresent(t *testing.T) {
 	client := &fakePollClient{response: &transport.PollResponse{RemoteAccessProfile: defaultRemoteAccessProfile(), RemoteAccessToken: "heartbeat-token"}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token"}}
 
 	runtimeCfg := script.RuntimeConfig{}
@@ -491,7 +490,7 @@ func TestPollOnceKeepsActiveFRPWhenTokenPresent(t *testing.T) {
 // rotating a signed token alone does not restart an active FRP session.
 func TestPollOnceKeepsActiveFRPWhenShortLivedCredentialChanges(t *testing.T) {
 	client := &fakePollClient{response: &transport.PollResponse{RemoteAccessProfile: defaultRemoteAccessProfile(), RemoteAccessToken: "new-token"}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token"}}
 
 	runtimeCfg := script.RuntimeConfig{}
@@ -547,7 +546,7 @@ func TestPollOnceRefreshesCredentialBeforeExpiryWithoutHeartbeatChurn(t *testing
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			client := &fakePollClient{response: &transport.PollResponse{RemoteAccessProfile: defaultRemoteAccessProfile(), RemoteAccessToken: "new-token", RemoteAccessExpiresAtMS: test.newExpiry}}
-			manager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+			manager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 			cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
 			state := &remoteAccessPollState{tokenHash: tokenHash("old-token"), profileKey: "default:1", expiresAtMS: test.storedExpiry}
 			runtimeCfg := script.RuntimeConfig{}
@@ -568,7 +567,7 @@ func TestPollOnceRefreshesCredentialBeforeExpiryWithoutHeartbeatChurn(t *testing
 // session restarts with the heartbeat credentials when its tracked state is missing.
 func TestPollOnceRestartsActiveFRPWhenTokenStateUnknown(t *testing.T) {
 	client := &fakePollClient{response: &transport.PollResponse{RemoteAccessProfile: defaultRemoteAccessProfile(), RemoteAccessToken: "heartbeat-token"}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token"}}
 
 	runtimeCfg := script.RuntimeConfig{}

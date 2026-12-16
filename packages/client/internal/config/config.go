@@ -27,6 +27,7 @@ type Config struct {
 	API      APIConfig      `mapstructure:"api"`
 	Identity IdentityConfig `mapstructure:"identity"`
 	Poll     PollConfig     `mapstructure:"poll"`
+	Mini     MiniConfig     `mapstructure:"mini"`
 	Scripts  ScriptsConfig  `mapstructure:"scripts"`
 	FRP      FRPConfig      `mapstructure:"frp"`
 	Runtime  RuntimeConfig  `mapstructure:"runtime"`
@@ -49,6 +50,18 @@ type IdentityConfig struct {
 // PollConfig holds configuration for the polling loop.
 type PollConfig struct {
 	Interval time.Duration `mapstructure:"interval"`
+}
+
+// MiniConfig pins local web and identification policy and optional display metadata.
+type MiniConfig struct {
+	Enabled         bool   `mapstructure:"enabled"`
+	TeamName        string `mapstructure:"team_name"`
+	Zone            string `mapstructure:"zone"`
+	Origin          string `mapstructure:"origin"`
+	CloudflaredPath string `mapstructure:"cloudflared_path"`
+	IdentifyPath    string `mapstructure:"identify_path"`
+	Label           string `mapstructure:"label"`
+	Host            string `mapstructure:"host"`
 }
 
 // ScriptsConfig holds configuration for script discovery and execution.
@@ -101,6 +114,14 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("api.allow_loopback_http", false)
 	v.SetDefault("identity.interface", "")
 	v.SetDefault("poll.interval", 10*time.Second)
+	v.SetDefault("mini.enabled", false)
+	v.SetDefault("mini.identify_path", "")
+	v.SetDefault("mini.label", "")
+	v.SetDefault("mini.host", "")
+	v.SetDefault("mini.team_name", "")
+	v.SetDefault("mini.zone", "")
+	v.SetDefault("mini.origin", "")
+	v.SetDefault("mini.cloudflared_path", "/usr/bin/cloudflared")
 	v.SetDefault("scripts.dir", defaultScriptsDir)
 	v.SetDefault("frp.auth_token", "")
 	v.SetDefault("frp.name", "")

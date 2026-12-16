@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/sshauth"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
@@ -39,6 +40,14 @@ type session struct {
 	process  *connector
 	cancel   context.CancelFunc
 	watchdog *time.Timer
+	canceled <-chan struct{}
+
+	store          *sshauth.Store
+	loadHostKey    func() (string, error)
+	checkAuthority func(context.Context, string) bool
+	hostKey        string
+	authorization  transport.MiniSSHAuthorize
+	revoked        <-chan struct{}
 }
 
 // Run polls only the Mini API. Connector lifetime is independent of any
@@ -48,13 +57,23 @@ func Run(ctx context.Context, cfg config.MiniConfig, idle time.Duration, client 
 		return err
 	}
 	s := session{cfg: cfg, start: startConnector, light: indicator{run: identifyHelper(cfg.IdentifyPath)}}
+	if cfg.SSHEnabled {
+		ipcCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		store := sshauth.NewStore()
+		if err := sshauth.NewServer(miniSocket, store).Start(ipcCtx); err != nil {
+			slog.Warn("Mini SSH unavailable", "error", err)
+		} else {
+			s.store, s.loadHostKey, s.checkAuthority = store, daemonHostKey, authorityReady
+		}
+	}
 	s.poll(ctx, idle, client, id)
 	return nil
 }
 
 func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeatClient, id string) {
-	defer s.stop()
 	defer s.light.stop(ctx)
+	defer s.stop()
 
 	for ctx.Err() == nil {
 		before, ack := s.leaseID, s.light.ack
@@ -94,17 +113,32 @@ func (s *session) delay(idle time.Duration) time.Duration {
 }
 
 func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id string) {
-	status := s.status(ctx)
 	if s.light.timer != nil && !time.Now().Before(s.light.deadline) {
 		s.light.stop(ctx)
+	}
+	s.hostKey = s.readHostKey()
+	if s.authorization.SessionRef != "" && s.authorization.HostPublicKey != s.hostKey {
+		s.stop()
+		s.failure = "SSH host key changed or unavailable"
+	}
+	report := transport.MiniReport{
+		Status: s.status(ctx), LeaseID: s.leaseID, Label: s.cfg.Label, Host: s.cfg.Host,
+		IdentifyCapable: s.light.run != nil, Identify: s.light.ack, SSHHostKey: s.hostKey,
+	}
+	if report.Status.Active {
+		report.SSHAuthorizedKey = s.authorization.PublicKey
 	}
 	requested := time.Now()
 	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	response, err := client.MiniHeartbeat(requestCtx, id, transport.MiniReport{
-		Status: status, LeaseID: s.leaseID, Label: s.cfg.Label, Host: s.cfg.Host,
-		IdentifyCapable: s.light.run != nil, Identify: s.light.ack,
-	})
+	response, err := client.MiniHeartbeat(requestCtx, id, report)
+	// A timed-out request must neither renew nor start SSH. Other network
+	// losses leave the original watchdog armed, as for web.
+	if requestCtx.Err() != nil && (s.authorization.SessionRef != "" || response.Profile.Name == "ssh") {
+		s.stop()
+		s.failure = "SSH heartbeat timed out"
+		return
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return
@@ -129,12 +163,13 @@ func (s *session) apply(ctx context.Context, grant transport.MiniGrant, requeste
 	if grant == (transport.MiniGrant{}) {
 		s.stop()
 		s.leaseID, s.expires = "", 0
+		s.authorization = transport.MiniSSHAuthorize{}
 		return
 	}
 
-	if !validGrant(s.cfg, grant) || time.Since(requested) >= maxLoss {
+	if ctx.Err() != nil || !s.validGrant(grant) || time.Since(requested) >= maxLoss {
 		s.stop()
-		s.failure = "invalid web grant"
+		s.failure = "invalid Mini grant"
 		return
 	}
 
@@ -144,31 +179,41 @@ func (s *session) apply(ctx context.Context, grant transport.MiniGrant, requeste
 		grant.ExpiresAtMS = min(grant.ExpiresAtMS, s.expires)
 	}
 	s.leaseID, s.expires = grant.LeaseID, grant.ExpiresAtMS
+	s.authorization = grant.SSHAuthorize
 	deadline := time.UnixMilli(s.expires)
 	// Compare all route and credential fields without retaining the secret.
 	data, err := json.Marshal(grant.Cloudflare)
 	if err != nil || !deadline.After(time.Now()) {
 		s.stop()
-		s.failure = "invalid or expired web grant"
+		s.failure = "invalid or expired Mini grant"
 		return
 	}
 	digest := sha256.Sum256(data)
 	// Measure loss from dispatch, so time waiting on the API cannot buy time.
-	cutoff := requested.Add(maxLoss)
+	cutoff := minDeadline(requested.Add(maxLoss), deadline)
 	if sameLease && digest == s.current && s.running() && s.watchdog.Stop() {
-		s.watchdog.Reset(min(time.Until(deadline), time.Until(cutoff)))
+		s.watchdog.Reset(time.Until(cutoff))
+		s.authorizeSSH(cutoff)
 		return
 	}
 
+	s.launch(ctx, grant.Cloudflare, digest, deadline, cutoff)
+}
+
+func (s *session) launch(ctx context.Context, cf transport.CloudflareGrant, digest [sha256.Size]byte, deadline, cutoff time.Time) {
 	s.stop()
-	if !time.Now().Before(cutoff) {
-		s.failure = "stale web grant"
+	if !time.Now().Before(cutoff) || ctx.Err() != nil {
+		s.failure = "stale Mini grant"
 		return
 	}
 	runCtx, cancel := context.WithDeadline(ctx, deadline)
 	s.watchdog = time.AfterFunc(time.Until(cutoff), cancel)
-	s.cancel = cancel
-	process, err := s.start(runCtx, s.cfg, grant.Cloudflare)
+	s.cancel, s.canceled = cancel, runCtx.Done()
+	cfg := s.cfg
+	if s.authorization.SessionRef != "" {
+		cfg.Origin = sshOrigin
+	}
+	process, err := s.start(runCtx, cfg, cf)
 	if err != nil {
 		s.stop()
 		s.failure = "cloudflared start failed"
@@ -176,6 +221,10 @@ func (s *session) apply(ctx context.Context, grant transport.MiniGrant, requeste
 		return
 	}
 	s.process, s.current = process, digest
+	if s.authorization.SessionRef != "" {
+		s.watchSSH(runCtx)
+		s.authorizeSSH(cutoff)
+	}
 }
 
 func (s *session) running() bool {
@@ -184,6 +233,8 @@ func (s *session) running() bool {
 	}
 	select {
 	case <-s.process.done:
+		return false
+	case <-s.canceled:
 		return false
 	default:
 		return true
@@ -198,6 +249,9 @@ func (s *session) status(ctx context.Context) telemetry.ConnectionStatus {
 		return telemetry.ConnectionStatus{Error: "cloudflared stopped"}
 	case !s.process.ready(ctx) || !s.running() || s.expires <= time.Now().UnixMilli():
 		return telemetry.ConnectionStatus{Error: "cloudflared not ready"}
+	case s.authorization.SessionRef != "" && (s.checkAuthority == nil ||
+		!s.checkAuthority(ctx, s.authorization.PublicKey) || !s.authorized() || !s.running()):
+		return telemetry.ConnectionStatus{Error: "SSH authorization unavailable"}
 	default:
 		return telemetry.ConnectionStatus{Active: true}
 	}
@@ -221,10 +275,14 @@ func (s *session) stop() {
 	if s.cancel != nil {
 		s.watchdog.Stop()
 		s.cancel()
+		if s.revoked != nil {
+			<-s.revoked
+			s.revoked = nil
+		}
 		if s.process != nil {
 			<-s.process.done
 		}
 	}
-	s.process, s.cancel, s.watchdog = nil, nil, nil
+	s.process, s.cancel, s.watchdog, s.canceled = nil, nil, nil, nil
 	s.current = [sha256.Size]byte{}
 }

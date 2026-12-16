@@ -1,4 +1,5 @@
 import { provision, retire } from "../broker.mjs";
+import { publicKey } from "./ssh";
 import { scopeFor } from "./auth";
 import { audit, check, encode, Problem, type Lease, type Operator } from "./common";
 
@@ -30,12 +31,17 @@ function resourceLease(row: Lease) {
 }
 
 export async function grantFor(env: Env, device: string, scope: string) {
-	const row = await env.DB.prepare(`SELECT l.* FROM leases l JOIN devices d ON l.device_id=d.id
+	const row =
+		await env.DB.prepare(`SELECT l.*,d.ssh_pin FROM leases l JOIN devices d ON l.device_id=d.id
     WHERE d.id=? AND d.status='approved' AND l.phase='waiting' AND l.expires>?`)
-		.bind(device, Date.now())
-		.first<Lease>();
+			.bind(device, Date.now())
+			.first<Lease & { ssh_pin: string | null }>();
 	if (!row) return null;
-	if (scopeFor(env, row.email)?.scope !== scope) {
+	const role = scopeFor(env, row.email);
+	if (
+		role?.scope !== scope ||
+		(row.kind === "ssh" && (!role.ssh || !row.ssh_pin || !row.ssh_key))
+	) {
 		await withdraw(env, row);
 		return null;
 	}
@@ -43,7 +49,16 @@ export async function grantFor(env: Env, device: string, scope: string) {
 		remote_access_provider: "cloudflare",
 		remote_access_lease_id: row.id,
 		remote_access_expires_at_ms: row.expires,
-		remote_access_profile: { name: "web", version: 1 },
+		remote_access_profile: { name: row.kind, version: 1 },
+		ssh_authorize:
+			row.kind === "ssh"
+				? {
+						session_ref: row.id,
+						target_user: "nixstasis-support",
+						public_key: row.ssh_key,
+						host_public_key: row.ssh_pin,
+					}
+				: undefined,
 		cloudflare: {
 			account_id: env.CF_ACCOUNT_ID,
 			tunnel_id: row.tunnel_id,
@@ -55,7 +70,18 @@ export async function grantFor(env: Env, device: string, scope: string) {
 	};
 }
 
-export async function open(env: Env, user: Operator, device: string) {
+export async function open(
+	env: Env,
+	user: Operator,
+	device: string,
+	kind: Lease["kind"],
+	input?: unknown,
+) {
+	const key = kind === "ssh" ? publicKey(input) : null;
+	if (kind === "ssh") {
+		check(user.ssh, 403, "SSH permission required");
+		check(key, 400, "Use the temporary Ed25519 public key from nixstasis-mini-ssh");
+	}
 	const db = env.DB;
 	const now = Date.now();
 	const id = crypto.randomUUID();
@@ -65,11 +91,12 @@ export async function open(env: Env, user: Operator, device: string) {
 		"Tunnel zone missing",
 	);
 	const secret = await tunnelSecret(env, id);
-	const hostname = "web-" + id + "." + env.TUNNEL_ZONE;
+	const hostname = kind + "-" + id + "." + env.TUNNEL_ZONE;
 	const [result] = await db.batch([
 		db
-			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck)
-      SELECT ?,id,?,?,?,'creating',?,?,1 FROM devices WHERE id=? AND scope=? AND status='approved' AND web=1 AND last_seen>=?
+			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck,kind,ssh_key)
+      SELECT ?,id,?,?,?,'creating',?,?,1,?,? FROM devices WHERE id=? AND scope=? AND status='approved'
+      AND last_seen>=? AND ((?='web' AND web=1) OR (?='ssh' AND ssh_host=ssh_pin AND ssh_host!=?))
       ON CONFLICT(device_id) DO NOTHING`)
 			.bind(
 				id,
@@ -78,11 +105,16 @@ export async function open(env: Env, user: Operator, device: string) {
 				hostname,
 				now + lifetime,
 				now + lock,
+				kind,
+				key,
 				device,
 				user.scope,
 				now - 6 * minute,
+				kind,
+				kind,
+				key,
 			),
-		audit(db, device, user.subject, "requested", id),
+		audit(db, device, user.subject, kind === "ssh" ? "ssh-requested" : "requested", id),
 	]);
 	check(result.meta.changes === 1, 409, "Device unavailable or already in use");
 	try {
@@ -183,7 +215,8 @@ export async function sweep(env: Env) {
 		.prepare(`SELECT l.* FROM leases l JOIN devices d ON d.id=l.device_id
   WHERE l.busy_until<=? AND (l.phase!='waiting' OR l.expires<=? OR d.status!='approved' OR
     NOT EXISTS (SELECT 1 FROM json_each(?) AS allowed
-    WHERE allowed.key=l.email AND json_extract(allowed.value,'$.scope')=d.scope))
+    WHERE allowed.key=l.email AND json_extract(allowed.value,'$.scope')=d.scope
+      AND (l.kind='web' OR json_type(allowed.value,'$.ssh')='true')))
   ORDER BY l.busy_until,l.expires LIMIT 2`)
 		.bind(now, now, env.OPERATORS)
 		.all<Lease>();

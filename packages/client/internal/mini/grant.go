@@ -1,4 +1,4 @@
-// Package mini runs the Mini heartbeat, web connector and optional identification light.
+// Package mini runs the Mini heartbeat, Cloudflare connector and optional identification light.
 package mini
 
 import (
@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/sshauth"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
@@ -60,9 +62,32 @@ func validOrigin(origin string) bool {
 	return err == nil && addr.Port() != 0 && addr.Addr().IsLoopback() && addr.Addr().Zone() == ""
 }
 
-func validGrant(cfg config.MiniConfig, grant transport.MiniGrant) bool {
+func (s *session) validGrant(grant transport.MiniGrant) bool {
+	if !validRoute(s.cfg, grant) {
+		return false
+	}
+	// A lease cannot change profiles, host pins or operator keys on retry.
+	if grant.LeaseID == s.leaseID && grant.SSHAuthorize != s.authorization {
+		return false
+	}
+	a := grant.SSHAuthorize
+	switch grant.Profile.Name {
+	case "web":
+		return a == (transport.MiniSSHAuthorize{}) && !strings.HasPrefix(grant.Cloudflare.Hostname, "ssh-")
+	case "ssh":
+		return grant.Cloudflare.Hostname == "ssh-"+grant.LeaseID+"."+s.cfg.Zone &&
+			grant.ExpiresAtMS <= time.Now().Add(10*time.Minute).UnixMilli() &&
+			a.SessionRef == grant.LeaseID && a.TargetUser == sshauth.TargetUser &&
+			canonicalEd25519(a.PublicKey) && a.PublicKey != a.HostPublicKey && a.HostPublicKey != "" &&
+			a.HostPublicKey == s.hostKey && a.HostPublicKey == s.readHostKey()
+	default:
+		return false
+	}
+}
+
+func validRoute(cfg config.MiniConfig, grant transport.MiniGrant) bool {
 	if grant.Provider != "cloudflare" || !validUUID(grant.LeaseID) ||
-		grant.Profile != (config.RouteProfileSelection{Name: "web", Version: 1}) {
+		grant.Profile.Version != 1 {
 		return false
 	}
 	cf := grant.Cloudflare

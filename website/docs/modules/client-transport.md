@@ -28,6 +28,11 @@ response shapes are in the Device API under [OpenAPI Contracts](../reference/ope
 
 Mini sends a limited heartbeat with local capabilities, connection state and optional identification results.
 It rejects commands and keeps identification independent of tunnel authorization.
+An opt-in `cloudflare-ssh-v1` device reports its Ed25519 `ssh_host_key`. An SSH grant contains a typed
+`ssh_authorize` with the lease ID as `session_ref`, fixed `target_user`, temporary `public_key` and approved
+`host_public_key`. The device reports `ssh_authorized_key` only while the matching lease, connector and
+local key lookup are ready. Omitting the grant withdraws both the route and authorization. The absolute
+lease expiry and local watchdog apply even when no response arrives.
 
 ## Boundaries
 

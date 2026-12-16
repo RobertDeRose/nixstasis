@@ -1,0 +1,5 @@
+#!/bin/sh
+# Only the dedicated loopback daemon queries Mini's separate authority.
+set -eu
+export NIXSTASIS_SSH_AUTHORITY_SOCKET=/run/nixstasis/mini-ssh-authority.sock
+exec /usr/bin/nixstasis ssh-authorized-keys "$@"

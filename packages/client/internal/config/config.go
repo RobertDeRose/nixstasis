@@ -52,9 +52,10 @@ type PollConfig struct {
 	Interval time.Duration `mapstructure:"interval"`
 }
 
-// MiniConfig pins local web and identification policy and optional display metadata.
+// MiniConfig pins local web, SSH and identification policy and optional display metadata.
 type MiniConfig struct {
 	Enabled         bool   `mapstructure:"enabled"`
+	SSHEnabled      bool   `mapstructure:"ssh_enabled"`
 	TeamName        string `mapstructure:"team_name"`
 	Zone            string `mapstructure:"zone"`
 	Origin          string `mapstructure:"origin"`
@@ -115,6 +116,7 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("identity.interface", "")
 	v.SetDefault("poll.interval", 10*time.Second)
 	v.SetDefault("mini.enabled", false)
+	v.SetDefault("mini.ssh_enabled", false)
 	v.SetDefault("mini.identify_path", "")
 	v.SetDefault("mini.label", "")
 	v.SetDefault("mini.host", "")

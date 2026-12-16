@@ -62,6 +62,7 @@ a {
 }
 button,
 input,
+textarea,
 select {
 	font: inherit;
 	color: inherit;
@@ -69,6 +70,7 @@ select {
 button,
 .button,
 input,
+textarea,
 select {
 	border: 1px solid #a9bdd3;
 	border-radius: 8px;
@@ -566,6 +568,41 @@ dd {
 .connection {
 	font-weight: 500;
 }
+#ssh {
+	border-top: 1px solid var(--line);
+	padding: 20px 30px 24px;
+	font-size: 14px;
+}
+#ssh .between,
+#ssh .flex {
+	flex-wrap: wrap;
+}
+#host-key {
+	color: var(--muted);
+}
+#host-key.changed {
+	color: #a13334;
+}
+#ssh p,
+#ssh label {
+	display: block;
+	margin-top: 12px;
+}
+#ssh code,
+#ssh textarea {
+	font-family: ui-monospace, monospace;
+}
+#ssh textarea {
+	display: block;
+	width: 100%;
+	margin: 6px 0 12px;
+	resize: vertical;
+	overflow-wrap: anywhere;
+	font-size: 16px;
+}
+#ssh-line {
+	background: #f8fafc;
+}
 #detail .tools {
 	margin-top: 10px;
 	justify-content: space-between;
@@ -598,6 +635,7 @@ dialog input {
 	margin: 8px 0 22px;
 }
 #error,
+#ssh-problem,
 #problem {
 	background: #fff0ef;
 	color: #943530;
@@ -830,6 +868,9 @@ dialog input {
 	}
 	.access .web {
 		gap: 4px;
+	}
+	#ssh {
+		padding: 16px;
 	}
 }
 @media (max-width: 370px) {

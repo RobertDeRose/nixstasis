@@ -197,12 +197,13 @@ func TestLoadReadsLocalScriptArgumentAndFileCapabilities(t *testing.T) {
 
 func TestMiniOptIn(t *testing.T) {
 	cfg, err := GetDefaultConfig()
-	if err != nil || cfg.Mini.Enabled || cfg.Mini.IdentifyPath != "" || cfg.Mini.Label != "" || cfg.Mini.Host != "" {
+	if err != nil || cfg.Mini.Enabled || cfg.Mini.SSHEnabled || cfg.Mini.IdentifyPath != "" || cfg.Mini.Label != "" || cfg.Mini.Host != "" {
 		t.Fatalf("Mini must default off: %v", err)
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	const settings = `mini:
   enabled: true
+  ssh_enabled: true
   label: Front panel
   host: box.local
   team_name: example
@@ -220,7 +221,7 @@ func TestMiniOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := MiniConfig{
-		Enabled: true, TeamName: "example", Zone: "example.test", Origin: "http://127.0.0.1:80",
+		Enabled: true, SSHEnabled: true, TeamName: "example", Zone: "example.test", Origin: "http://127.0.0.1:80",
 		CloudflaredPath: "/opt/cloudflared", IdentifyPath: "/opt/identify", Label: "Front panel", Host: "box.local",
 	}
 	if cfg.Mini != want {

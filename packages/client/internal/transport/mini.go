@@ -17,13 +17,35 @@ import (
 // ErrMiniUnavailable indicates a network failure without a new authorization decision.
 var ErrMiniUnavailable = errors.New("no response to Mini heartbeat")
 
-// MiniGrant authorizes web access independently of identification.
+// MiniGrant authorizes one route independently of identification.
 type MiniGrant struct {
-	Provider    string                       `json:"remote_access_provider"`
-	LeaseID     string                       `json:"remote_access_lease_id"`
-	ExpiresAtMS int64                        `json:"remote_access_expires_at_ms"`
-	Profile     config.RouteProfileSelection `json:"remote_access_profile"`
-	Cloudflare  CloudflareGrant              `json:"cloudflare"`
+	Provider     string                       `json:"remote_access_provider"`
+	LeaseID      string                       `json:"remote_access_lease_id"`
+	ExpiresAtMS  int64                        `json:"remote_access_expires_at_ms"`
+	Profile      config.RouteProfileSelection `json:"remote_access_profile"`
+	Cloudflare   CloudflareGrant              `json:"cloudflare"`
+	SSHAuthorize MiniSSHAuthorize             `json:"ssh_authorize,omitzero"`
+}
+
+// MiniSSHAuthorize binds one operator key to the lease and pinned device key.
+type MiniSSHAuthorize struct {
+	SessionRef    string `json:"session_ref"`
+	TargetUser    string `json:"target_user"`
+	PublicKey     string `json:"public_key"`
+	HostPublicKey string `json:"host_public_key"`
+}
+
+// UnmarshalJSON distinguishes omission on web grants from an explicit null
+// or empty object. The enclosing lease supplies the only deadline.
+func (a *MiniSSHAuthorize) UnmarshalJSON(data []byte) error {
+	type fields MiniSSHAuthorize
+	var v fields
+	if json.Unmarshal(data, &v, json.RejectUnknownMembers(true)) != nil ||
+		v.SessionRef == "" || v.TargetUser == "" || v.PublicKey == "" || v.HostPublicKey == "" {
+		return errors.New("invalid Mini SSH authorization")
+	}
+	*a = MiniSSHAuthorize(v)
+	return nil
 }
 
 // CloudflareGrant carries single-tunnel credentials and the Access audience.
@@ -38,11 +60,13 @@ type CloudflareGrant struct {
 
 // MiniReport contains only Mini device metadata and runtime status.
 type MiniReport struct {
-	Status          telemetry.ConnectionStatus
-	LeaseID         string
-	Label, Host     string
-	IdentifyCapable bool
-	Identify        IdentifyAck
+	Status           telemetry.ConnectionStatus
+	LeaseID          string
+	Label, Host      string
+	SSHHostKey       string
+	SSHAuthorizedKey string
+	IdentifyCapable  bool
+	Identify         IdentifyAck
 }
 
 // IdentifyAck reports the outcome of a locally approved identification action.
@@ -58,7 +82,7 @@ type IdentifyAction struct {
 	Stop        bool   `json:"stop"`
 }
 
-// MiniResponse contains independent web and identification decisions.
+// MiniResponse contains independent route and identification decisions.
 type MiniResponse struct {
 	MiniGrant
 	Identify *IdentifyAction
@@ -80,15 +104,24 @@ func (c *Client) MiniHeartbeat(ctx context.Context, id string, report MiniReport
 			Active bool   `json:"active"`
 			Error  string `json:"error,omitempty"`
 		} `json:"connection_status"`
-		LeaseID  string      `json:"remote_access_lease_id,omitempty"`
-		Label    string      `json:"label,omitempty"`
-		Host     string      `json:"host,omitempty"`
-		Identify IdentifyAck `json:"identify,omitzero"`
+		LeaseID          string      `json:"remote_access_lease_id,omitempty"`
+		SSHHostKey       string      `json:"ssh_host_key,omitempty"`
+		SSHAuthorizedKey string      `json:"ssh_authorized_key,omitempty"`
+		Label            string      `json:"label,omitempty"`
+		Host             string      `json:"host,omitempty"`
+		Identify         IdentifyAck `json:"identify,omitzero"`
 	}{
 		Capabilities: []string{"cloudflare-web-v1"}, LeaseID: report.LeaseID,
 		Label: report.Label, Host: report.Host,
 	}
 	body.Status.Active, body.Status.Error = report.Status.Active, report.Status.Error
+	if report.SSHHostKey != "" {
+		body.Capabilities = append(body.Capabilities, "cloudflare-ssh-v1")
+		body.SSHHostKey = report.SSHHostKey
+		if report.Status.Active && report.LeaseID != "" {
+			body.SSHAuthorizedKey = report.SSHAuthorizedKey
+		}
+	}
 	if report.IdentifyCapable {
 		body.Capabilities = append(body.Capabilities, "identify-v1")
 		body.Identify = report.Identify

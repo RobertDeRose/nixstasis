@@ -8,7 +8,7 @@ export function scopeFor(env: Env, email: string) {
 	const role = Object.hasOwn(roles, email) ? roles[email] : null;
 	if (!role || typeof role.scope !== "string" || !/^[a-z0-9_-]{1,48}$/.test(role.scope))
 		return null;
-	return { scope: role.scope, admin: role.admin === true };
+	return { scope: role.scope, admin: role.admin === true, ssh: role.ssh === true };
 }
 
 export async function operator(req: Request, env: Env): Promise<Operator> {

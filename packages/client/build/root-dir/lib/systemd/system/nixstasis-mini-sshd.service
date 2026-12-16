@@ -1,0 +1,13 @@
+[Unit]
+Description=Nixstasis Mini loopback SSH for approved support sessions
+After=network.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/install -d -o root -g root -m 0755 /run/sshd
+ExecStartPre=/usr/sbin/sshd -t -f /etc/ssh/nixstasis-mini-sshd.conf
+ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/nixstasis-mini-sshd.conf
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

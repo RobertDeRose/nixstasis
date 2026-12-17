@@ -9,6 +9,9 @@ The Worker decides who can connect. The agent controls which local service the t
   Access assertions and maps operators to scopes. `src/devices.ts`, `src/identify.ts` and `src/ssh.ts`
   handle enrollment, heartbeats, physical signals and host key approval.
 - `src/leases.ts` reserves devices and issues grants. `src/broker.ts` creates and retires Cloudflare resources.
+  `src/access.ts` validates web paths and checks the public Access sign-in route. Heartbeats schedule
+  these checks with `waitUntil` so propagation delays cannot block device grants. Only an active,
+  unexpired reservation can record a successful check.
   In `migrations/0001_mini.sql`, `devices` holds credential hashes, scope, capabilities, labels, hostnames,
   network digests and reported and pinned SSH keys. `leases` tracks reservations and cleanup progress.
   `presses` records button events, `lights` reserves indicators and `audit` records changes.
@@ -44,7 +47,7 @@ The Worker decides who can connect. The agent controls which local service the t
 - Web and SSH share a single reservation per device. The broker verifies the operator's Entra policy before
   publishing DNS. Ownership requires matching Access subject and email for disclosure and closing.
   Scoped administrators can also stop other leases. Only the owner receives connection details after a
-  matching readiness report. SSH requires the pinned device key and the exact temporary operator key.
+  matching readiness report and Access check. SSH requires the pinned device key and the exact temporary operator key.
 - The agent accepts only a locally configured web origin or the dedicated SSH listener. It rejects commands
   and enforces deadlines independently of the Worker. See [Runtime Boundaries](../runtime-boundaries.md#mini).
 - Cleanup removes DNS and disconnects the tunnel before retiring Access. A failed cleanup holds the reservation

@@ -1,5 +1,5 @@
 /** @fileoverview Provisions and retires one Cloudflare route per Mini lease. */
-import { dnsId, emailPattern, fqdn, uuid } from "./constants.ts";
+import { dnsId, emailPattern, fqdn, leaseName, uuid } from "./constants.ts";
 
 type Config = Pick<Env, "CF_ACCOUNT_ID" | "CF_ZONE_ID" | "CF_API_TOKEN" | "CF_IDP_ID">;
 type Resources = Partial<Record<"tunnel_id" | "app_id" | "dns_id", string>>;
@@ -80,11 +80,16 @@ async function request<T>(
 	try {
 		response = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
 			method,
-			redirect: "error",
+			// Never forward the management token to a redirect target.
+			redirect: "manual",
 			headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
 			signal: AbortSignal.timeout(8000),
 			...(body === undefined ? {} : { body: JSON.stringify(body) }),
 		});
+		if (response.status >= 300 && response.status < 400) {
+			await response.body?.cancel();
+			throw new Error("Cloudflare redirect refused");
+		}
 		if (missingOK && response.status === 404) {
 			await response.body?.cancel();
 			return null;
@@ -120,7 +125,7 @@ function broker(env: Config, lease: BrokerLease) {
 			fqdn.test(hostname),
 		"Invalid Cloudflare configuration or lease",
 	);
-	const name = `nixstasis-mini-${id}`;
+	const name = leaseName(id);
 	/** Requires a result unless the operation explicitly allows a missing resource. */
 	function api<T = ProviderObject>(
 		path: string,
@@ -202,7 +207,8 @@ function broker(env: Config, lease: BrokerLease) {
 				return resource === tunnel && value.deleted_at ? null : value;
 			}
 		}
-		const query = new URLSearchParams({ ...filter, per_page: "2" });
+		// Access rejects the two-result page size. Still require a single exact match.
+		const query = new URLSearchParams({ ...filter, per_page: "5" });
 		const { result, result_info: info } = await api<ProviderObject[]>(
 			`${path}?${query.toString()}`,
 		);

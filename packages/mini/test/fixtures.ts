@@ -1,12 +1,23 @@
 import { env } from "cloudflare:workers";
-import { applyD1Migrations, reset, type D1Migration } from "cloudflare:test";
+import {
+	applyD1Migrations,
+	createExecutionContext,
+	waitOnExecutionContext,
+	reset,
+	type D1Migration,
+} from "cloudflare:test";
 import { beforeEach, expect, vi } from "vite-plus/test";
 import { generateKeyPair, SignJWT } from "jose";
 import worker from "../src/index.ts";
 import type { Snapshot } from "../src/operator.ts";
 import { hash } from "../src/common.ts";
+import { accessReady } from "../src/access.ts";
 import { provision } from "../src/broker.ts";
 
+vi.mock("../src/access.ts", async (orig) => ({
+	...(await orig<typeof import("../src/access.ts")>()),
+	accessReady: vi.fn(),
+}));
 vi.mock("../src/broker.ts", () => ({ provision: vi.fn(), retire: vi.fn() }));
 vi.mock("jose", async (orig) => {
 	const actual = await orig<typeof import("jose")>();
@@ -55,7 +66,10 @@ async function call(path: string, data?: unknown, as?: string, override?: Record
 		body: JSON.stringify(data),
 		headers: { ...headers, ...override },
 	});
-	return worker.fetch(req, config);
+	const ctx = createExecutionContext();
+	const res = await worker.fetch(req, config, ctx);
+	await waitOnExecutionContext(ctx);
+	return res;
 }
 async function devices(email: string) {
 	const res = await call(api, undefined, email);
@@ -83,6 +97,7 @@ beforeEach(async () => {
 	config = {
 		...env,
 		DB: env.DB,
+		WEB_PATHS: {},
 		ENROLL: env.ENROLL,
 		ACCESS_TEAM: "testing",
 		ACCESS_AUD: audience,
@@ -96,6 +111,7 @@ beforeEach(async () => {
 		CF_ACCOUNT_ID: "f".repeat(32),
 	};
 	vi.resetAllMocks();
+	vi.mocked(accessReady).mockResolvedValue(true);
 	vi.mocked(provision).mockImplementation(async (_env, _lease, _secret, save) => {
 		await save({ tunnel_id: "example" });
 		return { tunnel_id: "caeb84af-8421-4983-8464-ec43e5528d73", aud: "a".repeat(64) };

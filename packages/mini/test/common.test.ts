@@ -1,3 +1,4 @@
+import { createExecutionContext } from "cloudflare:test";
 import { it, expect, vi } from "vite-plus/test";
 import { config, origin, registration } from "./fixtures.ts";
 import { body } from "../src/common.ts";
@@ -18,7 +19,7 @@ it("accepts mixed-case JSON and returns safe API errors for invalid bodies", asy
 		[request("null"), 400],
 		[request("[]"), 400],
 	] as const) {
-		const res = await worker.fetch(req, config);
+		const res = await worker.fetch(req, config, createExecutionContext());
 		expect(res.status).toBe(status);
 		expect(res.headers.get("x-content-type-options")).toBe("nosniff");
 		expect(res.headers.get("cache-control")).toBe("no-store");

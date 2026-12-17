@@ -10,8 +10,8 @@ The original plan is in the [design record](design.md).
 - A button press prioritizes a device in the list. Technicians can flash one light per scope and use
   **Found it** to record a device in the current browser tab's visit.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after
-  the device confirms readiness. SSH also requires a pinned host key and confirmation of the technician's
-  temporary public key.
+  the device connects and the Access sign-in page is available. SSH also requires a pinned host key
+  and confirmation of the technician's temporary public key.
 
 ## How it fits in
 
@@ -24,6 +24,8 @@ even if polling stalls.
 
 The implementation makes the following failure and access rules explicit.
 
+- The Worker checks the configured web path or SSH root before offering a connection. The SSH helper
+  signs in to Access at the explicit HTTPS root before launching OpenSSH.
 - An SSH heartbeat timeout immediately stops the connector and withdraws the key. A non-network heartbeat
   error stops the connector and the light immediately.
 - Losing `cloudflare-web-v1` permanently cancels the web lease even if the capability returns.
@@ -42,8 +44,8 @@ the pending enrollment. Device integrations handle factory identity verification
 
 ## Tests
 
-- `mise run mini:check` runs the tests under `packages/mini/test/`. `index.test.ts` exercises the Worker
-  with local D1. `dashboard.test.ts` covers browser decisions and response validation. Node runs
+- `mise run mini:check` runs the tests under `packages/mini/test/`. Worker tests exercise local D1
+  and `access.test.ts` checks login redirects and web paths. `dashboard.test.ts` covers browser decisions and response validation. Node runs
   `broker.test.mjs` with simulated Cloudflare calls and `ssh-helper.test.mjs` for the technician helper.
 - Under `packages/client/cmd/nixstasis`, `register_test.go` covers Mini enrollment retries and MAC checks.
   `pairing_code_test.go` and `button_pressed_test.go` exercise the local commands. `poll_test.go` checks

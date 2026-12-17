@@ -13,6 +13,11 @@ apply to Mini. The [Full device API](openapi/index.md) runs on Phoenix.
   exclusively for this limiter in the account, or choose an unused namespace. Registration uses the client IP
   (fallback `unknown`), pairing attempts use `pair:<Access subject>` and button events use
   `press:<runtime token hash>`. Exceeding the limit returns HTTP 429.
+- `WEB_PATHS` is a JSON object keyed by enrollment UUID. The default `{}` opens every web UI at `/`.
+  A configured path starts with `/` and contains at most 1,024 characters. Segments use ASCII letters,
+  digits, underscores, hyphens and dots. Segments cannot start with a dot or be empty. A single trailing
+  slash is allowed. URLs, queries, fragments and percent escapes are invalid. An invalid path returns
+  HTTP 503 on web open before provisioning. SSH always uses `/` for Access sign-in.
 
 All other bindings are secrets with string values.
 
@@ -172,8 +177,15 @@ scope or enrollment state has changed. A rejection with pairing fields cannot re
 - One web or SSH lease reserves a device for up to ten minutes from the request. Hostnames are
   `web-<lease>.<zone>` and `ssh-<lease>.<zone>`. D1 records `creating` during setup, `waiting` while the
   Worker can issue grants and `closing` during cleanup. The dashboard shows `busy` to other operators
-  until closing. Owners see `ready` only for a matching active report less than 30 seconds old.
+  until closing. Owners see `checking` while the connector is active and Access is still being verified.
+  `ready` requires a matching active report less than 30 seconds old and a verified login route.
   SSH also requires matching host and authorized keys.
+- On an active heartbeat the Worker checks the unsigned HTTPS route in the background. It expects a
+  302 to the configured Access team with the lease hostname, audience and destination path, then a
+  200 HTML page naming the lease application. It sends no credentials and follows no further redirects.
+  Each attempt has five seconds to find the application within the first 128 KiB. The Worker retries
+  on matching heartbeats until successful, then records the verified path in `leases.resources`.
+  Changing the path requires a new check. Waiting never extends the lease.
 - The client stops the connector on withdrawal, invalid grant, expiry or 30 seconds without renewed authorization.
   A heartbeat has a five-second deadline. An SSH timeout ends local SSH access immediately. Other network
   failures leave the existing timers running. A non-network heartbeat error stops the connector and light

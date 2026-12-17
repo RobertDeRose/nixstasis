@@ -5,7 +5,14 @@ export const FLASH_STATES = ["queued", "flashing", "stopping", "failed"] as cons
 /** Supported access routes. */
 export const SESSION_KINDS = ["web", "ssh"] as const;
 /** Session states, including the per-viewer readiness and ownership decisions. */
-export const SESSION_STATES = ["creating", "waiting", "ready", "closing", "busy"] as const;
+export const SESSION_STATES = [
+	"creating",
+	"waiting",
+	"checking",
+	"ready",
+	"closing",
+	"busy",
+] as const;
 /** Actions accepted by the operator API. */
 export const ACTIONS = [
 	"approve",

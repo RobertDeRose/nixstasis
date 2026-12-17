@@ -1,3 +1,4 @@
+import { accessReady, webPath } from "./access.ts";
 import { provision, retire, type BrokerLease } from "./broker.ts";
 import type { Session } from "./operator.ts";
 import { fingerprint } from "./ssh.ts";
@@ -36,21 +37,26 @@ type LeaseFields = Pick<Lease, "phase" | "hostname" | "expires" | "kind" | "ssh_
 /** Nullable projection from the device list's LEFT JOIN, including its owner match. */
 export type LeaseViewRow = Pick<
 	Device,
-	"scope" | "active_id" | "ssh_host" | "ssh_pin" | "last_seen"
+	"id" | "scope" | "active_id" | "ssh_host" | "ssh_pin" | "last_seen"
 > & {
 	owned: number | null;
+	access_path: string | null;
 } & (({ lease: string } & LeaseFields) | ({ lease: null } & Record<keyof LeaseFields, null>));
 
 /**
  * Discloses connection details only to the current owner of a ready session.
  *
  * @param d Device report and optional lease from the scoped query.
+ * @param user Viewer whose current role governs access.
+ * @param now Current time in milliseconds.
+ * @param paths Configured web destinations by device UUID.
  * @return The viewer's reservation state, or null without a reservation.
  */
 export async function leaseView(
 	d: LeaseViewRow,
 	user: Operator,
 	now: number,
+	paths: Env["WEB_PATHS"],
 ): Promise<Session | null> {
 	if (d.lease === null) return null;
 	const owner = d.owned === 1;
@@ -58,18 +64,23 @@ export async function leaseView(
 
 	const closing =
 		d.phase === "closing" || d.expires <= now || (owner && !authorizes(user, d.scope, d.kind));
-	const ready =
+	const path = ssh ? "/" : webPath(paths, d.id);
+	const connected =
 		!closing && d.phase === "waiting" && d.active_id === d.lease && now - d.last_seen < readyWindow;
+	let state: Session["state"] = d.phase;
+	if (closing) state = "closing";
+	else if (!owner) state = "busy";
+	else if (connected) state = path !== null && d.access_path === path ? "ready" : "checking";
 	return {
 		id: owner || user.admin ? d.lease : null,
 		expires: d.expires,
-		state: closing ? "closing" : !owner ? "busy" : ready ? "ready" : d.phase,
+		state,
 		kind: d.kind,
 		sshConnection:
-			owner && ready && ssh && d.ssh_key && d.ssh_pin && d.ssh_host === d.ssh_pin
+			state === "ready" && ssh && d.ssh_key && d.ssh_pin && d.ssh_host === d.ssh_pin
 				? [d.hostname, d.ssh_pin, await fingerprint(d.ssh_key)].join(" ")
 				: null,
-		url: owner && ready && !ssh ? "https://" + d.hostname + "/" : null,
+		url: state === "ready" && !ssh ? "https://" + d.hostname + path : null,
 	};
 }
 
@@ -93,14 +104,16 @@ function resourceLease(row: Lease): BrokerLease {
  * Returns the active device grant only while its owner retains permission.
  *
  * @param scope Current scope of the device, compared with the lease owner's role.
+ * @param ctx Schedules an unsigned Access check after the device connects.
  * @return Grant fields for the heartbeat or null. A lost authorization marks the lease for cleanup.
  */
-export async function grantFor(env: Env, device: string, scope: string) {
-	const row =
-		await env.DB.prepare(`SELECT l.*,d.ssh_pin FROM leases l JOIN devices d ON l.device_id=d.id
+export async function grantFor(env: Env, device: string, scope: string, ctx: ExecutionContext) {
+	const row = await env.DB.prepare(`SELECT l.*,d.ssh_pin,d.active_id,
+    json_extract(l.resources,'$.access_path') AS access_path
+    FROM leases l JOIN devices d ON l.device_id=d.id
     WHERE d.id=? AND d.status='approved' AND l.phase='waiting' AND l.expires>?`)
-			.bind(device, Date.now())
-			.first<Lease & { ssh_pin: string | null }>();
+		.bind(device, Date.now())
+		.first<Lease & Pick<Device, "active_id" | "ssh_pin"> & { access_path: string | null }>();
 	if (!row) return null;
 	const role = roleFor(env, row.email);
 	if (
@@ -109,6 +122,11 @@ export async function grantFor(env: Env, device: string, scope: string) {
 	) {
 		await withdraw(env, row);
 		return null;
+	}
+	// Public propagation must never block heartbeat delivery or the loss watchdog.
+	const path = row.kind === "ssh" ? "/" : webPath(env.WEB_PATHS, device);
+	if (row.active_id === row.id && path && path !== row.access_path) {
+		ctx.waitUntil(confirmAccess(env, row, path));
 	}
 	return {
 		remote_access_provider: "cloudflare",
@@ -135,6 +153,16 @@ export async function grantFor(env: Env, device: string, scope: string) {
 	};
 }
 
+/** Checkpoint only the current lease. A late probe cannot restore a withdrawn grant. */
+async function confirmAccess(env: Env, row: Lease, path: string) {
+	if (!(await accessReady(env, row, path))) return;
+	await env.DB.prepare(`UPDATE leases SET resources=json_set(resources,'$.access_path',?)
+		WHERE id=? AND phase='waiting' AND expires>? AND aud=?
+		AND EXISTS (SELECT 1 FROM devices WHERE id=leases.device_id AND status='approved' AND active_id=leases.id)`)
+		.bind(path, row.id, Date.now(), row.aud)
+		.run();
+}
+
 /**
  * Reserves a device and checkpoints each remote resource before publishing access.
  *
@@ -148,6 +176,7 @@ export async function open(
 	kind: Lease["kind"],
 	input?: unknown,
 ) {
+	if (kind === "web") check(webPath(env.WEB_PATHS, device), 503, "Invalid device web path");
 	const key = kind === "ssh" ? publicKey(input) : null;
 	if (kind === "ssh") {
 		check(authorizes(user, user.scope, kind), 403, "SSH permission required");

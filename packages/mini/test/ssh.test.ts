@@ -1,5 +1,6 @@
 import { it, expect, vi } from "vite-plus/test";
 import { config, call, devices, enroll, admin, support, runtime, present } from "./fixtures.ts";
+import { accessReady } from "../src/access.ts";
 import { sweep } from "../src/leases.ts";
 import { provision, retire } from "../src/broker.ts";
 
@@ -97,6 +98,11 @@ it("waits for the exact SSH key and lease acknowledgment and discloses the conne
 			sshConnection: null,
 		});
 	}
+	expect(accessReady).not.toHaveBeenCalled();
+	vi.mocked(accessReady).mockResolvedValueOnce(false);
+	await call(beat, { ...report, ssh_authorized_key: ephemeral }, runtime);
+	expect(await session()).toMatchObject({ state: "checking", sshConnection: null, url: null });
+	expect(vi.mocked(accessReady).mock.calls[0][2]).toBe("/");
 	await call(beat, { ...report, ssh_authorized_key: ephemeral }, runtime);
 	expect(await session()).toMatchObject({
 		kind: "ssh",

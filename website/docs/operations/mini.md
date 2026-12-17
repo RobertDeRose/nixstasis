@@ -33,6 +33,19 @@ The configuration already disables `workersDev` and `previewUrls`. Keep the
 `/api/*` Worker routing rule and the once-per-minute scheduled trigger. Check that the
 [rate limit namespace](../reference/mini.md#worker-bindings) is available in this account.
 
+If a device serves its UI below the root, set its approved enrollment UUID in `worker.env.WEB_PATHS`
+and publish the updated configuration. For example, replace the sample UUID in this binding with the
+one in the device detail URL.
+
+```ts
+WEB_PATHS: bindings.json<Record<string, string>>({
+  "26b9af97-5cdd-46ce-bfcb-f2ec3cc2eb03": "/cockpit/device-configuration",
+}),
+```
+
+Leave `mini.origin` on the device as a bare loopback origin. Unlisted devices open at `/`.
+Update the map if a replacement enrollment receives a new UUID.
+
 ### Initialize D1
 
 Production `DB` selects `nixstasis-mini` by name. Start with a fresh database.
@@ -131,8 +144,9 @@ to the top of the list. A shared public IP is only a hint, especially on VPNs or
 Choose **Flash light** where available and check the physical device. **Found it** and **Undo** change
 only this browser tab's visit.
 
-Choose **Open device UI** and wait for the device to report readiness. Follow the protected URL and
-sign in to the application. Choose **Stop access** when finished. Closing access preserves enrollment.
+Choose **Open device UI**. Once the device connects, **Waiting for Cloudflare Access…** means Mini
+is checking that the new sign-in page is available. Leave the reservation open. When **Open web UI**
+appears, follow the link and sign in. Choose **Stop access** when finished. This preserves enrollment.
 Web and SSH share one reservation per device. See [polling and leases](../reference/mini.md#polling-and-leases)
 for deadlines and withdrawal rules.
 
@@ -165,9 +179,10 @@ during the session persist.
    with your bare zone. The helper also accepts `NIXSTASIS_MINI_ZONE` or prompts for the zone.
 2. Leave the helper running. Paste only its temporary **public** key into the device detail page and
    choose **Request SSH**.
-3. When the device confirms the key and connector, choose **Copy connection**. Paste the line into the
-   waiting helper. It checks the zone and temporary key fingerprint, pins the approved host key for this
-   connection and starts OpenSSH. Complete the Access sign-in when prompted.
+3. Once the device and Access are ready, choose **Copy connection**. Paste the line into the waiting
+   helper. It checks the zone and temporary key fingerprint, pins the approved host key and starts
+   `cloudflared access login` at the lease's HTTPS root. Complete browser sign-in when prompted.
+   The helper discards the printed token and starts OpenSSH only after sign-in succeeds.
 4. Choose **Stop access** after disconnecting. The helper removes temporary key files on normal exit.
    The lease stays open until stopped, withdrawn or expired. Use a fresh key for each request.
 
@@ -184,6 +199,10 @@ To disable SSH, close the lease, set `mini.ssh_enabled: false`, restart the poll
   again for a fresh approval.
 - **Access never becomes ready.** Check `journalctl -u nixstasis-poll.service`, the team and zone,
   local service, connector path and outbound connectivity. For SSH check the dedicated daemon and pin.
+- **Waiting for Cloudflare Access persists.** Check the lease hostname, proxied DNS record, Access
+  application and team sign-in page. Mini expects the team page to name the application before any
+  identity provider redirect. The check retries automatically within the original lease deadline.
+- **SSH sign-in failed.** Choose **Stop access**, restart the helper and request SSH with its new key.
 - **Operator access changes.** Have a scoped administrator stop outstanding leases, remove the operator
   from the map and revoke their Access session. If a bad map disabled access, correct and republish the
   secrets. Request fresh leases for withdrawn sessions. Rotate `TUNNEL_SEED` only after closing all leases.

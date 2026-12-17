@@ -3,6 +3,7 @@ package mini
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,7 +64,7 @@ func TestIdentifyDeadline(t *testing.T) {
 					return nil
 				}}
 				defer l.stop(t.Context())
-				a := transport.IdentifyAction{ID: identifyID, ExpiresAtMS: requested.Add(time.Hour).UnixMilli()}
+				a := transport.IdentifyAction{ID: identifyID, ExpiresAtMS: requested.Add(90 * time.Second).UnixMilli()}
 				time.Sleep(time.Second)
 				l.apply(t.Context(), &a, requested)
 				if cutoff < identifyLimit {
@@ -71,7 +72,7 @@ func TestIdentifyDeadline(t *testing.T) {
 					l.apply(t.Context(), &a, time.Now())
 				}
 				a.ID = strings.ToUpper(a.ID)
-				a.ExpiresAtMS = requested.Add(time.Hour).UnixMilli()
+				a.ExpiresAtMS = requested.Add(90 * time.Second).UnixMilli()
 				l.apply(t.Context(), &a, time.Now())
 				// No polling until well after the deadline.
 				time.Sleep(time.Minute)
@@ -145,6 +146,7 @@ func TestIdentifyRefusesStaleOrInvalidStart(t *testing.T) {
 		{"bad", future, now},
 		{"00000000-0000-0000-0000-000000000000", future, now},
 		{identifyID, now.UnixMilli(), now},
+		{identifyID, now.Add(time.Hour).UnixMilli(), now},
 		{identifyID, future, now.Add(-10 * time.Second)},
 	} {
 		l := indicator{run: func(context.Context, bool) error {
@@ -289,6 +291,52 @@ func TestIdentifyCutoffDuringHeartbeat(t *testing.T) {
 		s.poll(ctx, time.Minute, client, "device")
 		if !slices.Equal(calls, []bool{true, false}) {
 			t.Fatalf("unexpected calls %v", calls)
+		}
+	})
+}
+
+func TestIdentifyHistoryBounds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		starts := 0
+		l := indicator{run: func(_ context.Context, on bool) error {
+			if on {
+				starts++
+			}
+			return nil
+		}}
+		defer l.stop(t.Context())
+		send := func(id string, stop bool) {
+			l.apply(t.Context(), &transport.IdentifyAction{
+				ID: id, Stop: stop, ExpiresAtMS: time.Now().Add(identifyLimit).UnixMilli(),
+			}, time.Now())
+		}
+		send(identifyID, false)
+		send(identifyID, true)
+		for i := 1; i < maxCompleted; i++ {
+			send(fmt.Sprintf("%08x-bbbb-4ccc-8ddd-eeeeeeeeeeee", i), true)
+		}
+		time.Sleep(90 * time.Second)
+		send(otherLease, false)
+		if l.ack.State != "failed" || len(l.completed) != maxCompleted {
+			t.Fatal("overflow failed to preserve live outcomes")
+		}
+		send(strings.ToUpper(identifyID), false)
+		if l.ack.State != "stopped" || starts != 1 {
+			t.Fatal("overflow replayed a completed action")
+		}
+		time.Sleep(identifyRetention - 90*time.Second)
+		l.apply(t.Context(), nil, time.Now())
+		if len(l.completed) != 0 {
+			t.Fatal("expired outcomes retained")
+		}
+		send(otherLease, false)
+		if starts != 1 {
+			t.Fatal("unrecorded action restarted after cache expiry")
+		}
+		time.Sleep(identifyRetention)
+		send("cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee", false)
+		if starts != 2 {
+			t.Fatal("new action blocked after replay window")
 		}
 	})
 }

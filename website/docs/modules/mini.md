@@ -1,0 +1,42 @@
+# Nixstasis Mini
+
+Mini lets a technician identify an enrolled Linux device and request temporary web or native SSH access.
+The Worker decides who can connect. The agent controls which local service the tunnel can reach.
+
+## Owns
+
+- In `packages/mini`, `src/index.ts` routes requests and runs scheduled cleanup. The browser modules in
+  `dashboard/` render device and visit views. Only the browser tab stores the technician's visit selections.
+- `src/auth.ts` verifies Access assertions and maps operators to scopes. `src/devices.ts`, `src/identify.ts`
+  and `src/ssh.ts` handle enrollment, heartbeats, physical signals and host key approval.
+- `src/leases.ts` reserves devices and issues grants. `src/broker.ts` creates and retires Cloudflare resources.
+  D1 stores device credential hashes, leases, cleanup progress and audit events. See `migrations/`.
+- In `packages/client/internal/mini`, `poll.go` coordinates grants, `grant.go` validates routes,
+  `connector_linux.go` supervises `cloudflared`, `identify.go` bounds the light and `ssh.go` checks SSH readiness.
+
+## Entry points
+
+- [Client CLI](client-cli.md) uses `nixstasis register` for enrollment. `nixstasis pairing-code` reads the
+  pending proof locally. With `mini.enabled`, `nixstasis poll` enters `mini.Run` before script discovery or
+  command handling. A local button handler invokes `nixstasis button-pressed`.
+- [Client Transport](client-transport.md) sends registration, heartbeat and button requests to
+  `/api/v1/devices/`. Heartbeats advertise `cloudflare-web-v1` and optionally `identify-v1` and `cloudflare-ssh-v1`.
+- The dashboard reads `GET /api/operator/devices` and posts actions to `/api/operator/devices/{id}/{action}`.
+  The technician runs `packages/mini/bin/nixstasis-mini-ssh` locally to generate a temporary key and connect.
+- The scheduled Worker calls `sweep` to withdraw expired or unauthorized leases and retry unfinished cleanup.
+
+## Boundaries
+
+- An administrator matches the pending code and assigns the device to their scope. Approval binds the proposed
+  runtime token. A retry cannot substitute another token. Subsequent device requests require the runtime credential.
+- Operator actions require a verified Access identity and an `OPERATORS` entry. Writes require a matching origin
+  and `X-Mini-Action: 1`. Administrators can pin host keys. Opening SSH also requires explicit `ssh` permission.
+  The Worker rechecks scope and any required SSH permission before issuing a grant. Network hints, button presses and
+  visit selections confer no permissions.
+- Web and SSH share a single reservation per device. The broker verifies the operator's Entra policy before
+  publishing DNS. Only the owner receives connection details after a matching readiness report. SSH requires
+  the pinned device key and the exact temporary operator key.
+- The agent accepts only a locally configured web origin or the dedicated SSH listener. It rejects commands
+  and enforces deadlines independently of the Worker. See [Runtime Boundaries](../runtime-boundaries.md#mini).
+- Cleanup removes DNS and disconnects the tunnel before retiring Access. A failed cleanup holds the reservation
+  for retry. Interrupted creation requires a second pass to catch delayed provider writes.

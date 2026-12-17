@@ -16,9 +16,9 @@ CREATE TABLE lights (
   scope TEXT PRIMARY KEY,
   id TEXT NOT NULL UNIQUE,
   device_id TEXT NOT NULL REFERENCES devices(id),
-  actor TEXT NOT NULL,
   email TEXT NOT NULL,
   state TEXT NOT NULL CHECK(state IN ('queued','offered','flashing','stopping','failed','off')),
+  not_before INTEGER NOT NULL DEFAULT 0,
   expires INTEGER NOT NULL
 );
 

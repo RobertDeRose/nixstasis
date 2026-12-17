@@ -3,6 +3,8 @@
 Where each part of Nixstasis runs, what it trusts, and how it is kept apart from the rest. How each component works
 inside is covered in the [Module Reference](modules/index.md).
 
+The Full deployment uses Phoenix and FRP. See [Mini](#mini) for the Worker and its dedicated connector.
+
 ## Processes
 
 - **Phoenix** runs as one OTP release. Stateful work runs in supervised processes
@@ -64,3 +66,22 @@ private key and pinned host key in a `0700` temporary directory with `0600` file
 Devices call the server at the configured `api.url`, normally `https://nixstasis.<base-domain>` through Caddy. Caddy
 reaches Phoenix and FRPS on the internal Compose network, and FRPS reaches Phoenix's `/internal/frp` plugin endpoint the
 same way.
+
+## Mini
+
+[Nixstasis Mini](modules/mini.md) runs a Worker, a static dashboard and D1. The Worker verifies the Access
+assertion and operator scope. Enrolled devices authenticate directly with a runtime token. Only the Worker
+holds the Cloudflare management token. The device receives credentials for one tunnel.
+
+The Linux poller starts a locally installed `cloudflared` child. It passes ingress rules and tunnel credentials
+in sealed, anonymous memory files (`memfd`) through `/proc/self/fd/3` and `/proc/self/fd/4`, respectively.
+The connector checks the Access team and audience and routes the lease hostname to the configured loopback
+web service or the dedicated SSH listener. The poller probes readiness on loopback and stops the child on
+withdrawal, expiry or 30 seconds without renewed authorization.
+
+For opt-in SSH, `nixstasis-mini-sshd.service` uses the standalone `/etc/ssh/nixstasis-mini-sshd.conf` and
+listens only on `127.0.0.1:2222`. It accepts Ed25519 keys for `nixstasis-support` through the root-owned
+`/usr/libexec/nixstasis/mini-ssh-authorized-keys` wrapper. The wrapper runs as `nixstasis-ssh-authority` and
+queries the poller's in-memory authority over `/run/nixstasis/mini-ssh-authority.sock`. The system daemon uses
+the separate [Full socket](reference/contracts.md#ssh-authority-sockets). The technician keeps the temporary
+private key locally. The agent removes its public key authorization when the connector stops.

@@ -162,6 +162,7 @@
 							<strong id="host-key"></strong>
 						</div>
 						<p id="ssh-note"></p>
+						<p role="alert" id="ssh-problem" hidden></p>
 						<form id="ssh-form" hidden>
 							<p id="pin-guide">
 								Obtain the host fingerprint independently from the device or a trusted admin. Enter
@@ -180,7 +181,6 @@
 								spellcheck="false"
 								required
 							></textarea>
-							<p role="alert" id="ssh-problem" hidden></p>
 							<button type="submit" class="primary" id="ssh-submit"></button>
 						</form>
 						<div id="ssh-ready" hidden>
@@ -233,6 +233,12 @@
 				<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z" /></svg>
 				<span>Flash light</span>
 			</button>
+			<button class="danger" data-action="reject">Reject</button>
+			<button class="primary" data-action="approve">Approve</button>
+			<button class="link confirm" data-action="confirm"></button>
+		</template>
+
+		<template id="web-controls">
 			<div class="web flex">
 				<button data-action="open">
 					Open device UI<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -245,9 +251,6 @@
 				<span class="connection"></span>
 				<button class="link" data-action="close">Stop access</button>
 			</div>
-			<button class="danger" data-action="reject">Reject</button>
-			<button class="primary" data-action="approve">Approve</button>
-			<button class="link confirm" data-action="confirm"></button>
 		</template>
 
 		<template id="lamp">

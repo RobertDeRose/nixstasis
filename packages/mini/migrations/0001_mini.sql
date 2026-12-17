@@ -15,6 +15,7 @@ CREATE TABLE devices (
 );
 
 CREATE UNIQUE INDEX active_mac ON devices(mac) WHERE status!='rejected';
+CREATE INDEX devices_by_status_scope ON devices(status, scope);
 CREATE INDEX past_mac ON devices(mac) WHERE status='rejected';
 
 CREATE TABLE leases (

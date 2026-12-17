@@ -1,12 +1,14 @@
 # Client Transport
 
-How the client talks to Phoenix over HTTP, and the rules every connection follows: HTTPS only, a narrow loopback
-exception, no redirects, and capped response sizes.
+For both Phoenix and the [Nixstasis Mini](mini.md) Worker, the client requires HTTPS with a narrow loopback
+exception, rejects redirects and limits response sizes.
 
 ## Owns
 
-- `packages/client/internal/transport/client.go`: the `Client` type and the request and response types for
-  registration, heartbeats, command results, and deferred payloads.
+- `packages/client/internal/transport/client.go` defines `Client`, shared registration and the Full heartbeat,
+  command result and deferred payload contracts.
+- `packages/client/internal/transport/mini.go` defines Mini heartbeat reports, route grants, identification
+  actions and the authenticated button request.
 - The HTTP client built by `NewHTTPClient` from the `api` configuration.
 
 ## Entry points
@@ -24,15 +26,18 @@ exception, no redirects, and capped response sizes.
 `PollRequest` containing telemetry, connection status and optional inventory and SSH host key evidence.
 It sets `pause_commands` while retrying a result batch.
 The client bounds telemetry before sending it. Inventory and the host key have separate limits. Request and
-response shapes are in the Device API under [OpenAPI Contracts](../reference/openapi/index.md).
+response shapes for Full are in the Device API under [OpenAPI Contracts](../reference/openapi/index.md).
 
 Mini sends a limited heartbeat with local capabilities, connection state and optional identification results.
-It rejects commands and keeps identification independent of tunnel authorization.
+It requires an empty `commands` array and keeps identification independent of tunnel authorization.
+`button-pressed` sends one fresh event ID through `ButtonPressed` without queuing or retrying.
+
 An opt-in `cloudflare-ssh-v1` device reports its Ed25519 `ssh_host_key`. An SSH grant contains a typed
 `ssh_authorize` with the lease ID as `session_ref`, fixed `target_user`, temporary `public_key` and approved
 `host_public_key`. The device reports `ssh_authorized_key` only while the matching lease, connector and
-local key lookup are ready. Omitting the grant withdraws both the route and authorization. The absolute
-lease expiry and local watchdog apply even when no response arrives.
+local key lookup are ready. A missing or invalid grant withdraws both the route and authorization.
+A retry cannot extend the lease or change the authorized keys. A transport interruption leaves the existing
+deadline in force. An SSH heartbeat timeout stops the connector immediately.
 
 ## Boundaries
 

@@ -4,13 +4,13 @@ import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { generateKeyPair, SignJWT } from "jose";
 import worker from "../src/index";
 import { sweep } from "../src/leases";
-import { hash } from "../src/common";
-import { provision, retire } from "../broker.mjs";
+import { body, hash } from "../src/common";
+import { provision, retire } from "../src/broker";
 import identification from "../migrations/0002_identification.sql?raw";
 import sshMigration from "../migrations/0003_ssh.sql?raw";
 import migration from "../migrations/0001_mini.sql?raw";
 
-vi.mock("../broker.mjs", () => ({ provision: vi.fn(), retire: vi.fn() }));
+vi.mock("../src/broker", () => ({ provision: vi.fn(), retire: vi.fn() }));
 vi.mock("jose", async (orig) => {
 	const actual = await orig<typeof import("jose")>();
 	return { ...actual, createRemoteJWKSet: () => async () => keys.publicKey };
@@ -491,5 +491,155 @@ it.each(["rotated", "disabled", "withdrawn", "swept", "expired"])(
 		await sweep(config);
 		expect(retire).toHaveBeenCalledOnce();
 		expect((await devices(sshOperator))[0].session).toBeNull();
+	},
+);
+
+it("refuses runtime credential rotation through registration", async () => {
+	const { beat } = await enroll();
+	const next = "x".repeat(43);
+	const rotate = await call(registration, {
+		...payload,
+		registration_token: replacement,
+		replacement_token: next,
+	});
+	expect(rotate.status).toBe(403);
+	expect((await call(beat, present, runtime)).status).toBe(200);
+	expect((await call(beat, present, "Bearer " + next)).status).toBe(403);
+	expect((await call(registration, payload)).status).toBe(201);
+});
+
+it.each(["waiting", "closing"])(
+	"rejects a device with a %s SSH lease and active light",
+	async (phase) => {
+		const { id, path, beat, fingerprint } = await sshFixture();
+		const report = { ...sshReport, capabilities: [...sshReport.capabilities, "identify-v1"] };
+		await call(beat, report, runtime);
+		expect((await call(path + "/pin-ssh", { fingerprint }, admin)).status).toBe(200);
+		expect((await call(path + "/ssh", { publicKey: ephemeral }, sshOperator)).status).toBe(200);
+		expect((await call(path + "/flash", {}, support)).status).toBe(200);
+		const active = await call(beat, report, runtime);
+		expect(await active.json()).toMatchObject({
+			data: { identify: { stop: false }, remote_access_profile: { name: "ssh" } },
+		});
+		if (phase === "closing") await config.DB.prepare("UPDATE leases SET phase='closing'").run();
+		expect((await call(path + "/reject", {}, admin)).status).toBe(200);
+		expect(
+			await config.DB.prepare("SELECT status,ssh_host,ssh_pin,active_id FROM devices WHERE id=?")
+				.bind(id)
+				.first(),
+		).toEqual({ status: "rejected", ssh_host: null, ssh_pin: null, active_id: null });
+		expect(await config.DB.prepare("SELECT state FROM lights").first("state")).toBe("off");
+		expect(await config.DB.prepare("SELECT id FROM leases").first()).toBeNull();
+		expect(retire).toHaveBeenCalledOnce();
+		expect((await call(beat, report, runtime)).status).toBe(403);
+	},
+);
+
+it("permanently closes web access on capability loss", async () => {
+	const { path, beat } = await enroll();
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	for (const report of [{ capabilities: [] }, present]) {
+		expect(await (await call(beat, report, runtime)).json()).toEqual({ data: { commands: [] } });
+	}
+	expect((await devices(support))[0].session.state).toBe("closing");
+	await sweep(config);
+	expect(retire).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])(
+	"withdraws light access after a scope change (delivered %s)",
+	async (delivered) => {
+		const { path, beat } = await enroll();
+		await call(beat, identifying, runtime);
+		expect((await call(path + "/flash", {}, support)).status).toBe(200);
+		if (delivered) await call(beat, identifying, runtime);
+		config.OPERATORS = JSON.stringify({ [support]: { scope: "store" } });
+		const res = await call(beat, identifying, runtime);
+		if (delivered) expect(await res.json()).toMatchObject({ data: { identify: { stop: true } } });
+		else expect(await res.json()).toEqual({ data: { commands: [] } });
+	},
+);
+
+it.each([undefined, "null", "[]", "false", "bad JSON"])(
+	"fails closed for invalid operator map %s",
+	async (value) => {
+		const { path, beat } = await enroll();
+		await call(beat, identifying, runtime);
+		expect((await call(path + "/open", {}, support)).status).toBe(200);
+		expect((await call(path + "/flash", {}, support)).status).toBe(200);
+		config = { ...config, OPERATORS: value } as Env;
+		expect((await call(api, undefined, admin)).status).toBe(503);
+		const res = await call(beat, identifying, runtime);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ data: { commands: [] } });
+		await sweep(config);
+		expect(retire).toHaveBeenCalledOnce();
+	},
+);
+
+it("accepts mixed-case JSON and returns safe API errors for invalid bodies", async () => {
+	const request = (content: string, type = "application/json") =>
+		new Request(origin + registration, {
+			method: "POST",
+			headers: { "content-type": type },
+			body: content,
+		});
+	expect(await body(request("{}", "Application/JSON; charset=utf-8"))).toEqual({});
+	for (const [req, status] of [
+		[request("{}", "text/plain"), 415],
+		[request("x".repeat(32769)), 413],
+		[request("["), 400],
+		[request("null"), 400],
+		[request("[]"), 400],
+	] as const) {
+		const res = await worker.fetch(req, config);
+		expect(res.status).toBe(status);
+		expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(res.headers.get("cache-control")).toBe("no-store");
+	}
+});
+it("cancels an oversized streamed body and releases its reader", async () => {
+	const cancel = vi.fn();
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(new Uint8Array(32769));
+		},
+		cancel,
+	});
+	const req = new Request(origin + registration, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: stream,
+	});
+	await expect(body(req)).rejects.toMatchObject({ status: 413 });
+	expect(cancel).toHaveBeenCalledOnce();
+	expect(req.body?.locked).toBe(false);
+});
+
+it.each([true, false])(
+	"allows immediate requeue after rejection while respecting a delivered light's cutoff (delivered %s)",
+	async (delivered) => {
+		const { path, beat } = await enroll();
+		await call(beat, identifying, runtime);
+		expect((await call(path + "/flash", {}, support)).status).toBe(200);
+		if (delivered) await call(beat, identifying, runtime);
+		expect((await call(path + "/reject", {}, admin)).status).toBe(200);
+		const second = crypto.randomUUID();
+		const auth = "t".repeat(43);
+		await config.DB.prepare(
+			"INSERT INTO devices(id,mac,name,status,scope,runtime_hash,last_seen,identify) VALUES(?,?,?,'approved','lab',?,?,1)",
+		)
+			.bind(second, "10:22:33:44:55:77", "second", await hash(auth), Date.now())
+			.run();
+		expect((await call(api + "/" + second + "/flash", {}, support)).status).toBe(200);
+		const next = async () =>
+			(
+				await call("/api/v1/devices/" + second + "/heartbeat", identifying, "Bearer " + auth)
+			).json();
+		if (delivered) {
+			expect(await next()).toEqual({ data: { commands: [] } });
+			await config.DB.prepare("UPDATE lights SET not_before=0").run();
+		}
+		expect(await next()).toMatchObject({ data: { identify: { stop: false } } });
 	},
 );

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A field technician can identify an unassigned device, check its label and reach its web UI through a browser.
+A field technician can identify an enrolled device, check its label and reach its web UI through a browser.
 An authorized operator can also start an approved native SSH session.
 Keep the Nixstasis Linux agent and make Mini an explicit deployment choice. Full retains its Phoenix and FRP
 workflow. Mini uses a Worker, static assets, Access and D1. No shared wildcard key is needed for remote HTTPS.
@@ -10,10 +10,10 @@ workflow. Mini uses a Worker, static assets, Access and D1. No shared wildcard k
 ## Device and operator boundaries
 
 Registration binds a MAC, random proof and separate proposed runtime credential. An administrator confirms a
-code derived from the local proof. Store hashes in D1 and support retry after approval without issuing another
-credential. Keep machine endpoints separate from Access sign-in. For humans, verify the signed application
-audience and issuer before mapping the operator to a scope. Neither a network match nor a button press changes
-authorization. Product integrations can add factory verification before accepting an enrollment.
+code derived from the local proof. Store hashes in D1. Bind approval to the proposed replacement token so a
+retry can recover only that same token. Keep machine endpoints separate from Access sign-in. Verify the signed Access
+assertion issuer and audience before mapping an operator to a scope. Network matches and button presses
+give no additional permissions. Product integrations can add factory verification before accepting an enrollment.
 
 Mini enters a dedicated poll loop before script discovery or the general command handler starts. The agent
 advertises typed local capabilities. A new capability needs a fixed request and acknowledgment contract,
@@ -31,21 +31,33 @@ that lease. The connector uses a locally selected loopback service and validates
 The lifecycle must survive lost responses and partial creation. Remove DNS and disconnect the connector before
 retiring the Access policy. Preserve an interrupted creation for a second reconciliation pass.
 
-Full integration can reuse the connector contract at the heartbeat authorization boundary in
-`packages/server/lib/nixstasis/monitoring.ex`. Mini SSH uses a separate, opt-in operator permission,
-a dedicated loopback daemon and the existing in-memory key authority. The technician helper creates a fresh
-key locally. An administrator pins the independently verified device host key. The device confirms the exact
-operator key before the Worker releases connection details. Web and SSH share one exclusive reservation per
-device. A missing grant withdraws authorization without depending on another command or a running queue.
-A host key change invalidates the reservation even if the original key reappears.
+Mini SSH uses a separate, opt-in operator permission, a dedicated loopback daemon and the existing
+in-memory key authority. The technician helper creates a fresh key locally. An administrator pins the
+independently verified device host key. The device confirms the exact operator key before the Worker
+releases connection details. Web and SSH share one exclusive reservation per device. A missing grant
+withdraws authorization without depending on another command or a running queue. A host key change
+invalidates the SSH reservation even if the original key reappears.
 
-## Validation and documentation
+## Validation
 
-Exercise registration retries, role checks, session races, cleanup retries, button ordering and flash timeouts
-in isolation. Qualify Cockpit sign-in, WebSockets, copied links, network loss and teardown on an approved
-Cloudflare zone, a Linux unit and both wired and cellular routers. Verify that a physical light stops after the
-deadline and that button events are debounced.
+- With local D1 and simulated Cloudflare responses, exercise enrollment retries and token substitution, scope
+  and role changes, competing web and SSH requests, owner-only disclosure, interrupted creation and cleanup retries.
+  Check button ordering, duplicate events and flash acknowledgment.
+- Exercise the agent with malformed, missing and expired grants, a stalled heartbeat and a stopped connector.
+  Check the light cutoff, host key changes, exact SSH key lookup and revocation. Test the technician helper's
+  zone and key checks and verify the packaged daemon, wrapper and socket selection on Linux.
+- For live qualification, use an approved Cloudflare zone and a Linux device behind wired and cellular routers.
+  Check Cockpit sign-in, WebSockets, copied links, button debouncing and the physical light cutoff. Connect with
+  native SSH, verify the host pin and test denial for a different key. Check web and SSH teardown after manual
+  stop, expiry and network loss, including removal of temporary access and provider resources.
 
-`packages/mini/README.md` owns operator setup and the hardware contract. The existing pages
-`website/docs/repository-structure.md`, `website/docs/modules/client-cli.md` and
-`website/docs/modules/client-transport.md` describe package, command and wire boundaries.
+## Documentation
+
+- `README.md`, `packages/client/README.md` and `packages/mini/README.md` cover deployment choices, packaged
+  assets, operator setup, native SSH and the hardware contract.
+- `website/docs/features/nixstasis-mini/index.md` describes the delivered behavior.
+- `website/docs/repository-structure.md`, `website/docs/modules/index.md`, `website/docs/modules/mini.md`,
+  `website/docs/modules/client-cli.md` and `website/docs/modules/client-transport.md` map the Worker and agent.
+- `website/docs/operations/client-installation.md`, `website/docs/runtime-boundaries.md` and
+  `website/docs/reference/contracts.md` cover installation, connector isolation and SSH authorization.
+- `website/docs/development/tooling.md` and `website/docs/development/tooling-reference.md` describe local checks.

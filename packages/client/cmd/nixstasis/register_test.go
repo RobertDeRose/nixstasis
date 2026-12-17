@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
@@ -63,7 +64,7 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := runRegisterWithClient(client, func(string) (string, error) { return identity.GetPrimaryMAC(identityInterface) }); err != nil {
+			if err := runRegisterWithClient(client, false, func(string) (string, error) { return identity.GetPrimaryMAC(identityInterface) }); err != nil {
 				t.Fatal(err)
 			}
 			credentials, err := identity.NewStore(identityPath).Load()
@@ -99,7 +100,7 @@ func TestPrepareRegistrationPrefersRecoveryCredentials(t *testing.T) {
 	if err := recoveryStore.Save(identity.Credentials{UUID: uuid, Token: "current-token"}); err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := prepareRegistration(runtimeStore, recoveryStore, detectMAC(firstMAC))
+	enrollment, err := prepareRegistration(runtimeStore, recoveryStore, false, detectMAC(firstMAC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestPrepareRegistrationPersistsCredentialsBeforeFirstRequest(t *testing.T) 
 	dir := t.TempDir()
 	runtimeStore := identity.NewStore(filepath.Join(dir, "id"))
 	recoveryStore := identity.NewStore(filepath.Join(dir, "registration"))
-	first, err := prepareRegistration(runtimeStore, recoveryStore, detectMAC(firstMAC))
+	first, err := prepareRegistration(runtimeStore, recoveryStore, false, detectMAC(firstMAC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +130,7 @@ func TestPrepareRegistrationPersistsCredentialsBeforeFirstRequest(t *testing.T) 
 	}
 	// A restart before receiving any response must use exactly the same secrets
 	// and MAC, even when detection would now select another interface.
-	retry, err := prepareRegistration(runtimeStore, identity.NewStore(filepath.Join(dir, "registration")), detectMAC(otherMAC))
+	retry, err := prepareRegistration(runtimeStore, identity.NewStore(filepath.Join(dir, "registration")), false, detectMAC(otherMAC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestRegistrationRetryAfterLostExchangeResponse(t *testing.T) {
 	dir := t.TempDir()
 	runtimeStore := identity.NewStore(filepath.Join(dir, "id"))
 	recoveryStore := identity.NewStore(filepath.Join(dir, "registration"))
-	first, err := prepareRegistration(runtimeStore, recoveryStore, detectMAC(firstMAC))
+	first, err := prepareRegistration(runtimeStore, recoveryStore, false, detectMAC(firstMAC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestRegistrationRetryAfterLostExchangeResponse(t *testing.T) {
 	if _, err := client.RegisterDeviceCredentials(context.Background(), device, first.Token, first.ReplacementToken); err == nil {
 		t.Fatal("expected a lost-response error")
 	}
-	retry, err := prepareRegistration(runtimeStore, recoveryStore, detectMAC(firstMAC))
+	retry, err := prepareRegistration(runtimeStore, recoveryStore, false, detectMAC(firstMAC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestPrepareRegistrationDoesNotOverwriteUnreadableRecoveryState(t *testing.T
 	if err := os.WriteFile(path, []byte("interrupted-json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := prepareRegistration(identity.NewStore(filepath.Join(dir, "id")), identity.NewStore(path), detectMAC(firstMAC))
+	_, err := prepareRegistration(identity.NewStore(filepath.Join(dir, "id")), identity.NewStore(path), false, detectMAC(firstMAC))
 	if err == nil {
 		t.Fatal("expected invalid recovery state to stop registration")
 	}
@@ -222,7 +223,7 @@ func TestPrepareRegistrationRejectsInvalidStatePath(t *testing.T) {
 	if err := os.WriteFile(parent, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := prepareRegistration(identity.NewStore(filepath.Join(dir, "id")), identity.NewStore(filepath.Join(parent, "registration")), detectMAC(firstMAC))
+	_, err := prepareRegistration(identity.NewStore(filepath.Join(dir, "id")), identity.NewStore(filepath.Join(parent, "registration")), false, detectMAC(firstMAC))
 	if err == nil {
 		t.Fatal("expected invalid registration state path to stop registration")
 	}
@@ -270,11 +271,92 @@ func TestPrepareRegistrationReusesRuntimeIdentityMAC(t *testing.T) {
 	if err := runtimeStore.Save(identity.Credentials{UUID: uuid, Token: "runtime-token", MACAddress: firstMAC}); err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := prepareRegistration(runtimeStore, identity.NewStore(filepath.Join(dir, "registration")), detectMAC(otherMAC))
+	enrollment, err := prepareRegistration(runtimeStore, identity.NewStore(filepath.Join(dir, "registration")), false, detectMAC(otherMAC))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if enrollment.MACAddress != firstMAC {
 		t.Fatalf("re-registration MAC = %q; want registered %q", enrollment.MACAddress, firstMAC)
+	}
+}
+
+// TestMiniRegistrationRetryAfterSaveFailure checks the persisted pair across
+// an interrupted identity write, a restart and explicit re-registration.
+func TestMiniRegistrationRetryAfterSaveFailure(t *testing.T) {
+	const uuid = "550e8400-e29b-41d4-a716-446655440000"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "id")
+	retry := filepath.Join(dir, "registration")
+	t.Setenv("NIXSTASIS_IDENTITY_PATH", path)
+	t.Setenv("NIXSTASIS_REGISTRATION_PATH", retry)
+	runtimeStore := identity.NewStore(path)
+	recoveryStore := identity.NewStore(retry)
+	pair, err := prepareRegistration(runtimeStore, recoveryStore, true, detectMAC(firstMAC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory at the destination prevents atomic replacement even as root.
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.UnmarshalRead(r.Body, &body); err != nil {
+			t.Error(err)
+		}
+		if body["registration_token"] != pair.Token || body["replacement_token"] != pair.ReplacementToken {
+			t.Error("Mini changed the approved pair")
+		}
+		w.WriteHeader(http.StatusCreated)
+		if err := json.MarshalWrite(w, map[string]any{"data": map[string]string{"id": uuid, "api_token": pair.ReplacementToken}}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	client, err := transport.NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runRegisterWithClient(client, true, detectMAC(firstMAC)); err == nil || !strings.Contains(err.Error(), "failed to save credentials") {
+		t.Fatalf("expected identity save failure, got %v", err)
+	}
+	saved, err := recoveryStore.LoadEnrollment()
+	if err != nil || saved != pair {
+		t.Fatal("failed identity write discarded the originally approved pair")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := runRegisterWithClient(client, true, detectMAC(otherMAC)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := runtimeStore.Load()
+	if err != nil || got.UUID != uuid || got.Token != pair.ReplacementToken || got.MACAddress != firstMAC {
+		t.Fatal("failed to recover the committed Mini identity")
+	}
+	repeat, err := prepareRegistration(runtimeStore, recoveryStore, true, detectMAC(otherMAC))
+	if err != nil || repeat.Token == got.Token || repeat.ReplacementToken != got.Token {
+		t.Fatal("Mini attempted to rotate the approved credential")
+	}
+}
+
+// TestMiniRegistrationRejectsChangedMAC prevents saved Mini credentials
+// from being presented on a different configured interface.
+func TestMiniRegistrationRejectsChangedMAC(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		dir := t.TempDir()
+		runtimeStore := identity.NewStore(filepath.Join(dir, "id"))
+		retryStore := identity.NewStore(filepath.Join(dir, "registration"))
+		if pending {
+			if _, err := prepareRegistration(runtimeStore, retryStore, true, detectMAC(firstMAC)); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := runtimeStore.Save(identity.Credentials{UUID: "550e8400-e29b-41d4-a716-446655440000", Token: identity.NewToken(), MACAddress: firstMAC}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := prepareRegistration(runtimeStore, retryStore, true, func(string) (string, error) { return otherMAC, nil })
+		if err == nil {
+			t.Fatal("reused saved Mini credentials for a different MAC")
+		}
 	}
 }

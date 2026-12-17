@@ -1,14 +1,15 @@
 # Nixstasis Mini
 
-Mini runs the existing Linux client against a Cloudflare Worker, static dashboard and D1.
+Mini connects the [Linux client](../client/README.md) to a Cloudflare Worker with a static dashboard and D1.
 The default Nixstasis installation still uses Phoenix and FRP. Mini provides enrollment, identification
 and time-limited web or native SSH access. Stary execution, provisioning and the Full command queue are
 outside this mode.
 
 ## Local checks
 
-From the repository root, run `mise run mini:check`. The tests use a local Workers runtime, D1, a test signing
-key and simulated Cloudflare API responses. Production secret bindings can stay empty for these tests.
+From the repository root, run `mise run mini:check` to install locked dependencies, check the code, run the tests
+and build Mini. For dependencies alone, run `mise run mini:install`. The tests use a local Workers runtime, D1,
+a test signing key and simulated Cloudflare API responses. Production secret bindings can stay empty for these tests.
 To inspect the dashboard locally, run `npm run db:local` and `npm run dev` in this package after installing
 the locked dependencies. Requests to the operator API require a valid Access assertion even during development.
 Use an isolated development account for any integration that can create or remove Cloudflare resources.
@@ -72,14 +73,17 @@ host, origin, redirect and WebSocket rules. The label and host are optional disp
    with permission to read the enrollment file. Match the MAC and enter the twelve hexadecimal digits in the
    approver's dashboard. Keep the full enrollment and runtime files private. A pairing code confirms possession
    of that enrollment. A factory identity check is separate.
-2. The registration retry saves the approved UUID and token. Start `nixstasis poll` through the client service.
+2. Keep the pending enrollment file intact across retries. Approval binds the proposed replacement token.
+   A retry requires the same MAC and saves the approved UUID and token. Start `nixstasis poll` through the
+   client service.
    Idle polling is bounded between one second and five minutes, or at most 30 seconds with identification enabled.
    Shorter intervals improve response time and increase request volume.
 3. Choose **Open device UI**. A single operator holds a web lease for up to ten minutes. The dashboard offers
    the protected URL after the device reports connector readiness. Use **Stop access** to end it early.
    The agent stops the connector on withdrawal, absolute expiry or 30 seconds without fresh authorization.
    In D1, check `leases` for pending cleanup and `audit` for changes. Failed cleanup keeps the reservation until
-   a retry succeeds. Removing an operator also requires ending any live session and revoking their Access session.
+   a retry succeeds. When removing an operator, close their active leases and revoke their Access session.
+   The Worker rechecks scope and any required SSH permission before issuing a grant.
 4. Rejecting or revoking blocks the old credentials. A fresh registration requires new local enrollment secrets
    and another approval. Closing a web session preserves enrollment.
 
@@ -97,12 +101,13 @@ undo changes made during the session.
 1. Install the Linux client package, OpenSSH server and cloudflared. Ensure the device has a unique Ed25519
    host key. Run `systemctl enable --now nixstasis-mini-sshd.service` on the device. The service uses
    `/etc/ssh/nixstasis-mini-sshd.conf` and only listens on `127.0.0.1:2222`. Keep that standalone configuration
-   separate from the system SSH daemon. The Mini helper uses `/run/nixstasis/mini-ssh-authority.sock`.
+   separate from the system SSH daemon. The packaged `mini-ssh-authorized-keys` wrapper selects
+   `/run/nixstasis/mini-ssh-authority.sock`.
 2. Set `mini.ssh_enabled: true` and restart `nixstasis-poll.service`. The agent advertises SSH when the
    dedicated daemon and key authority are available. Web and identification remain usable independently.
 3. An approver obtains the host fingerprint through a trusted device console or inventory. On the device,
    run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256`. Enter just the `SHA256:…` field on the
-   device detail page and choose **Pin host key**. A changed key cancels the lease. Investigate the change
+   device detail page and choose **Pin host key**. A changed host key cancels the SSH lease. Investigate the change
    and verify the replacement independently before approving it. Restart the dedicated daemon after rotation.
 4. In `OPERATORS`, grant the appropriate scoped account SSH permission. For example, use
    `{"lead@example.com":{"scope":"lab","admin":true},"support@example.com":{"scope":"lab","ssh":true}}`
@@ -118,9 +123,10 @@ undo changes made during the session.
 3. After the device confirms the exact key, lease and connector, choose **Copy connection**. Paste that
    line into the waiting helper. It checks the zone and temporary key fingerprint, pins the approved
    host key for this connection and starts OpenSSH. Complete the Access sign-in when prompted.
-4. Choose **Stop access** when finished. Closing the terminal removes the helper's temporary key files on
-   normal exit but does not close the lease. Withdrawal, expiry, host-key loss or losing authorization for
-   30 seconds stops the connector and drops the in-memory device key. A fresh request uses a new key.
+4. Choose **Stop access** when finished. The helper removes temporary key files on normal exit. The lease
+   stays open until stopped or expired. The device stops the connector and drops the temporary authorization
+   on withdrawal, expiry, host key loss or an SSH heartbeat timeout. Other network interruptions can leave
+   access active for up to 30 seconds without a fresh grant. A new request uses a new key.
 5. To disable SSH, close the lease, set `mini.ssh_enabled: false`, restart the poll service and run
    `systemctl disable --now nixstasis-mini-sshd.service`.
 
@@ -136,9 +142,13 @@ Decline identification while a higher-priority indicator owns the light. The hel
 The dashboard queues one light per scope. An undelivered request expires after 90 seconds.
 Delivery starts the ten-second window. The UI reports flashing only after acknowledgment. The client polls
 every second while identifying, runs a separate stop timer and never extends a repeated action.
+Revocation cancels queued requests immediately. If a light was already offered, the next request can queue
+immediately and waits for the previous ten-second cutoff before delivery.
+
 A button handler on the device invokes `nixstasis button-pressed` once per debounced physical press as the
-client account. It sends a fresh event ID using the device credential. Repeated delivery of the same event
-does not extend its highlight. Presses remain highlighted for one minute and expire from storage after a day.
+client account. It sends one authenticated event with a fresh ID and does not retry. The Worker rate-limits
+presses per credential. Repeated delivery of the same event does not extend its highlight. Presses stay
+highlighted for one minute and expire from storage after a day.
 
 A shared public IP is a hint. A VPN, mobile carrier or shared gateway can produce misleading matches.
 Enter the four digits after AP, the full label or the MAC address. Compare the physical label and light. **Found it** and **Undo** only change the visit in this browser tab.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -12,41 +12,54 @@ const hostname = "ssh-30e7c841-045f-4596-a8f4-01d2aeb30e21.example.test";
 const hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
 
 // Use the real OpenSSH key generator, but never contact a network or an agent.
-async function runHelper(t, connection) {
+async function runHelper(t, connection, { zone = "example.test", sshStatus = 0 } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "mini-helper-test-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const temp = mkdtempSync(join(dir, 'temp " %h ${HOME} '));
+	writeFileSync(join(temp, "keep"), "");
 	writeFileSync(join(dir, "cloudflared"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
 	writeFileSync(
 		join(dir, "ssh"),
 		`#!/bin/sh
 set -eu
 test "$3" = -i
+test "$4" = ./key
 test -s "$4"
+test -f ../keep
+mkdir leftover
 printf '%s\\n' "$@"
-cat "$(dirname "$4")/known_hosts"
+cat ./known_hosts
+exit ${sshStatus}
 `,
 		{ mode: 0o700 },
 	);
-	const child = spawn("./bin/nixstasis-mini-ssh", ["example.test"], {
-		env: { PATH: dir + ":/usr/bin:/bin" },
+	const child = spawn("./bin/nixstasis-mini-ssh", zone === null ? [] : [zone], {
+		env: { TMPDIR: temp, PATH: dir + ":/usr/bin:/bin" },
 		signal: AbortSignal.timeout(10000),
 	});
 	const end = once(child, "close");
+	let error = "";
+	child.stderr.setEncoding("utf8").on("data", (chunk) => {
+		error += chunk;
+	});
+	if (!connection) child.stdin.end();
 	const lines = createInterface({ input: child.stdout });
 	const output = [];
 	lines.on("line", (line) => {
-		if (output.length === 0) {
+		if (connection && output.length === 0) {
 			const fingerprint = createHash("sha256")
 				.update(Buffer.from(line.split(" ")[1], "base64"))
 				.digest("base64")
 				.replace(/=+$/, "");
-			child.stdin.end(connection("SHA256:" + fingerprint) + "\n");
+			const lineToSend = connection("SHA256:" + fingerprint);
+			child.stdin.end(lineToSend === null ? "" : lineToSend + "\n");
 		}
 		output.push(line);
 	});
 	const [code] = await end;
-	assert.match(output.shift(), /^ssh-ed25519 [a-zA-Z0-9+/]{68}$/);
-	return { code, output };
+	assert.deepEqual(readdirSync(temp), ["keep"]);
+	if (connection) assert.match(output.shift(), /^ssh-ed25519 [a-zA-Z0-9+/]{68}$/);
+	return { code, output, error };
 }
 
 void test("technician helper pins the host, uses the isolated identity, and cleans up", async (t) => {
@@ -55,6 +68,8 @@ void test("technician helper pins the host, uses the isolated identity, and clea
 	assert.equal(output.at(-1), hostname + " " + hostKey);
 	assert.equal(output.at(-2), "nixstasis-support@" + hostname);
 	for (const arg of [
+		"UserKnownHostsFile=./known_hosts",
+		"GlobalKnownHostsFile=/dev/null",
 		"StrictHostKeyChecking=yes",
 		"IdentityAgent=none",
 		"IdentitiesOnly=yes",
@@ -62,7 +77,6 @@ void test("technician helper pins the host, uses the isolated identity, and clea
 	]) {
 		assert.ok(output.includes(arg));
 	}
-	assert.equal(existsSync(output[3]), false);
 });
 
 for (const [reason, line] of [
@@ -78,3 +92,52 @@ for (const [reason, line] of [
 		assert.deepEqual(output, []);
 	});
 }
+
+const maxZone = "a".repeat(63) + "." + "b.".repeat(70) + "a-b.test";
+void test("technician helper accepts a 253-byte hostname and preserves SSH failure", async (t) => {
+	const host = hostname.replace("example.test", maxZone);
+	assert.equal(host.length, 253);
+	const { code, output } = await runHelper(t, (fp) => [host, hostKey, fp].join(" "), {
+		zone: maxZone,
+		sshStatus: 42,
+	});
+	assert.equal(code, 42);
+	assert.equal(output.at(-1), host + " " + hostKey);
+});
+
+for (const zone of [
+	"test",
+	"example.t",
+	"example.123",
+	"example.te-st",
+	"example.test ",
+	"example..test",
+	".example.test",
+	"example.test.",
+	"-example.test",
+	"example-.test",
+	"example.-test",
+	"example.test-",
+	"example.test\nother.test",
+	"a".repeat(64) + ".test",
+	maxZone + "a",
+]) {
+	void test("rejects invalid zone before key generation " + JSON.stringify(zone), async (t) => {
+		const { code, output, error } = await runHelper(t, null, { zone });
+		assert.equal(code, 1);
+		assert.deepEqual(output, []);
+		assert.match(error, /Invalid tunnel zone/);
+	});
+}
+
+void test("EOF at either prompt cancels without starting SSH", async (t) => {
+	for (const [zone, connection] of [
+		[null, null],
+		["example.test", () => null],
+	]) {
+		const { code, output, error } = await runHelper(t, connection, { zone });
+		assert.equal(code, 1);
+		assert.deepEqual(output, []);
+		assert.match(error, /Connection cancelled/);
+	}
+});

@@ -88,6 +88,7 @@ const sidebars: SidebarsConfig = {
             doc('modules/client-starlark-runtime', 'Client Starlark Runtime'),
             doc('modules/client-command-handler', 'Client Command Handler'),
             doc('modules/client-frp-manager', 'Client FRP Manager'),
+            doc('modules/mini', 'Nixstasis Mini'),
             doc('modules/gateway-caddy', 'Gateway Caddy'),
             doc('modules/gateway-frp', 'Gateway FRP'),
           ],

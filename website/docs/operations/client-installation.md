@@ -1,7 +1,8 @@
 # Client Installation
 
-How to install the `nixstasis` agent on a device and point it at your server. What the agent does once it is running
-is covered in [Client CLI](../modules/client-cli.md).
+Install the Linux [client](../modules/client-cli.md) and choose a control plane before registration.
+Full uses Phoenix and FRP by default. For [Nixstasis Mini](../modules/mini.md), prepare the device configuration
+before installing a package that starts registration automatically.
 
 ## Choose an install method
 
@@ -20,9 +21,10 @@ dependencies; with the `.run` installer, install them yourself first. Pick the o
 
 The packages install:
 
-- `nixstasis` at `/usr/bin/nixstasis`;
-- `frpc` at `/usr/libexec/nixstasis/frpc`;
-- templates under `/usr/share/nixstasis/`.
+- `nixstasis` at `/usr/bin/nixstasis`
+- `frpc` at `/usr/libexec/nixstasis/frpc`
+- templates under `/usr/share/nixstasis/`
+- the optional [Mini SSH daemon configuration, wrapper and service](../runtime-boundaries.md#mini)
 
 If the device has no `/etc/nixstasis/config.yaml` yet, the package creates one from
 `/usr/share/nixstasis/config.example.yaml`. An existing config is left alone.
@@ -79,6 +81,16 @@ The build uses Go's standard JSON v2 packages and vendors Go modules with a fixe
 Unlike the other methods, the flake package does not touch `/etc`, create `/etc/nixstasis/config.yaml`, or install
 systemd units. Manage the config and services with NixOS, Home Manager, or your own deployment tooling.
 
+## Configure Mini
+
+Install `cloudflared` separately. In `/etc/nixstasis/config.yaml`, set `mini.enabled: true`, point `api.url`
+at the Worker and configure the Access team, tunnel zone and loopback web origin. Use a fresh identity when
+changing control planes. Match the MAC and `nixstasis pairing-code` in the dashboard during registration.
+
+Native SSH requires `mini.ssh_enabled: true` and the separately enabled `nixstasis-mini-sshd.service`.
+Keep its configuration separate from the system SSH daemon. Follow `packages/mini/README.md` for the complete
+configuration, host key verification and operator permissions. The support account has passwordless sudo.
+
 ## Point the client at the server
 
 Set these in `/etc/nixstasis/config.yaml`, or with the matching environment variable:
@@ -89,8 +101,8 @@ Set these in `/etc/nixstasis/config.yaml`, or with the matching environment vari
 - **`api.allow_loopback_http`** (`NIXSTASIS_API_ALLOW_LOOPBACK_HTTP`): `false` by default. Turn it on only to test
   against a local HTTP mock. It allows plain HTTP to `localhost` (connected to as `127.0.0.1`) or a loopback IP, and
   skips any configured proxy. It never allows plain HTTP to a LAN or Compose address.
-- **`frp.server_addr`** (`NIXSTASIS_FRP_SERVER_ADDR`): the FRPS host that remote access tunnels connect to, usually
-  `nixstasis.<base-domain>`. The server never sends it, so set it on every device; the default is
+- **`frp.server_addr`** (`NIXSTASIS_FRP_SERVER_ADDR`) sets the FRPS host for Full remote access, usually
+  `nixstasis.<base-domain>`. Set it on each Full device. The default is
   `nixstasis.example.com`. `frp.server_port` defaults to `7000`, matching the Compose `FRPS_BIND_PORT`.
 - **`identity.interface`** (`NIXSTASIS_IDENTITY_INTERFACE`): the network interface whose MAC identifies the device.
   Leave it empty to use the interface that routes to the server. Set it when that interface has no MAC, for example

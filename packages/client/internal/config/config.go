@@ -54,15 +54,24 @@ type PollConfig struct {
 
 // MiniConfig pins local web, SSH and identification policy and optional display metadata.
 type MiniConfig struct {
-	Enabled         bool   `mapstructure:"enabled"`
-	SSHEnabled      bool   `mapstructure:"ssh_enabled"`
-	TeamName        string `mapstructure:"team_name"`
-	Zone            string `mapstructure:"zone"`
-	Origin          string `mapstructure:"origin"`
+	// Enabled selects the Mini polling loop.
+	Enabled bool `mapstructure:"enabled"`
+	// SSHEnabled opts into the dedicated loopback SSH service.
+	SSHEnabled bool `mapstructure:"ssh_enabled"`
+	// TeamName is the Cloudflare Access team slug, a single lowercase DNS label.
+	TeamName string `mapstructure:"team_name"`
+	// Zone is a lowercase DNS suffix of at least two labels, up to 251 bytes without a trailing dot.
+	Zone string `mapstructure:"zone"`
+	// Origin is an HTTP(S) URL with a literal loopback IP, explicit nonzero port and no path, query or fragment.
+	Origin string `mapstructure:"origin"`
+	// CloudflaredPath is the absolute path to the cloudflared executable.
 	CloudflaredPath string `mapstructure:"cloudflared_path"`
-	IdentifyPath    string `mapstructure:"identify_path"`
-	Label           string `mapstructure:"label"`
-	Host            string `mapstructure:"host"`
+	// IdentifyPath is the absolute path to the start/stop helper. Empty disables identification.
+	IdentifyPath string `mapstructure:"identify_path"`
+	// Label is optional display text matching [a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}.
+	Label string `mapstructure:"label"`
+	// Host is an optional display name matching [a-zA-Z0-9][a-zA-Z0-9.-]{0,126}.
+	Host string `mapstructure:"host"`
 }
 
 // ScriptsConfig holds configuration for script discovery and execution.

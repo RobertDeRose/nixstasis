@@ -1,13 +1,13 @@
 package main
 
 import (
-	"crypto/sha256"
 	"fmt"
 
 	"github.com/spf13/cobra"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/mini"
 )
 
 var pairingCodeCmd = &cobra.Command{
@@ -26,10 +26,7 @@ var pairingCodeCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("no pending enrollment: %w", err)
 		}
-		// The Worker already holds the hash. Never print the registration
-		// proof or the separate proposed runtime credential.
-		sum := sha256.Sum256([]byte(enrollment.Token))
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%x\n", sum[:6])
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), mini.PairingCode(enrollment.Token))
 		return err
 	},
 }

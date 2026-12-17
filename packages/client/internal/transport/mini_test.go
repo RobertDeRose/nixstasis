@@ -1,13 +1,17 @@
 package transport
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
 
@@ -41,7 +45,7 @@ func TestMiniHeartbeat(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			client := newTestAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "POST" || r.URL.RequestURI() != "/api/v1/devices/device/heartbeat" || r.Header.Get("Authorization") != "Bearer test-token" || r.Header.Get("Content-Type") != "application/json" {
 					t.Error("unexpected request")
 				}
@@ -49,12 +53,7 @@ func TestMiniHeartbeat(t *testing.T) {
 					t.Errorf("wrong heartbeat %s (%v)", body, err)
 				}
 				io.WriteString(w, tt.response)
-			}))
-			defer server.Close()
-			client, err := NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
-			if err != nil {
-				t.Fatal(err)
-			}
+			})
 			client.SetAPIKey("test-token")
 			got, err := client.MiniHeartbeat(t.Context(), "device", MiniReport{Status: tt.status, LeaseID: tt.id})
 			if err != nil {
@@ -78,13 +77,86 @@ func (f miniRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(f(r)))}, nil
 }
 
+// miniTestClient runs Mini requests against an in-memory response handler.
 func miniTestClient(handler miniRoundTrip) *Client {
 	return &Client{baseURL: "https://mini.example.test", apiKey: "fake-token", httpClient: &http.Client{Transport: handler}}
 }
 
+func TestMiniHTTPStatusErrors(t *testing.T) {
+	for _, code := range []int{401, 403, 429, 500, 503} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			client := newTestAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(code)
+				_, _ = io.WriteString(w, r.Header.Get("Authorization")+" private-body")
+			})
+			client.SetAPIKey("private-token")
+			_, heartbeatErr := client.MiniHeartbeat(t.Context(), "device", MiniReport{})
+			buttonErr := client.ButtonPressed(t.Context(), "device")
+			for name, err := range map[string]error{"heartbeat": heartbeatErr, "button": buttonErr} {
+				status, ok := errors.AsType[HTTPStatusError](err)
+				if !ok || int(status) != code || errors.Is(err, ErrMiniUnavailable) {
+					t.Fatalf("%s: expected HTTP status %d, got %v", name, code, err)
+				}
+				if !strings.Contains(err.Error(), strconv.Itoa(code)) || strings.Contains(err.Error(), "private") {
+					t.Errorf("%s: expected a sanitized status message, got %v", name, err)
+				}
+			}
+		})
+	}
+}
+
+// failingTransport interrupts the request or the response body before decoding.
+type failingTransport struct {
+	requestErr error
+	readErr    error
+}
+
+func (f failingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close()
+	if f.requestErr != nil {
+		return nil, f.requestErr
+	}
+	body := io.MultiReader(strings.NewReader(`{"private":`), iotest.ErrReader(f.readErr))
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+}
+
+func TestMiniHeartbeatTransportFailures(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		fail failingTransport
+	}{
+		{"request EOF", failingTransport{requestErr: io.EOF}},
+		{"request timeout", failingTransport{requestErr: context.DeadlineExceeded}},
+		{"connection loss", failingTransport{requestErr: &net.OpError{Op: "dial", Err: errors.New("private")}}},
+		{"read EOF", failingTransport{readErr: fmt.Errorf("private: %w", io.EOF)}},
+		{"closed pipe", failingTransport{readErr: io.ErrClosedPipe}},
+		{"short body", failingTransport{readErr: io.ErrUnexpectedEOF}},
+		{"read timeout", failingTransport{readErr: context.DeadlineExceeded}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &Client{baseURL: "https://private.example.test", apiKey: "private-token", httpClient: &http.Client{Transport: tt.fail}}
+			_, err := client.Poll(t.Context(), "device", PollRequest{})
+			cause := tt.fail.requestErr
+			if cause == nil {
+				cause = tt.fail.readErr
+			}
+			if _, ok := errors.AsType[*transportIOError](err); !ok || !errors.Is(err, cause) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("expected sanitized Full transport error with original cause, got %v", err)
+			}
+			_, err = client.MiniHeartbeat(t.Context(), "device", MiniReport{})
+			if !errors.Is(err, ErrMiniUnavailable) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("expected sanitized Mini network failure, got %v", err)
+			}
+			if errors.Is(err, context.DeadlineExceeded) != errors.Is(cause, context.DeadlineExceeded) {
+				t.Fatal("Mini lost the distinction between timeout and disconnection")
+			}
+		})
+	}
+}
+
 func TestMiniRejectsCommandsAndMalformedResponses(t *testing.T) {
 	for _, body := range []string{
-		"", `{}`, `{"data":{"commands":null}}`,
+		"", `{"private":`, `{}`, `{"data":{"commands":null}}`,
 		`{"data":{"commands":[{"type":"run_script"}]}}`,
 		`{"data":{"commands":[],"remote_access_token":"private"}}`,
 		`{"data":{"commands":[],"cloudflare":{"origin":"private"}}}`,
@@ -98,7 +170,7 @@ func TestMiniRejectsCommandsAndMalformedResponses(t *testing.T) {
 	} {
 		client := miniTestClient(func(*http.Request) string { return body })
 		_, err := client.MiniHeartbeat(t.Context(), "device", MiniReport{})
-		if err == nil || strings.Contains(err.Error(), "private") {
+		if err == nil || errors.Is(err, ErrMiniUnavailable) || strings.Contains(err.Error(), "private") {
 			t.Errorf("unexpected result for %s: %v", body, err)
 		}
 	}
@@ -116,17 +188,12 @@ func TestMiniIdentification(t *testing.T) {
 				report.Identify = IdentifyAck{ID: id, State: state}
 				want += `,"identify":{"id":"` + id + `","state":"` + state + `"}`
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			client := newTestAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 				if body, err := io.ReadAll(r.Body); err != nil || string(body) != want+"}" {
 					t.Errorf("unexpected report %s (%v)", body, err)
 				}
 				io.WriteString(w, `{"data":{"commands":[],"identify":`+action+`}}`)
-			}))
-			defer server.Close()
-			client, err := NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
-			if err != nil {
-				t.Fatal(err)
-			}
+			})
 			client.SetAPIKey("fake-token")
 			got, err := client.MiniHeartbeat(t.Context(), "device", report)
 			if err != nil || got.MiniGrant != (MiniGrant{}) || got.Identify == nil ||
@@ -150,21 +217,16 @@ func TestMiniIdentificationIsOptionalAndStrict(t *testing.T) {
 		{true, `{` + fields + `,"stop":"false"}`},
 		{true, `{` + fields + `,"stop":false,"args":["arbitrary"]}`},
 	} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		client := newTestAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
 			if !tt.enabled && strings.Contains(string(body), "identify") {
 				t.Errorf("unconfigured device reported identify: %s", body)
 			}
 			io.WriteString(w, `{"data":{"commands":[],"remote_access_provider":"cloudflare","identify":`+tt.action+`}}`)
-		}))
-		client, err := NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
-		if err != nil {
-			t.Fatal(err)
-		}
+		})
 		client.SetAPIKey("fake-token")
 		report := MiniReport{IdentifyCapable: tt.enabled, Identify: IdentifyAck{ID: "ignored", State: "failed"}}
 		got, err := client.MiniHeartbeat(t.Context(), "device", report)
-		server.Close()
 		if err != nil || got.Identify != nil || got.Provider != "cloudflare" {
 			t.Errorf("unexpected result for %s: %+v, %v", tt.action, got, err)
 		}

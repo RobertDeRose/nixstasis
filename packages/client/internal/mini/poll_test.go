@@ -214,3 +214,63 @@ func TestShortenedExpiryAndStaleResponse(t *testing.T) {
 		}
 	})
 }
+
+func TestLeaseRetryCeiling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := session{cfg: localConfig(), start: fakeConnector}
+		defer s.stop()
+		g := webGrant()
+		g.LeaseID = identifyID
+		g.ExpiresAtMS = time.Now().Add(5 * time.Second).UnixMilli()
+		s.apply(t.Context(), g, time.Now())
+		if !s.running() {
+			t.Fatal("initial grant rejected")
+		}
+		retry := g
+		retry.LeaseID = strings.ToUpper(g.LeaseID)
+		retry.ExpiresAtMS = time.Now().Add(time.Minute).UnixMilli()
+		s.apply(t.Context(), retry, time.Now())
+		if s.running() || s.lease != (lease{}) || s.failure == "" {
+			t.Fatal("case variant accepted or reported")
+		}
+		retry.LeaseID = g.LeaseID
+		s.apply(t.Context(), retry, time.Now())
+		if !s.running() || s.expires != g.ExpiresAtMS {
+			t.Fatal("retry lost original expiry")
+		}
+		s.apply(t.Context(), transport.MiniGrant{}, time.Now())
+		time.Sleep(5 * time.Second)
+		s.apply(t.Context(), retry, time.Now())
+		s.apply(t.Context(), retry, time.Now())
+		if s.running() || s.lease != (lease{}) || s.failure == "" {
+			t.Fatal("expired lease revived or reported")
+		}
+	})
+}
+
+func TestExpiredReplacementKeepsRetryLimits(t *testing.T) {
+	s := sshSession()
+	defer s.stop()
+	g := sshGrant(otherLease)
+	exchange(t, s, g)
+	bad := sshGrant(webGrant().LeaseID)
+	bad.ExpiresAtMS = time.Now().UnixMilli()
+	exchange(t, s, bad)
+	if s.running() || s.store.Len() != 0 || s.lease != (lease{}) {
+		t.Fatal("expired replacement retained lease or key")
+	}
+	retry := g
+	retry.SSHAuthorize.PublicKey = otherKey
+	r := exchange(t, s, retry)
+	if r.LeaseID != "" || r.SSHAuthorizedKey != "" || r.Status.Active || r.Status.Error == "" {
+		t.Fatal("reported invalid grant state")
+	}
+	if s.running() || s.store.Len() != 0 {
+		t.Fatal("retry changed pinned authorization")
+	}
+	g.ExpiresAtMS += 30000
+	exchange(t, s, g)
+	if !s.authorized() || s.expires != g.ExpiresAtMS-30000 {
+		t.Fatal("valid retry lost original expiry")
+	}
+}

@@ -19,8 +19,8 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
-// Anonymous files leave no paths or credentials behind on a crash. cloudflared
-// opens them as regular files via /proc/self/fd, including on config rereads.
+// memoryFile keeps credentials in an anonymous file that cloudflared can
+// reopen via /proc/self/fd, including on config rereads.
 func memoryFile(data []byte) (*os.File, error) {
 	fd, err := unix.MemfdCreate("nixstasis", unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
 	if err != nil {
@@ -90,7 +90,7 @@ func startConnector(ctx context.Context, cfg config.MiniConfig, cf transport.Clo
 		started <- err
 		if err == nil {
 			if err := cmd.Wait(); err != nil && ctx.Err() == nil {
-				slog.Warn("cloudflared exited unexpectedly")
+				slog.Warn("cloudflared exited unexpectedly", "error", err)
 			}
 		}
 	}()

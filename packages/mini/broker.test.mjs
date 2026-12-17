@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { provision, retire } from "./broker.mjs";
+import { provision, retire } from "./src/broker.ts";
 
 const env = {
 	CF_ACCOUNT_ID: "a".repeat(32),
@@ -359,4 +359,16 @@ void test("a tunnel lookup outage still withdraws checkpointed DNS while keeping
 	await assert.rejects(mock.close());
 	assert.ok(!mock.state.has(record));
 	assert.ok(mock.state.has(app));
+});
+
+void test("rejects malformed provider identifiers before making any request", async (t) => {
+	const { lease, calls } = fixture(t);
+	for (const key of ["CF_ACCOUNT_ID", "CF_ZONE_ID", "CF_IDP_ID"]) {
+		for (const value of ["", " /test", "a".repeat(31), "z".repeat(32), "a".repeat(32) + "/extra"]) {
+			const invalid = { ...env, [key]: value };
+			await assert.rejects(provision(invalid, lease, secret, assert.fail));
+			if (key !== "CF_IDP_ID") await assert.rejects(retire(invalid, lease));
+		}
+	}
+	assert.equal(calls.length, 0);
 });

@@ -156,7 +156,7 @@ func TestMiniHeartbeatTransportFailures(t *testing.T) {
 
 func TestMiniRejectsCommandsAndMalformedResponses(t *testing.T) {
 	for _, body := range []string{
-		"", `{"private":`, `{}`, `{"data":{"commands":null}}`,
+		"", `{"private":`, `{}`, `{"data":{}}`, `{"data":{"commands":null}}`,
 		`{"data":{"commands":[{"type":"run_script"}]}}`,
 		`{"data":{"commands":[],"remote_access_token":"private"}}`,
 		`{"data":{"commands":[],"cloudflare":{"origin":"private"}}}`,
@@ -244,13 +244,14 @@ func TestMiniSSHHeartbeat(t *testing.T) {
 		ack      = `,"ssh_authorized_key":"` + operator + `"`
 	)
 	for _, tt := range []struct {
-		active      bool
-		lease, want string
+		active               bool
+		lease, hostKey, want string
 	}{
-		{false, "", base + `false}` + pin + `}`},
-		{false, lease, base + `false}` + id + pin + `}`},
-		{true, "", base + `true}` + pin + `}`},
-		{true, lease, base + `true}` + id + pin + ack + `}`},
+		{false, "", host, base + `false}` + pin + `}`},
+		{false, lease, host, base + `false}` + id + pin + `}`},
+		{true, "", host, base + `true}` + pin + `}`},
+		{true, lease, "", `{"capabilities":["cloudflare-web-v1"],"connection_status":{"active":true}` + id + `}`},
+		{true, lease, host, base + `true}` + id + pin + ack + `}`},
 	} {
 		client := miniTestClient(func(r *http.Request) string {
 			if body, err := io.ReadAll(r.Body); err != nil || string(body) != tt.want {
@@ -260,7 +261,7 @@ func TestMiniSSHHeartbeat(t *testing.T) {
 				`,"ssh_authorize":{"session_ref":"` + lease + `","target_user":"nixstasis-support","public_key":"` + operator + `","host_public_key":"` + host + `"}}}`
 		})
 		got, err := client.MiniHeartbeat(t.Context(), "device", MiniReport{
-			Status: telemetry.ConnectionStatus{Active: tt.active}, LeaseID: tt.lease, SSHHostKey: host, SSHAuthorizedKey: operator,
+			Status: telemetry.ConnectionStatus{Active: tt.active}, LeaseID: tt.lease, SSHHostKey: tt.hostKey, SSHAuthorizedKey: operator,
 		})
 		want := MiniSSHAuthorize{SessionRef: lease, TargetUser: "nixstasis-support", PublicKey: operator, HostPublicKey: host}
 		if err != nil || got.LeaseID != lease || got.Profile.Name != "ssh" || got.SSHAuthorize != want {

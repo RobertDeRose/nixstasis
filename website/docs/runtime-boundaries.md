@@ -43,8 +43,8 @@ A browser terminal passes through four parties, and each one has to agree before
 2. **The client** validates the authorization and keeps the public key only in its in-memory SSH authority, never on
    disk.
 3. **The OpenSSH helper**, `nixstasis ssh-authorized-keys`, runs as the locked `nixstasis-ssh-authority` user. It
-   validates `%u %t %k`, asks the client over `/run/nixstasis/ssh-authority.sock`, and prints a key only on an exact
-   allow. It cannot run client commands and has no file fallback.
+   validates `%u %t %k`, queries the [Full socket](reference/contracts.md#ssh-authority-sockets) and
+   prints a key only on an exact allow. It cannot run client commands and has no file fallback.
 4. **OpenSSH** authenticates the `nixstasis-support` account with `AuthorizedKeysFile none`. FRP only carries the
    connection.
 
@@ -77,11 +77,11 @@ The Linux poller starts a locally installed `cloudflared` child. It passes ingre
 in sealed, anonymous memory files (`memfd`) through `/proc/self/fd/3` and `/proc/self/fd/4`, respectively.
 The connector checks the Access team and audience and routes the lease hostname to the configured loopback
 web service or the dedicated SSH listener. The poller probes readiness on loopback and stops the child on
-withdrawal, expiry or 30 seconds without renewed authorization.
+withdrawal, expiry or [loss of authorization](reference/mini.md#polling-and-leases).
 
 For opt-in SSH, `nixstasis-mini-sshd.service` uses the standalone `/etc/ssh/nixstasis-mini-sshd.conf` and
 listens only on `127.0.0.1:2222`. It accepts Ed25519 keys for `nixstasis-support` through the root-owned
 `/usr/libexec/nixstasis/mini-ssh-authorized-keys` wrapper. The wrapper runs as `nixstasis-ssh-authority` and
-queries the poller's in-memory authority over `/run/nixstasis/mini-ssh-authority.sock`. The system daemon uses
-the separate [Full socket](reference/contracts.md#ssh-authority-sockets). The technician keeps the temporary
+queries the poller's in-memory authority through the dedicated
+[Mini socket](reference/contracts.md#ssh-authority-sockets). The technician keeps the temporary
 private key locally. The agent removes its public key authorization when the connector stops.

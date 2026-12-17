@@ -3,48 +3,7 @@
 import { minute, readyWindow } from "../src/constants.ts";
 import { publicKey } from "../src/keys.ts";
 
-/** @typedef {{id: string, state: "queued"|"flashing"|"stopping"|"failed", expires: number}} Flash */
-/** @typedef {{fingerprint: string, pinned: boolean, changed: boolean}} HostKey */
-/**
- * @typedef {Object} Session
- * @property {string|null} id
- * @property {"web"|"ssh"} kind
- * @property {"creating"|"waiting"|"ready"|"closing"|"busy"} state
- * @property {number} expires
- * @property {string|null} url
- * @property {string|null} sshConnection
- */
-/**
- * @typedef {Object} Device
- * @property {string} id
- * @property {string} name
- * @property {string} mac
- * @property {string|null} label
- * @property {string|null} host
- * @property {number} lastSeen
- * @property {number|null} pressedAt
- * @property {boolean} pending
- * @property {boolean} online
- * @property {boolean} sharedIp
- * @property {boolean} identify
- * @property {boolean} web
- * @property {boolean} failed
- * @property {Flash|null} flash
- * @property {HostKey|null} ssh
- * @property {Session|null} session
- */
-/**
- * @typedef {Object} Snapshot
- * @property {number} now
- * @property {string} email
- * @property {string} scope
- * @property {boolean} admin
- * @property {boolean} ssh
- * @property {boolean} limited
- * @property {Device[]} devices
- */
-/** @typedef {"approve"|"reject"|"open"|"close"|"flash"|"stop"|"pin-ssh"|"ssh"} Action */
-/** @typedef {(device: Device, action: Action, input: Record<string,string>) => Promise<void>} Change */
+/** @import {Action, Device, Flash, Session, Snapshot} from "../src/operator.ts" */
 /** @typedef {Map<string,Action>} Pending */
 
 /**
@@ -58,11 +17,19 @@ import { publicKey } from "../src/keys.ts";
  * @property {Set<string>} tried
  * @property {string} visitKey
  */
-/** @typedef {() => View|null} GetView */
-/** @typedef {(d: Device, add: boolean) => void} Mark */
 
 const SECOND = 1000;
 export const LIGHT_LOCK = "light";
+
+/** @param {string} id Device ID. */
+export function accessLock(id) {
+	return "access:" + id;
+}
+
+/** @param {string} id Device ID. */
+export function adminLock(id) {
+	return "admin:" + id;
+}
 
 /**
  * Groups mutually exclusive writes across both views.
@@ -77,9 +44,9 @@ export function lockKey(id, action) {
 			return LIGHT_LOCK;
 		case "approve":
 		case "reject":
-			return "admin:" + id;
+			return adminLock(id);
 		default:
-			return "access:" + id;
+			return accessLock(id);
 	}
 }
 
@@ -123,8 +90,24 @@ export function matchesLabel(d, value) {
 	if (!normalized) return false;
 	if (label === normalized || (/^\d{4}$/.test(normalized) && label === "ap-" + normalized))
 		return true;
+	/** @param {string} text MAC address or operator input. */
 	const mac = (text) => text.toLowerCase().replace(/[:.\s-]/g, "");
 	return mac(d.mac) === mac(normalized);
+}
+
+/** @param {Device} d Listed device. */
+export function usable(d) {
+	return d.online && !d.pending;
+}
+
+/** @param {Device} d Listed device. */
+export function canOpen(d) {
+	return usable(d) && d.web && !d.session;
+}
+
+/** @param {Device} d Listed device. */
+export function canFlash(d) {
+	return usable(d) && d.identify;
 }
 
 /**
@@ -138,7 +121,7 @@ export function matchesFilter(d, query, filter) {
 	return (
 		[d.name, d.mac, d.label, d.host].some((v) => v?.toLowerCase().includes(term)) &&
 		(filter === "all" ||
-			(filter === "online" && d.online && !d.pending) ||
+			(filter === "online" && usable(d)) ||
 			(filter === "pending" && d.pending) ||
 			(filter === "sessions" && !!d.session))
 	);
@@ -147,22 +130,123 @@ export function matchesFilter(d, query, filter) {
 /**
  * @param {Device} d Listed device.
  * @param {number} now Current time.
- * @return {boolean} Whether the button can still identify this device.
+ * @return {d is Device & {pressedAt:number}} Whether the button can still identify this device.
  */
 export function pressed(d, now) {
 	return d.pressedAt != null && now < d.pressedAt + minute;
 }
 
+/** @param {Device} d Listed device. */
+export function deviceStatus(d) {
+	if (d.pending) return "Pending";
+	return d.online ? "Online" : "Offline";
+}
+
 /**
  * @param {Device} d Listed device.
  * @param {number} now Current time.
- * @return {boolean} Whether this light still reserves the scope.
+ * @return {string} Highest-priority identification cue for a row.
+ */
+export function rowStatus(d, now) {
+	if (pressed(d, now)) return "Button pressed";
+	if (usable(d) && d.sharedIp) return "Shared public IP";
+	return deviceStatus(d);
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @param {number} now Current time.
+ * @return {string} Identification guidance for device details.
+ */
+export function deviceHint(d, now) {
+	if (pressed(d, now)) return "Button pressed · " + age(d.pressedAt, now);
+	if (d.pending) return "Waiting for pairing approval.";
+	return canFlash(d) ? "Identify this device by its light." : "Identify this device by its label.";
+}
+
+/**
+ * @param {boolean} confirmed Already found this visit.
+ * @param {boolean} recent Current button press.
+ * @param {boolean} tried Flash acknowledged this visit.
+ * @return {string} Label for the available confirmation method.
+ */
+export function confirmLabel(confirmed, recent, tried) {
+	if (confirmed) return "✓ Found · Undo";
+	if (recent) return "Confirm ID";
+	return tried ? "Found it" : "Check label";
+}
+
+/**
+ * @param {Device[]} devices Filtered list.
+ * @param {boolean} review Whether the operator is reviewing this visit.
+ * @return {{online:number, text:string}} Status count and display text.
+ */
+export function listCount(devices, review) {
+	const online = devices.filter(usable).length;
+	if (review) return { online, text: devices.length + " found" };
+	const waiting = devices.filter((d) => d.pending).length;
+	const text = online + (online === 1 ? " device" : " devices") + " online";
+	return { online, text: text + (waiting ? " · " + waiting + " pending" : "") };
+}
+
+/**
+ * @param {boolean} review Whether the operator is reviewing this visit.
+ * @param {number} total Number of devices before filtering.
+ * @return {string} Explanation for an empty list.
+ */
+export function emptyMessage(review, total) {
+	if (review) return "No devices confirmed for this visit.";
+	return total ? "No matches. Try another name or filter." : "No devices have checked in yet.";
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @param {number} now Current time.
+ * @return {d is Device & {flash:Flash}} Whether the request is queued, running or stopping.
  */
 export function active(d, now) {
 	return !!d.flash && d.flash.state !== "failed" && now < d.flash.expires;
 }
 
 /**
+ * @param {Device} d Listed device.
+ * @param {number} now Current time.
+ * @return {boolean} Whether the device has acknowledged an unexpired flash.
+ */
+export function lit(d, now) {
+	return active(d, now) && d.flash.state === "flashing";
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @param {number} now Current time.
+ * @param {string} [expected] Request ID captured by the control or write acknowledgement.
+ * @return {d is Device & {flash:Flash}} Whether the same live flash can still be stopped.
+ */
+export function canStop(d, now, expected = d.flash?.id) {
+	return active(d, now) && d.flash.id === expected && d.flash.state !== "stopping";
+}
+
+/**
+ * Failed stops still reserve the slot until the hardware cutoff.
+ * @param {Device[]} devices Listed devices.
+ * @param {number} now Current time.
+ * @return {Device|undefined} Device reserving the light.
+ */
+export function lightHolder(devices, now) {
+	return devices.find((d) => d.flash && now < d.flash.expires);
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @return {boolean} Whether an administrator may revoke while cleanup finishes.
+ */
+export function canRevoke(d) {
+	return !d.pending && (!d.session || d.session.state === "closing");
+}
+
+/**
+ * Describe the indicator, including any remaining acknowledged flash time.
  * @param {Device} d Listed device.
  * @param {number} now Current time.
  * @param {boolean} tried Whether a flash was acknowledged this visit.
@@ -185,8 +269,7 @@ export function lightStatus(d, now, tried) {
  */
 export function freshSession(d, now) {
 	return (
-		d.online &&
-		!d.pending &&
+		usable(d) &&
 		d.session?.state === "ready" &&
 		now < d.lastSeen + readyWindow &&
 		now < d.session.expires
@@ -213,6 +296,7 @@ export function nextExpiry(devices, now) {
 }
 
 /**
+ * Return the destination of a current, owned HTTPS session.
  * @param {Device} d Listed device.
  * @param {number} now Current time.
  * @return {string|undefined} Safe web destination for the ready owner.
@@ -229,9 +313,10 @@ export function readyUrl(d, now) {
 }
 
 /**
+ * Allow an identified reservation to be closed until the server reports it closing.
  * A slow read can put the conservative local clock ahead of the server.
  * @param {Session|null} session Last confirmed reservation.
- * @return {boolean} Whether the operator can still ask the Worker to close it.
+ * @return {session is Session & {id:string}} Whether the operator can still ask the Worker to close it.
  */
 export function canClose(session) {
 	return !!session?.id && session.state !== "closing";
@@ -239,17 +324,29 @@ export function canClose(session) {
 
 /**
  * @param {Device} d Listed device.
+ * @param {Action|undefined} action Outstanding access write.
+ * @return {Session["kind"]} Current or requested access kind.
+ */
+export function accessKind(d, action) {
+	return d.session?.kind ?? (action === "ssh" || action === "pin-ssh" ? "ssh" : "web");
+}
+
+/**
+ * Describe a pending access change or the current reservation.
+ * @param {Device} d Listed device.
  * @param {number} now Current time.
  * @param {Action|undefined} action Outstanding access write.
  * @param {string|undefined} url Validated destination.
+ * @param {boolean} fresh Whether the visible tab has a current snapshot.
  * @return {string} Access summary for either session kind.
  */
-export function accessStatus(d, now, action, url) {
+export function accessStatus(d, now, action, url, fresh) {
 	const s = d.session;
+	if (!fresh && s?.state === "ready") return "Checking access…";
 	if (!s) {
 		if (action === "pin-ssh") return "Pinning host key…";
 		if (action) return "Requesting access…";
-		if (!d.online || !d.web || d.pending) return "Unavailable";
+		if (!canOpen(d)) return "Unavailable";
 		return d.failed ? "Connection failed" : "";
 	}
 	if (action === "close" || s.state === "closing") return "Closing…";
@@ -265,17 +362,44 @@ export function accessStatus(d, now, action, url) {
 }
 
 /**
+ * Return the SSH action the operator may take now.
  * @param {Snapshot} model Current permissions.
  * @param {Device} d Selected device.
  * @return {"pin-ssh"|"ssh"|undefined} Allowed operation before checking outstanding writes.
  */
 export function sshAction(model, d) {
-	if (!d.ssh || !d.online || d.pending || d.session) return;
+	if (!d.ssh || !usable(d) || d.session) return;
 	if (d.ssh.changed || !d.ssh.pinned) return model.admin ? "pin-ssh" : undefined;
 	if (model.ssh) return "ssh";
 }
 
 /**
+ * Explain which prerequisites still block the SSH workflow.
+ * @param {Snapshot} model Current permissions.
+ * @param {Device} d Selected device with SSH support.
+ * @param {number} now Current time.
+ * @param {string} line Available connection line.
+ * @param {boolean} busy Whether an access change is outstanding.
+ * @return {string} Guidance for the SSH panel.
+ */
+export function sshNotes(model, d, now, line, busy) {
+	if (!d.ssh) return "";
+	const { pinned, changed } = d.ssh;
+	const notes = [];
+	if (changed) notes.push("Verify why the host key changed before trusting a replacement.");
+	if (!pinned || changed) {
+		if (!model.admin) notes.push("Ask an admin to verify and pin the host key.");
+		else if (d.session) notes.push("End the current session before pinning.");
+		else if (!d.online) notes.push("The device must be online to pin its host key.");
+	} else if (!model.ssh) notes.push("Your account cannot request SSH access.");
+	else if (d.session?.kind === "web") notes.push("End web access before requesting SSH.");
+	else if (!d.session && !d.online) notes.push("SSH requires an online device.");
+	else if (freshSession(d, now) && !line && !busy) notes.push("SSH connection line unavailable.");
+	return notes.join(" ");
+}
+
+/**
+ * Recheck permissions, the host pin and local deadlines before exposing a connection line.
  * @param {Snapshot} model Current permissions.
  * @param {Device} d Selected device.
  * @param {number} now Current time.

@@ -57,7 +57,7 @@ interface Reply<T> {
 type Options = { method?: "GET" | "POST" | "DELETE"; body?: unknown; missingOK?: boolean };
 
 /** Raises only fixed, secret-free provider diagnostics. */
-function check(condition: unknown, message: string): asserts condition {
+function assertProvider(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
@@ -66,7 +66,9 @@ function single<T>(items: T[] | undefined): T | undefined {
 	return Array.isArray(items) && items.length === 1 ? items[0] : undefined;
 }
 
-/** Strips request headers, response bodies and fetch errors from failures.
+/**
+ * Strips request headers, response bodies and fetch errors from failures.
+ *
  * @return Null only for explicitly tolerated missing resources.
  */
 async function request<T>(
@@ -94,7 +96,7 @@ async function request<T>(
 	// DNS deletion can return just {result: {id}}.
 	const dnsDelete =
 		method === "DELETE" && path.startsWith("/zones/") && data?.success === undefined;
-	check(
+	assertProvider(
 		response.ok &&
 			(data?.success === true || dnsDelete) &&
 			!data?.errors?.length &&
@@ -109,7 +111,7 @@ function broker(env: Config, lease: BrokerLease) {
 	const { CF_ACCOUNT_ID: account, CF_ZONE_ID: zone, CF_API_TOKEN: token } = env;
 	const { id, resources } = lease;
 	const hostname = lease.hostname.toLowerCase();
-	check(
+	assertProvider(
 		dnsId.test(account) &&
 			dnsId.test(zone) &&
 			token &&
@@ -176,7 +178,7 @@ function broker(env: Config, lease: BrokerLease) {
 
 	/** Checks both provider identity and exact resource ownership before use. */
 	function verify(resource: Resource, value: ProviderObject, expectedId?: string) {
-		check(
+		assertProvider(
 			resource.format.test(value?.id) &&
 				(!expectedId || value.id === expectedId) &&
 				resource.owns(value),
@@ -185,14 +187,15 @@ function broker(env: Config, lease: BrokerLease) {
 		return value;
 	}
 
-	/** Recovers an unacknowledged creation only from a unique exact match.
+	/**
+	 * Recovers an unacknowledged creation only from a unique exact match.
 	 * A saved ID locates a resource but cannot by itself authorize deletion.
 	 */
 	async function find(resource: Resource) {
 		const { key, path, format, filter } = resource;
 		const saved = resources[key];
 		if (saved != null) {
-			check(format.test(saved), `Invalid ${key}`);
+			assertProvider(format.test(saved), `Invalid ${key}`);
 			const data = await api(`${path}/${saved}`, { missingOK: true });
 			if (data) {
 				const value = verify(resource, data.result, saved);
@@ -203,7 +206,7 @@ function broker(env: Config, lease: BrokerLease) {
 		const { result, result_info: info } = await api<ProviderObject[]>(
 			`${path}?${query.toString()}`,
 		);
-		check(
+		assertProvider(
 			Array.isArray(result) &&
 				result.length <= 1 &&
 				(info?.total_pages ?? 0) <= 1 &&
@@ -212,14 +215,16 @@ function broker(env: Config, lease: BrokerLease) {
 		);
 		if (!result.length) return null;
 		const value = verify(resource, result[0], saved);
-		check(resource !== tunnel || !value.deleted_at, "Unexpected deleted tunnel");
+		assertProvider(resource !== tunnel || !value.deleted_at, "Unexpected deleted tunnel");
 		return value;
 	}
 
 	return { api, name, hostname, tunnel, app, dns, find, verify };
 }
 
-/** Verifies the effective Access policy before exposing the public route.
+/**
+ * Verifies the effective Access policy before exposing the public route.
+ *
  * @return Audience for the lease-bound connector.
  */
 async function verifyAccess(
@@ -233,12 +238,12 @@ async function verifyAccess(
 	// Some app responses identify the policy without expanding its rules.
 	if (policy && uuid.test(policy.id) && policy.include == null) {
 		const { result } = await api<Policy>(`${path}/${app.id}/policies/${policy.id}`);
-		check(result?.id === policy.id, "Unexpected Cloudflare Access policy ID");
+		assertProvider(result?.id === policy.id, "Unexpected Cloudflare Access policy ID");
 		policy = result;
 	}
 	const include = single(policy?.include);
 	const required = single(policy?.require);
-	check(
+	assertProvider(
 		typeof app.aud === "string" &&
 			/^[\da-f]{64}$/i.test(app.aud) &&
 			single(app.allowed_idps) === idp &&
@@ -257,9 +262,13 @@ async function verifyAccess(
 	return app.aud;
 }
 
-/** Ensures the tunnel, Access app and DNS record in publication order.
+/**
+ * Ensures the tunnel, Access app and DNS record in publication order.
+ *
  * @param secret Single-tunnel credential derived by the Worker.
  * @param save Persists the cumulative resource IDs before the next provider call.
+ * @return The verified tunnel ID and Access audience.
+ * @throws If provider resources cannot be verified or checkpointed.
  */
 export async function provision(
 	env: Config,
@@ -269,7 +278,7 @@ export async function provision(
 ) {
 	const { email } = lease;
 	const idp = env.CF_IDP_ID;
-	check(
+	assertProvider(
 		typeof idp === "string" &&
 			(uuid.test(idp) || dnsId.test(idp)) &&
 			emailPattern.test(email) &&
@@ -284,7 +293,7 @@ export async function provision(
 	async function ensure(resource: Resource, body: unknown) {
 		let value = await find(resource);
 		if (!value) {
-			check(resources[resource.key] == null, `Missing saved ${resource.key}`);
+			assertProvider(resources[resource.key] == null, `Missing saved ${resource.key}`);
 			const { result } = await api(resource.path, { method: "POST", body });
 			value = verify(resource, result);
 		}
@@ -327,8 +336,11 @@ export async function provision(
 	return { tunnel_id: tunnelId, aud };
 }
 
-/** Removes DNS and disconnects the tunnel before releasing Access protection.
+/**
+ * Removes DNS and disconnects the tunnel before releasing Access protection.
  * Can be retried after partial provisioning or retirement.
+ *
+ * @throws If ownership is ambiguous or cleanup needs a later retry.
  */
 export async function retire(env: Config, lease: BrokerLease) {
 	const { api, tunnel, app, dns, find } = broker(env, lease);
@@ -347,7 +359,7 @@ export async function retire(env: Config, lease: BrokerLease) {
 		if (!value) return;
 		const data = await api(`${resource.path}/${value.id}`, deletion);
 		const removed = data ? data.result?.id === value.id : !(await find(resource));
-		check(removed, `Incomplete deletion of ${resource.key}`);
+		assertProvider(removed, `Incomplete deletion of ${resource.key}`);
 	}
 
 	// Still disconnect the origin if DNS removal fails. Keep Access in place

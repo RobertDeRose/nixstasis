@@ -7,19 +7,33 @@ import {
 	json,
 	type Device,
 	type Operator,
-	type Lease,
-} from "./common";
-import { credentialHash } from "./auth";
-import { lightGrant, rejectLight, networkHint, type Light } from "./identify";
-import { publicKey } from "./keys";
-import { fingerprint } from "./ssh";
-import { grantFor, cleanup, rejectLease } from "./leases";
-import { credential, minute, onlineWindow, readyWindow, uuid } from "./constants";
+	limit,
+} from "./common.ts";
+import { credential, credentialHash } from "./auth.ts";
+import { lightGrant, rejectLight, networkHint, lightView } from "./identify.ts";
+import { publicKey } from "./keys.ts";
+import { fingerprint } from "./ssh.ts";
+import {
+	grantFor,
+	cleanup,
+	rejectLease,
+	leaseView,
+	ownerMatch,
+	type LeaseViewRow,
+} from "./leases.ts";
+import type { Snapshot } from "./operator.ts";
+import { deviceListLimit, minute, onlineWindow, uuid } from "./constants.ts";
 
-/** Binds the exact proposed runtime token to a paired enrollment, allowing retries. */
+/**
+ * Binds the exact proposed runtime token to a paired enrollment, allowing retries.
+ *
+ * @param req Device MAC, proposed credential and enrollment proof.
+ * @return A pending enrollment or the previously approved credential.
+ * @throws Problem when the credentials are invalid, disallowed or rate limited.
+ */
 export async function register(req: Request, env: Env) {
 	const source = req.headers.get("CF-Connecting-IP") ?? "unknown";
-	check((await env.ENROLL.limit({ key: source })).success, 429, "Slow down");
+	await limit(env, source);
 	const { mac_address, product_name, registration_token, replacement_token } = await body(req);
 	check(
 		typeof mac_address === "string" && /^([a-f\d]{2}:){5}[a-f\d]{2}$/i.test(mac_address),
@@ -42,43 +56,35 @@ export async function register(req: Request, env: Env) {
 	// Lock the initial proof and proposed credential together before the operator approves.
 	const device = await db
 		.prepare(`INSERT INTO devices(id,mac,name,status,proof_hash,proposed_hash,last_seen)
-    SELECT ?,?,?,'pending',?,?,? WHERE NOT EXISTS (
-      SELECT 1 FROM devices WHERE mac=? AND status='rejected' AND
-      (proof_hash IN (?,?) OR proposed_hash IN (?,?) OR runtime_hash IN (?,?)))
+    SELECT ?1,?2,?3,'pending',?4,?5,?6 WHERE NOT EXISTS (
+      SELECT 1 FROM devices WHERE mac=?2 AND status='rejected' AND
+      (proof_hash IN (?4,?5) OR proposed_hash IN (?4,?5) OR runtime_hash IN (?4,?5)))
     ON CONFLICT(mac) WHERE status!='rejected' DO UPDATE SET last_seen=excluded.last_seen
       WHERE status='pending' AND proof_hash=excluded.proof_hash AND proposed_hash=excluded.proposed_hash
     RETURNING id`)
-		.bind(
-			crypto.randomUUID(),
-			mac,
-			name,
-			proof,
-			proposed,
-			Date.now(),
-			mac,
-			proof,
-			proposed,
-			proof,
-			proposed,
-			proof,
-			proposed,
-		)
+		.bind(crypto.randomUUID(), mac, name, proof, proposed, Date.now())
 		.first<{ id: string }>();
 	if (device) return json({ id: device.id, registration_token, approval_status: "pending" }, 201);
 	// Repeating the proposed token after a lost response is safe. A prior proof alone
 	// cannot rotate or recover the committed runtime credential.
 	const approved = await db
-		.prepare(`UPDATE devices SET runtime_hash=?,proof_hash=NULL,proposed_hash=NULL
-    WHERE mac=? AND status='approved' AND
-    ((runtime_hash IS NULL AND proof_hash=? AND proposed_hash=?) OR runtime_hash=?)
+		.prepare(`UPDATE devices SET runtime_hash=?1,proof_hash=NULL,proposed_hash=NULL
+    WHERE mac=?2 AND status='approved' AND
+    ((runtime_hash IS NULL AND proof_hash=?3 AND proposed_hash=?1) OR runtime_hash=?1)
     RETURNING id`)
-		.bind(proposed, mac, proof, proposed, proposed)
+		.bind(proposed, mac, proof)
 		.first<{ id: string }>();
 	check(approved, 403, "Registration unavailable");
 	return json({ id: approved.id, api_token: replacement_token, approval_status: "approved" }, 201);
 }
 
-/** Updates the authenticated device report and returns any still-authorized work. */
+/**
+ * Updates the authenticated device report and returns any still-authorized work.
+ *
+ * @param id Device whose capabilities and readiness are refreshed.
+ * @return Device response containing only currently approved grants.
+ * @throws Problem if the bearer credential does not belong to an approved device.
+ */
 export async function heartbeat(req: Request, env: Env, id: string) {
 	const token = await credentialHash(req);
 	const data = await body(req);
@@ -98,19 +104,19 @@ export async function heartbeat(req: Request, env: Env, id: string) {
 	const lease = data.remote_access_lease_id;
 	const active =
 		connection?.active === true && typeof lease === "string" && uuid.test(lease) ? lease : null;
-	const device = await env.DB.prepare(`UPDATE devices SET last_seen=?,web=?,ssh_host=?,
-    active_id=(SELECT l.id FROM leases l WHERE l.id=? AND l.device_id=devices.id AND l.phase='waiting'
-      AND ((l.kind='web' AND ?=1) OR (l.kind='ssh' AND l.ssh_key=? AND devices.ssh_pin=?))),
-    fault=?,identify=?,label=?,host=?,network=?
-    WHERE id=? AND status='approved' AND runtime_hash=? RETURNING scope`)
+	// A ready report must identify the waiting lease and prove the capability.
+	// SSH also requires the exact operator key and the pinned host key.
+	const device = await env.DB.prepare(`UPDATE devices SET last_seen=?1,web=?2,ssh_host=?3,
+    active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
+      AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
+    fault=?6,identify=?7,label=?8,host=?9,network=?10
+    WHERE id=?11 AND status='approved' AND runtime_hash=?12 RETURNING scope`)
 		.bind(
 			Date.now(),
 			Number(web),
 			sshHost,
 			active,
-			Number(web),
 			publicKey(data.ssh_authorized_key),
-			sshHost,
 			connection?.error ? 1 : 0,
 			Number(identify),
 			label,
@@ -126,8 +132,13 @@ export async function heartbeat(req: Request, env: Env, id: string) {
 	return json({ commands: [], ...grant, ...action });
 }
 
-/** Applies a scoped enrollment decision, withdrawing local access before remote cleanup.
+/**
+ * Applies a scoped enrollment decision, withdrawing local access before remote cleanup.
+ *
+ * @param scope Scope displayed when the operator opened the pairing dialog.
  * @param code Physical pairing code required while the device is pending.
+ * @param approve True to pair a pending device. Rejection also schedules remote teardown.
+ * @throws Problem for missing permission, invalid pairing or a lost decision race.
  */
 export async function decide(
 	env: Env,
@@ -135,6 +146,7 @@ export async function decide(
 	id: string,
 	approve: boolean,
 	code: unknown,
+	scope: unknown,
 ) {
 	check(user.admin, 403, "Approver required");
 	const db = env.DB;
@@ -144,8 +156,9 @@ export async function decide(
 		404,
 		"Unknown device",
 	);
-	if (approve || device.status === "pending") {
-		check((await env.ENROLL.limit({ key: "pair:" + user.subject })).success, 429, "Slow down");
+	// A rejection carrying pairing fields must never become an approved-device revocation.
+	if (approve || code !== undefined || scope !== undefined || device.status === "pending") {
+		await limit(env, "pair:" + user.subject);
 		check(device.status === "pending" && device.proof_hash, 409, "Device already processed");
 		check(
 			typeof code === "string" &&
@@ -157,6 +170,9 @@ export async function decide(
 			403,
 			"Check the pairing code on the device",
 		);
+		check(scope === user.scope, 409, "Pairing scope changed. Check the device again.");
+	} else {
+		check(device.status === "approved", 409, "Device already processed");
 	}
 	const change = approve
 		? db
@@ -165,9 +181,9 @@ export async function decide(
 				)
 				.bind(user.scope, id, device.proof_hash)
 		: db
-				.prepare(`UPDATE devices SET status='rejected',scope=?,web=0,identify=0,network=NULL,
-      ssh_host=NULL,ssh_pin=NULL,active_id=NULL WHERE id=? AND status=? AND (status='pending' OR scope=?)`)
-				.bind(user.scope, id, device.status, user.scope);
+				.prepare(`UPDATE devices SET status='rejected',scope=?1,web=0,identify=0,network=NULL,
+      ssh_host=NULL,ssh_pin=NULL,active_id=NULL WHERE id=?2 AND status=?3 AND (status='pending' OR scope=?1)`)
+				.bind(user.scope, id, device.status);
 	const [updated, , closing] = await db.batch<{ id: string }>([
 		change,
 		audit(db, id, user.subject, approve ? "approved" : "rejected"),
@@ -178,54 +194,37 @@ export async function decide(
 	if (lease) await cleanup(env, lease.id);
 }
 
-type LeaseFields = Pick<
-	Lease,
-	"subject" | "phase" | "hostname" | "expires" | "kind" | "ssh_key" | "email"
->;
-type DeviceRow = Omit<Device, "scope" | "proof_hash" | "proposed_hash" | "runtime_hash"> & {
+type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash"> & {
 	pressed_at: number | null;
-} & (({ lease: string } & LeaseFields) | ({ lease: null } & Record<keyof LeaseFields, null>));
+} & LeaseViewRow;
 
-/** Discloses connection details only to the current owner of a ready session. */
-async function sessionView(d: DeviceRow, user: Operator, now: number) {
-	if (d.lease === null) return null;
-	const owner = d.subject === user.subject && d.email === user.email;
-	const ssh = d.kind === "ssh";
-
-	const closing = d.phase === "closing" || d.expires <= now || (owner && ssh && !user.ssh);
-	const ready =
-		!closing && d.phase === "waiting" && d.active_id === d.lease && now - d.last_seen < readyWindow;
-	return {
-		id: owner || user.admin ? d.lease : null,
-		expires: d.expires,
-		state: closing ? "closing" : !owner ? "busy" : ready ? "ready" : d.phase,
-		kind: d.kind,
-		sshConnection:
-			owner && user.ssh && ready && ssh && d.ssh_key && d.ssh_pin && d.ssh_host === d.ssh_pin
-				? [d.hostname, d.ssh_pin, await fingerprint(d.ssh_key)].join(" ")
-				: null,
-		url: owner && ready && !ssh ? "https://" + d.hostname + "/" : null,
-	};
-}
-
-/** Lists scoped devices and a bounded set of approval candidates for administrators. */
+/**
+ * Lists scoped devices and a bounded set of approval candidates for administrators.
+ *
+ * @param req Source of the daily egress hint used for display.
+ * @return A snapshot with no runtime credentials or provider secrets.
+ */
 export async function listDevices(env: Env, user: Operator, req: Request) {
 	const net = await networkHint(req, env);
 	const now = Date.now();
-	const light = await env.DB.prepare(
-		"SELECT * FROM lights WHERE scope=? AND expires>? AND state!='off'",
-	)
-		.bind(user.scope, now)
-		.first<Light>();
+	const light = await lightView(env, user.scope, now);
 	const { results } =
-		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.last_seen,d.web,d.fault,d.active_id,d.identify,d.label,d.host,d.network,d.ssh_host,d.ssh_pin,
+		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.identify,d.label,d.host,d.network,d.ssh_host,d.ssh_pin,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
-    l.id AS lease,l.subject,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,l.email
+    l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key
     FROM devices d LEFT JOIN leases l ON l.device_id=d.id
     WHERE (d.status='pending' AND ?=1) OR (d.status='approved' AND d.scope=?)
     ORDER BY pressed_at DESC,(l.id IS NOT NULL) DESC, (d.last_seen>=?) DESC,
-       coalesce(d.label,d.name) COLLATE NOCASE,d.mac LIMIT 251`)
-			.bind(now - minute, Number(user.admin), user.scope, now - onlineWindow)
+       coalesce(d.label,d.name) COLLATE NOCASE,d.mac LIMIT ?`)
+			.bind(
+				now - minute,
+				user.subject,
+				user.email,
+				Number(user.admin),
+				user.scope,
+				now - onlineWindow,
+				deviceListLimit + 1,
+			)
 			.all<DeviceRow>();
 	return json({
 		now,
@@ -233,9 +232,9 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 		scope: user.scope,
 		admin: user.admin,
 		ssh: user.ssh,
-		limited: results.length > 250,
+		limited: results.length > deviceListLimit,
 		devices: await Promise.all(
-			results.slice(0, 250).map(async (d) => {
+			results.slice(0, deviceListLimit).map(async (d) => {
 				const age = now - d.last_seen;
 				return {
 					id: d.id,
@@ -245,14 +244,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 					pressedAt: d.pressed_at,
 					sharedIp: !!net && net === d.network,
 					identify: !!d.identify,
-					flash:
-						light?.device_id === d.id
-							? {
-									id: light.id,
-									state: light.state === "offered" ? "queued" : light.state,
-									expires: light.expires,
-								}
-							: null,
+					flash: light?.device === d.id ? light.flash : null,
 					mac: d.mac,
 					pending: d.status === "pending",
 					lastSeen: d.last_seen,
@@ -267,9 +259,9 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 								}
 							: null,
 					failed: !!d.fault,
-					session: await sessionView(d, user, now),
+					session: await leaseView(d, user, now),
 				};
 			}),
 		),
-	});
+	} satisfies Snapshot);
 }

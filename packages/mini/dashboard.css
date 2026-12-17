@@ -11,12 +11,18 @@
 	--deep: #054991;
 	--line: #dae2e9;
 	--mint: #08715b;
+	--danger: #a13334;
+	--ok: #109775;
+	--neutral: #94a4b1;
+	--surface: #f8fafc;
+	--surface-muted: #eff4f8;
+	--neutral-soft: #e7ecf2;
+	--ok-soft: #e2f5ef;
+	--amber: #ffb500;
+	--font-fallback: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 	font:
 		15px/1.48 "Red Hat Text",
-		-apple-system,
-		BlinkMacSystemFont,
-		"Segoe UI",
-		sans-serif;
+		var(--font-fallback);
 	color: var(--ink);
 	background: #f3f6f9;
 	overflow-wrap: anywhere;
@@ -35,10 +41,7 @@ h2,
 .brand {
 	font:
 		650 30px/1.2 "Red Hat Display",
-		-apple-system,
-		BlinkMacSystemFont,
-		"Segoe UI",
-		sans-serif;
+		var(--font-fallback);
 	letter-spacing: -0.026em;
 }
 h2 {
@@ -94,7 +97,7 @@ summary,
 	cursor: pointer;
 }
 button:enabled:hover,
-.button:not(:disabled):hover {
+.button:hover {
 	background: #f0f6fd;
 	border-color: var(--blue);
 }
@@ -124,7 +127,7 @@ summary:hover,
 	background: var(--deep);
 }
 .danger {
-	color: #a13334;
+	color: var(--danger);
 }
 button[aria-busy="true"] {
 	cursor: progress;
@@ -208,7 +211,7 @@ header {
 	text-overflow: ellipsis;
 }
 #avatar {
-	background: #e7ecf2;
+	background: var(--neutral-soft);
 	border-radius: 50%;
 	width: 34px;
 	aspect-ratio: 1;
@@ -269,7 +272,7 @@ select {
 	background: white;
 }
 .list-head {
-	background: #f9fbfc;
+	background: var(--surface);
 	padding: 13px 21px;
 	font-size: 14px;
 }
@@ -284,22 +287,22 @@ select {
 	width: 7px;
 	height: 7px;
 	border-radius: 50%;
-	background: #94a4b1;
+	background: var(--neutral);
 	margin-right: 7px;
 	vertical-align: 2px;
 }
 #count:before {
 	margin: 0 13px 1px 3px;
 	vertical-align: 1px;
-	box-shadow: 0 0 0 4px #e7ecf2;
+	box-shadow: 0 0 0 4px var(--neutral-soft);
 }
 #count.online:before {
-	box-shadow: 0 0 0 4px #e2f2ee;
+	box-shadow: 0 0 0 4px var(--ok-soft);
 }
 #count.online:before,
 .online .status:before,
 .pressed .matches span:before {
-	background: #109775;
+	background: var(--ok);
 }
 ul {
 	padding: 0;
@@ -407,8 +410,8 @@ li .web .link {
 	padding: 7px;
 }
 .found {
-	background: #e7f5f1;
-	color: #0b6652;
+	background: var(--ok-soft);
+	color: var(--mint);
 	font-weight: 600;
 }
 .found:not(:disabled):hover {
@@ -421,10 +424,10 @@ li .web .link {
 	overflow: visible;
 }
 .led {
-	fill: #94a4b1;
+	fill: var(--neutral);
 }
 .online .led {
-	fill: #109775;
+	fill: var(--ok);
 }
 .lens {
 	fill: #b4c5ce;
@@ -433,7 +436,7 @@ li .web .link {
 	opacity: 0;
 }
 .lit .lens {
-	fill: #ffb900;
+	fill: var(--amber);
 	stroke: #ce7800;
 	animation: light 1.45s ease-in-out infinite;
 }
@@ -444,8 +447,8 @@ li .web .link {
 @keyframes light {
 	0%,
 	100% {
-		fill: #ffb500;
-		filter: drop-shadow(0 0 3px #ffb104);
+		fill: var(--amber);
+		filter: drop-shadow(0 0 3px var(--amber));
 	}
 	50% {
 		fill: #f8db88;
@@ -494,7 +497,7 @@ summary .icon {
 	margin: auto;
 }
 .web-top {
-	background: #f8fafc;
+	background: var(--surface);
 	border-bottom: 1px solid var(--line);
 	padding: 15px 22px;
 	flex-wrap: wrap;
@@ -511,7 +514,7 @@ summary .icon {
 	height: 190px;
 	display: grid;
 	place-content: center;
-	background: #eff4f8;
+	background: var(--surface-muted);
 	border-radius: 12px;
 }
 .lit .illustration {
@@ -556,12 +559,12 @@ dd {
 }
 .status {
 	font-size: 13px;
-	background: #eff4f8;
+	background: var(--surface-muted);
 	border-radius: 20px;
 	padding: 4px 10px;
 }
 .online .status {
-	background: #e2f5ef;
+	background: var(--ok-soft);
 	color: var(--mint);
 }
 .access .web {
@@ -585,7 +588,7 @@ dd {
 	color: var(--muted);
 }
 #host-key.changed {
-	color: #a13334;
+	color: var(--danger);
 }
 #ssh p,
 #ssh label {
@@ -605,13 +608,13 @@ dd {
 	font-size: 16px;
 }
 #ssh-line {
-	background: #f8fafc;
+	background: var(--surface);
 }
 #detail .tools {
 	margin-top: 10px;
 	justify-content: space-between;
 }
-#detail .danger {
+#detail .tools .danger {
 	margin-left: auto;
 }
 dialog {
@@ -642,7 +645,7 @@ dialog input {
 #ssh-problem,
 #problem {
 	background: #fff0ef;
-	color: #943530;
+	color: var(--danger);
 	padding: 12px;
 	border-radius: 8px;
 	margin-bottom: 16px;
@@ -729,9 +732,7 @@ dialog input {
 	}
 	#operator {
 		position: absolute;
-		width: 1px;
-		height: 1px;
-		clip-path: inset(50%);
+		width: 0;
 	}
 	#avatar {
 		width: 29px;
@@ -819,7 +820,6 @@ dialog input {
 		width: 100%;
 	}
 	li .web .link {
-		min-height: 32px;
 		padding: 5px;
 	}
 	li .actions .confirm {

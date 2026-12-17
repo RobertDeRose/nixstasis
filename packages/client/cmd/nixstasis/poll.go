@@ -238,7 +238,7 @@ func backoffDelay(failures int, base time.Duration) time.Duration {
 }
 
 type pollClient interface {
-	Poll(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus telemetry.ConnectionStatus) (*transport.PollResponse, error)
+	Poll(ctx context.Context, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus) (*transport.PollResponse, error)
 	SendCommandResults(ctx context.Context, uuid string, results []transport.CommandResult) error
 	FetchCommandPayload(ctx context.Context, uuid, ref string) (*transport.CommandPayload, error)
 }
@@ -262,13 +262,13 @@ type remoteAccessPollState struct {
 }
 
 type inventoryPollClient interface {
-	PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus telemetry.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error)
+	PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error)
 }
 
 // secureHeartbeatPollClient is implemented by the real transport client. The
 // optional interface keeps lightweight test and E2E poll clients compatible.
 type secureHeartbeatPollClient interface {
-	PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus telemetry.ConnectionStatus, inventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error)
+	PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus, inventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error)
 }
 
 func collectCommandInventory(ctx context.Context, state *remoteAccessPollState) *transport.CommandInventoryEvidence {
@@ -278,14 +278,14 @@ func collectCommandInventory(ctx context.Context, state *remoteAccessPollState) 
 	return inventory.Collect(ctx, state.commandInventoryProbe)
 }
 
-func sendHeartbeat(ctx context.Context, client pollClient, uuid string, payload telemetry.Payload, frpStatus telemetry.ConnectionStatus, commandInventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error) {
+func sendHeartbeat(ctx context.Context, client pollClient, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus, commandInventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error) {
 	if secure, ok := client.(secureHeartbeatPollClient); ok {
-		return secure.PollWithInventoryAndHostKey(ctx, uuid, payload, frpStatus, commandInventory, sshHostKey)
+		return secure.PollWithInventoryAndHostKey(ctx, uuid, payload, status, commandInventory, sshHostKey)
 	}
 	if extended, ok := client.(inventoryPollClient); ok {
-		return extended.PollWithInventory(ctx, uuid, payload, frpStatus, commandInventory)
+		return extended.PollWithInventory(ctx, uuid, payload, status, commandInventory)
 	}
-	return client.Poll(ctx, uuid, payload, frpStatus)
+	return client.Poll(ctx, uuid, payload, status)
 }
 
 // resolvePollMAC returns the identity MAC for heartbeats. Without a configured
@@ -332,7 +332,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 	scriptReports, scriptErrors := runScripts(ctx, executor, scripts)
 
 	// Get FRP Status
-	frpStatus := frpManager.GetStatus()
+	status := frpManager.GetStatus()
 
 	// Construct Payload
 	payload := telemetry.Payload{
@@ -355,7 +355,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 	}
 
 	slog.Debug("Sending telemetry", "scripts", len(payload.Scripts), "uptime", payload.Device.Uptime)
-	resp, err := sendHeartbeat(ctx, client, uuid, payload, frpStatus, commandInventory, sshHostKey)
+	resp, err := sendHeartbeat(ctx, client, uuid, payload, status, commandInventory, sshHostKey)
 	if err != nil {
 		return err
 	}

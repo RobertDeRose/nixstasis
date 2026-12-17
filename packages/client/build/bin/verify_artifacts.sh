@@ -17,17 +17,6 @@ CLIENT_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd)
 DIST_DIR="${DIST_DIR:-dist}"
 VERIFY_INSTALLERS="${VERIFY_INSTALLERS:-false}"
 
-#######################################
-# Report an artifact failure and exit.
-# Globals:
-#   None
-# Arguments:
-#   Error message
-# Outputs:
-#   Message to stderr
-# Returns:
-#   Exits with status 1.
-#######################################
 fail() {
   printf '%s\n' "$1" >&2
   exit 1
@@ -126,17 +115,6 @@ file lib/systemd/system/nixstasis-registration.service
 EOF
 }
 
-#######################################
-# Run installer extraction or cleanup with the required privileges.
-# Globals:
-#   None
-# Arguments:
-#   Command and arguments
-# Outputs:
-#   Command output
-# Returns:
-#   Command status, or exits with status 1 if sudo is unavailable.
-#######################################
 as_root() {
   if [ "$(id -u)" -eq 0 ]; then
     "$@"

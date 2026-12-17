@@ -8,8 +8,7 @@
 		"deploy": "cf deploy",
 		"check": "cf workers types && vp check",
 		"format": "vp fmt",
-		"test": "node --test broker.test.mjs ssh.test.mjs && vp test --run",
-		"typecheck": "cf workers types && vp check --no-fmt --no-lint",
+		"test": "node --test test/*.test.mjs && vp test --run",
 		"db:local": "cf d1 migrations apply 00000000-0000-4000-8000-000000000002 --local"
 	},
 	"dependencies": {

@@ -68,9 +68,9 @@ type MiniConfig struct {
 	CloudflaredPath string `mapstructure:"cloudflared_path"`
 	// IdentifyPath is the absolute path to the start/stop helper. Empty disables identification.
 	IdentifyPath string `mapstructure:"identify_path"`
-	// Label is optional display text matching [a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}.
+	// Label is optional display text. The Worker stores null unless it matches [a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}.
 	Label string `mapstructure:"label"`
-	// Host is an optional display name matching [a-zA-Z0-9][a-zA-Z0-9.-]{0,126}.
+	// Host is an optional display name. The Worker stores null unless it matches [a-zA-Z0-9][a-zA-Z0-9.-]{0,126}.
 	Host string `mapstructure:"host"`
 }
 

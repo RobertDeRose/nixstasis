@@ -1,3 +1,5 @@
+import type { Session } from "./operator.ts";
+
 /** An HTTP failure with a message safe for the caller. */
 export class Problem extends Error {
 	constructor(
@@ -24,14 +26,19 @@ export type Device = {
 	proposed_hash: string | null;
 	runtime_hash: string | null;
 	last_seen: number;
+	/** Capability flags from the latest heartbeat, encoded as 0 or 1. */
 	web: number;
 	identify: number;
 	label: string | null;
 	host: string | null;
+	/** Daily digest of the device's public egress address. */
 	network: string | null;
+	/** Current reported SSH key, which can differ from the administrator's pin. */
 	ssh_host: string | null;
 	ssh_pin: string | null;
+	/** Lease whose connector and, for SSH, authorized key the device confirmed. */
 	active_id: string | null;
+	/** Set to 1 when the last connection report included an error. */
 	fault: number;
 };
 
@@ -48,32 +55,66 @@ export type Operator = {
 export type Lease = {
 	id: string;
 	device_id: string;
-	kind: "web" | "ssh";
+	kind: Session["kind"];
 	ssh_key: string | null;
 	email: string;
 	subject: string;
 	hostname: string;
 	expires: number;
+	/** Provisioning or cleanup lock deadline in epoch milliseconds. */
 	busy_until: number;
+	/** A value of 1 requires a second cleanup pass for delayed provider writes. */
 	recheck: number;
 	phase: "creating" | "waiting" | "closing";
+	/** JSON checkpoint of verified provider identifiers. */
 	resources: string;
 	tunnel_id: string | null;
 	aud: string | null;
 };
 
 /** Headers common to all Mini API responses, including errors. */
-export const apiHeaders = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+const apiHeaders = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
 /** Wraps successful API data in the client envelope. */
 export function json(data: unknown, status = 200) {
 	return Response.json({ data }, { status, headers: apiHeaders });
 }
 
-/** Untrusted JSON object whose fields require endpoint validation. */
-export type Body = Record<string, unknown>;
+/**
+ * Sends an expected API problem or a generic service failure.
+ *
+ * @param error Untrusted exception. Only Problem messages may reach the client.
+ * @return A non-cacheable error response.
+ */
+export function problem(error: unknown) {
+	const expected = error instanceof Problem;
+	if (!expected) console.error("Mini request failed");
+	return Response.json(
+		{ error: expected ? error.message : "Service unavailable" },
+		{ status: expected ? error.status : 503, headers: apiHeaders },
+	);
+}
 
-/** Reads one bounded JSON object, including requests without a Content-Length. */
+/**
+ * Charges a registration, pairing or physical event against its own rate limit.
+ *
+ * @param key Source IP or purpose-prefixed identity.
+ * @throws Problem with status 429 when the key has exhausted its allowance.
+ */
+export async function limit(env: Env, key: string) {
+	check((await env.ENROLL.limit({ key })).success, 429, "Slow down");
+}
+
+/** Untrusted JSON object whose fields require endpoint validation. */
+type Body = Record<string, unknown>;
+
+/**
+ * Reads one bounded JSON object, including requests without a Content-Length.
+ *
+ * @param req Incoming request. Consumes its stream and cancels oversized bodies.
+ * @return A JSON object for endpoint-specific validation.
+ * @throws Problem with status 400, 413 or 415 for an invalid request.
+ */
 export async function body(req: Request): Promise<Body> {
 	check(
 		req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === "application/json",
@@ -116,8 +157,13 @@ export const encode = (s: string) => new TextEncoder().encode(s);
 export const hash = async (s: string) =>
 	new Uint8Array(await crypto.subtle.digest("SHA-256", encode(s))).toHex();
 
-/** Derives a domain-separated signature using the deployment's ASCII seed.
+/**
+ * Derives a domain-separated signature using the deployment's ASCII seed.
+ *
+ * @param seed Lowercase hex string used as ASCII key bytes.
  * @param message A purpose-prefixed input including the lease or day.
+ * @return The raw 32-byte signature.
+ * @throws Problem with status 503 if the deployment seed is invalid.
  */
 export async function hmacSha256(seed: string, message: string) {
 	check(/^[0-9a-f]{64}$/.test(seed), 503, "Tunnel seed missing");
@@ -131,9 +177,11 @@ export async function hmacSha256(seed: string, message: string) {
 	return new Uint8Array(await crypto.subtle.sign("HMAC", key, encode(message)));
 }
 
-/** Records a successful single-row mutation.
+/**
+ * Records a successful single-row mutation.
  * Place immediately after its mutation in the same D1 batch. SQLite changes()
  * refers to the previous statement, so a lost race produces no audit row.
+ *
  * @return A prepared statement for that batch.
  */
 export function audit(

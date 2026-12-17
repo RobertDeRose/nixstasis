@@ -1,11 +1,21 @@
 # Architecture Overview
 
-Nixstasis has three parts: the client on each managed device, the server, and a gateway of Caddy and FRPS in front of
-the server. Devices always connect outward, so no inbound ports are opened on them; remote SSH reaches each device's own `sshd`
-through its FRP tunnel.
+The Linux client initiates outbound connections in both deployments. Its configuration selects the
+registration endpoint and poll loop. Each deployment has its own enrollment and authorization records.
 
-The server is written in Elixir with the Phoenix framework, so its pages and diagrams often call it Phoenix. The client
-is written in Go.
+## Mini
+
+The [Mini Worker](modules/mini.md) serves a static dashboard and checks operator identities through
+Cloudflare Access. D1 holds enrollment, identification and lease state. The Worker creates a tunnel,
+Access policy and DNS record for each lease. The client starts `cloudflared` with the lease credential
+and routes traffic to a locally selected web service or dedicated SSH listener. The technician connects
+through Access. See [Mini data flow](data-flow.md#mini) and the [API reference](reference/mini.md).
+
+## Full
+
+The default deployment uses the Go client, an Elixir server built with Phoenix, and a gateway running
+Caddy and FRPS. SSH reaches the device's system daemon through an FRP tunnel. The diagram and remaining
+sections describe Full.
 
 ```mermaid
 flowchart TB

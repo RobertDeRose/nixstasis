@@ -3,7 +3,6 @@ package mini
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json/jsontext"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -27,58 +26,6 @@ func webGrant() transport.MiniGrant {
 			TunnelSecret: base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32))),
 			TeamName:     "my-team", Hostname: "web-ab12.example.test", AUD: strings.Repeat("b", 64),
 		},
-	}
-}
-
-func TestLocalPolicy(t *testing.T) {
-	cfg := localConfig()
-	if err := validateLocal(cfg); err != nil {
-		t.Fatal(err)
-	}
-	for _, origin := range []string{"http://localhost:80", "http://localhost.example.test:80", "http://127.0.0.1:0", "http://127.0.0.1", "ssh://127.0.0.1:22", "http://127.0.0.1:80/", "https://[::]:443", "http://127.0.0.1@192.0.2.1:80", "http://127.0.0.1:80?", "http://127.0.0.1:80#x"} {
-		if validOrigin(origin) {
-			t.Errorf("accepted %q", origin)
-		}
-	}
-	if !validOrigin("https://[::1]:443") {
-		t.Error("IPv6 loopback rejected")
-	}
-	for _, zone := range []string{"", "com", ".example.test", "*.example.test", "example.test.", "example..test"} {
-		bad := cfg
-		bad.Zone = zone
-		if validateLocal(bad) == nil {
-			t.Errorf("accepted zone %q", zone)
-		}
-	}
-	cfg.TeamName = "bad.team"
-	if validateLocal(cfg) == nil {
-		t.Error("accepted invalid team")
-	}
-	cfg = localConfig()
-	cfg.CloudflaredPath = "cloudflared"
-	if validateLocal(cfg) == nil {
-		t.Error("allowed PATH lookup")
-	}
-}
-
-func TestIngress(t *testing.T) {
-	cfg := localConfig()
-	cf := webGrant().Cloudflare
-	got, err := ingress(cfg, cf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := jsontext.Value(`{
-		"tunnel":"` + cf.TunnelID + `","credentials-file":"/proc/self/fd/4",
-		"warp-routing":{"enabled":false},
-		"ingress":[
-			{"hostname":"web-ab12.example.test","service":"http://127.0.0.1:9090",
-			 "originRequest":{"access":{"required":true,"teamName":"my-team","audTag":["` + cf.AUD + `"]}}},
-			{"service":"http_status:404"}
-		]}`)
-	actual := jsontext.Value(got)
-	if want.Canonicalize() != nil || actual.Canonicalize() != nil || string(want) != string(actual) {
-		t.Error("ingress did not match pinned web route and deny-all fallback")
 	}
 }
 
@@ -182,11 +129,11 @@ func TestRotationReadinessAndWithdrawal(t *testing.T) {
 	second := s.process
 	g.LeaseID = "33333333-3333-4333-8333-333333333333"
 	s.apply(ctx, g, time.Now())
-	if second == s.process || s.leaseID != g.LeaseID {
+	if second == s.process || s.active.leaseID != g.LeaseID {
 		t.Fatal("lease change ignored")
 	}
 	s.apply(ctx, transport.MiniGrant{}, time.Now())
-	if s.running() || s.leaseID != "" || s.status(ctx).Error != "" {
+	if s.running() || s.active.leaseID != "" || s.status(ctx).Error != "" {
 		t.Fatal("withdrawal failed")
 	}
 }
@@ -230,19 +177,19 @@ func TestLeaseRetryCeiling(t *testing.T) {
 		retry.LeaseID = strings.ToUpper(g.LeaseID)
 		retry.ExpiresAtMS = time.Now().Add(time.Minute).UnixMilli()
 		s.apply(t.Context(), retry, time.Now())
-		if s.running() || s.lease != (lease{}) || s.failure == "" {
+		if s.running() || s.active != (lease{}) || s.failure == "" {
 			t.Fatal("case variant accepted or reported")
 		}
 		retry.LeaseID = g.LeaseID
 		s.apply(t.Context(), retry, time.Now())
-		if !s.running() || s.expires != g.ExpiresAtMS {
+		if !s.running() || s.active.expires != g.ExpiresAtMS {
 			t.Fatal("retry lost original expiry")
 		}
 		s.apply(t.Context(), transport.MiniGrant{}, time.Now())
 		time.Sleep(5 * time.Second)
 		s.apply(t.Context(), retry, time.Now())
 		s.apply(t.Context(), retry, time.Now())
-		if s.running() || s.lease != (lease{}) || s.failure == "" {
+		if s.running() || s.active != (lease{}) || s.failure == "" {
 			t.Fatal("expired lease revived or reported")
 		}
 	})
@@ -256,7 +203,7 @@ func TestExpiredReplacementKeepsRetryLimits(t *testing.T) {
 	bad := sshGrant(webGrant().LeaseID)
 	bad.ExpiresAtMS = time.Now().UnixMilli()
 	exchange(t, s, bad)
-	if s.running() || s.store.Len() != 0 || s.lease != (lease{}) {
+	if s.running() || s.access.store.Len() != 0 || s.active != (lease{}) {
 		t.Fatal("expired replacement retained lease or key")
 	}
 	retry := g
@@ -265,12 +212,12 @@ func TestExpiredReplacementKeepsRetryLimits(t *testing.T) {
 	if r.LeaseID != "" || r.SSHAuthorizedKey != "" || r.Status.Active || r.Status.Error == "" {
 		t.Fatal("reported invalid grant state")
 	}
-	if s.running() || s.store.Len() != 0 {
+	if s.running() || s.access.store.Len() != 0 {
 		t.Fatal("retry changed pinned authorization")
 	}
 	g.ExpiresAtMS += 30000
 	exchange(t, s, g)
-	if !s.authorized() || s.expires != g.ExpiresAtMS-30000 {
+	if !s.access.authorized(t.Context(), s.active.authorization) || s.active.expires != g.ExpiresAtMS-30000 {
 		t.Fatal("valid retry lost original expiry")
 	}
 }

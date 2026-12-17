@@ -36,9 +36,12 @@ func sshSession() *session {
 	cfg := localConfig()
 	cfg.SSHEnabled = true
 	return &session{
-		cfg: cfg, start: fakeConnector, store: sshauth.NewStore(),
-		loadHostKey:    func() (string, error) { return hostKey, nil },
-		checkAuthority: func(context.Context, string) bool { return true },
+		cfg: cfg, start: fakeConnector,
+		access: sshAccess{
+			store:          sshauth.NewStore(),
+			loadHostKey:    func() (string, error) { return hostKey, nil },
+			checkAuthority: func(context.Context, string) bool { return true },
+		},
 	}
 }
 
@@ -75,23 +78,23 @@ func TestSSHHeartbeatAndIngress(t *testing.T) {
 	if r := exchange(t, s, g); r.SSHHostKey != hostKey || r.SSHAuthorizedKey != "" || r.Status.Active {
 		t.Fatal("bad pickup report")
 	}
-	if !s.running() || s.store.Len() != 1 || !s.authorized() {
+	if !s.running() || s.access.store.Len() != 1 || !s.access.authorized(t.Context(), s.active.authorization) {
 		t.Fatal("missing SSH authorization")
 	}
 	p := s.process
 	p.ready = func(context.Context) bool { return false }
-	if r := exchange(t, s, g); r.SSHAuthorizedKey != "" || r.Status.Active {
+	if r := exchange(t, s, g); r.Status.Active || r.Status.Error != "cloudflared not ready" || r.LeaseID != otherLease {
 		t.Fatal("acknowledged unready connector")
 	}
 	p.ready = func(context.Context) bool { return true }
 	if r := exchange(t, s, g); !r.Status.Active || r.SSHAuthorizedKey != operatorKey || r.LeaseID != otherLease || r.SSHHostKey != hostKey || s.process != p {
 		t.Fatal("missing ready acknowledgement or churned connector")
 	}
-	s.store.RevokeAll()
-	if r := exchange(t, s, transport.MiniGrant{}); r.Status.Active || r.SSHAuthorizedKey != "" {
+	s.access.store.RevokeAll()
+	if r := exchange(t, s, transport.MiniGrant{}); r.Status.Active || r.Status.Error != "SSH authorization unavailable" || r.LeaseID != otherLease {
 		t.Fatal("acknowledged revoked key")
 	}
-	if s.running() || s.leaseID != "" {
+	if s.running() || s.active.leaseID != "" {
 		t.Fatal("withdrawal left lease running")
 	}
 }
@@ -101,8 +104,8 @@ func TestSSHRequiresAuthorityLookup(t *testing.T) {
 	defer s.stop()
 	g := sshGrant(otherLease)
 	exchange(t, s, g)
-	s.checkAuthority = func(context.Context, string) bool { return false }
-	if r := exchange(t, s, g); r.Status.Active || r.SSHAuthorizedKey != "" {
+	s.access.checkAuthority = func(context.Context, string) bool { return false }
+	if r := exchange(t, s, g); r.Status.Active || r.Status.Error != "SSH authorization unavailable" || r.LeaseID != otherLease {
 		t.Fatal("acknowledged SSH without a working authority socket")
 	}
 }
@@ -135,13 +138,13 @@ func TestSSHRejectsInvalidGrants(t *testing.T) {
 			s := sshSession()
 			defer s.stop()
 			exchange(t, s, sshGrant(otherLease))
-			if !s.authorized() {
+			if !s.access.authorized(t.Context(), s.active.authorization) {
 				t.Fatal("setup failed")
 			}
 			g := sshGrant(webGrant().LeaseID)
 			mutate(&g)
 			exchange(t, s, g)
-			if s.running() || s.store.Len() != 0 || s.failure == "" {
+			if s.running() || s.access.store.Len() != 0 || s.failure == "" {
 				t.Fatal("invalid grant accepted or previous key retained")
 			}
 		})
@@ -156,23 +159,23 @@ func TestSSHUnavailable(t *testing.T) {
 			switch reason {
 			case "disabled":
 				s.cfg.SSHEnabled = false
-				s.loadHostKey = func() (string, error) { t.Fatal("read host key without opt-in"); return "", nil }
+				s.access.loadHostKey = func() (string, error) { t.Fatal("read host key without opt-in"); return "", nil }
 			case "no socket":
-				s.store = nil
+				s.access.store = nil
 			case "missing":
-				s.loadHostKey = func() (string, error) { return "", errors.New("missing") }
+				s.access.loadHostKey = func() (string, error) { return "", errors.New("missing") }
 			case "invalid":
-				s.loadHostKey = func() (string, error) { return "invalid", nil }
+				s.access.loadHostKey = func() (string, error) { return "invalid", nil }
 			}
 			s.heartbeat(t.Context(), fakeHeartbeat(func(r transport.MiniReport) (transport.MiniResponse, error) {
 				if reason == "changed in flight" {
-					s.loadHostKey = func() (string, error) { return otherKey, nil }
+					s.access.loadHostKey = func() (string, error) { return otherKey, nil }
 				} else if r.SSHHostKey != "" {
 					t.Error("advertised unavailable SSH")
 				}
 				return transport.MiniResponse{MiniGrant: sshGrant(otherLease)}, nil
 			}), "device")
-			if s.running() || s.store.Len() != 0 {
+			if s.running() || s.access.store.Len() != 0 {
 				t.Fatal("accepted unavailable SSH")
 			}
 			exchange(t, s, webGrant())
@@ -200,7 +203,7 @@ func TestSSHRevocation(t *testing.T) {
 			s.heartbeat(ctx, fakeHeartbeat(func(transport.MiniReport) (transport.MiniResponse, error) {
 				return transport.MiniResponse{MiniGrant: g}, nil
 			}), "device")
-			if !s.authorized() {
+			if !s.access.authorized(t.Context(), s.active.authorization) {
 				t.Fatal("setup failed")
 			}
 			switch reason {
@@ -218,7 +221,7 @@ func TestSSHRevocation(t *testing.T) {
 				if reason == "host rotation" {
 					next = otherKey
 				}
-				s.loadHostKey = func() (string, error) { return next, nil }
+				s.access.loadHostKey = func() (string, error) { return next, nil }
 				if r := exchange(t, s, g); r.SSHAuthorizedKey != "" || r.Status.Active || r.SSHHostKey != next {
 					t.Fatal("stale key reported")
 				}
@@ -226,7 +229,7 @@ func TestSSHRevocation(t *testing.T) {
 				exchange(t, s, webGrant())
 			case "start failure":
 				s.start = func(context.Context, config.MiniConfig, transport.CloudflareGrant) (*connector, error) {
-					if s.store.Len() != 0 {
+					if s.access.store.Len() != 0 {
 						t.Error("old key retained during restart")
 					}
 					return nil, errors.New("failed to start")
@@ -240,12 +243,12 @@ func TestSSHRevocation(t *testing.T) {
 					kill()
 				}
 				select {
-				case <-s.revoked:
+				case <-s.access.revoked:
 				case <-time.After(time.Second):
 					t.Fatal("no independent revocation")
 				}
 			}
-			if s.running() || s.store.Len() != 0 || s.status(ctx).Active {
+			if s.running() || s.access.store.Len() != 0 || s.status(ctx).Active {
 				t.Fatal("SSH remained active")
 			}
 		})
@@ -260,11 +263,11 @@ func TestSSHReplacement(t *testing.T) {
 	next := sshGrant(otherLease)
 	next.SSHAuthorize.PublicKey = otherKey
 	exchange(t, s, next)
-	if s.process == first || s.store.Len() != 1 || !s.authorized() {
+	if s.process == first || s.access.store.Len() != 1 || !s.access.authorized(t.Context(), s.active.authorization) {
 		t.Fatal("failed to replace authorization")
 	}
 	s.start = func(ctx context.Context, cfg config.MiniConfig, cf transport.CloudflareGrant) (*connector, error) {
-		if cfg.Origin != localConfig().Origin || s.store.Len() != 0 {
+		if cfg.Origin != localConfig().Origin || s.access.store.Len() != 0 {
 			t.Error("SSH leaked to web")
 		}
 		return fakeConnector(ctx, cfg, cf)
@@ -275,6 +278,34 @@ func TestSSHReplacement(t *testing.T) {
 	if r := exchange(t, s, transport.MiniGrant{}); !r.Status.Active || r.SSHAuthorizedKey != "" || r.SSHHostKey != hostKey {
 		t.Fatal("wrong web acknowledgement")
 	}
+}
+
+func TestSSHReplacementExpiresDuringTeardown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := sshSession()
+		defer s.stop()
+		done := make(chan struct{})
+		s.start = func(context.Context, config.MiniConfig, transport.CloudflareGrant) (*connector, error) {
+			return &connector{done: done, ready: func(context.Context) bool { return true }}, nil
+		}
+		time.AfterFunc(2*time.Second, func() {
+			if s.access.store.Len() != 0 {
+				t.Error("SSH key retained while waiting for connector exit")
+			}
+			close(done)
+		})
+		exchange(t, s, sshGrant(otherLease))
+		if !s.running() || s.access.store.Len() != 1 {
+			t.Fatal("initial SSH grant failed")
+		}
+		s.start = fakeConnector
+		next := sshGrant(webGrant().LeaseID)
+		next.ExpiresAtMS = time.Now().Add(time.Second).UnixMilli()
+		exchange(t, s, next)
+		if s.process != nil || s.active != (lease{}) || s.last.leaseID != otherLease || s.failure == "" {
+			t.Fatal("stale replacement accepted or original retry limits lost")
+		}
+	})
 }
 
 func TestSSHDeadlines(t *testing.T) {
@@ -302,20 +333,20 @@ func TestSSHDeadlines(t *testing.T) {
 				}
 				exchange(t, s, g)
 				time.Sleep(remaining - time.Second)
-				if !s.authorized() || !s.running() || s.process != p {
+				if !s.access.authorized(t.Context(), s.active.authorization) || !s.running() || s.process != p {
 					t.Fatal("incorrect renewal")
 				}
 				s.heartbeat(t.Context(), fakeHeartbeat(func(transport.MiniReport) (transport.MiniResponse, error) {
 					time.Sleep(time.Second)
 					synctest.Wait()
-					if s.store.Len() != 0 || s.running() {
+					if s.access.store.Len() != 0 || s.running() {
 						t.Fatal("connector or key outlived deadline during request")
 					}
 					return transport.MiniResponse{}, transport.ErrMiniUnavailable
 				}), "device")
 				if reason != "loss" {
 					exchange(t, s, g)
-					if s.running() || s.store.Len() != 0 {
+					if s.running() || s.access.store.Len() != 0 {
 						t.Fatal("renewed expired lease")
 					}
 				}
@@ -334,7 +365,7 @@ func TestSSHHeartbeatTimeout(t *testing.T) {
 			time.Sleep(6 * time.Second)
 			return transport.MiniResponse{}, transport.ErrMiniUnavailable
 		}), "device")
-		if s.running() || s.store.Len() != 0 {
+		if s.running() || s.access.store.Len() != 0 {
 			t.Fatal("kept authorization after request timeout")
 		}
 		exchange(t, s, transport.MiniGrant{})
@@ -342,7 +373,7 @@ func TestSSHHeartbeatTimeout(t *testing.T) {
 			time.Sleep(6 * time.Second)
 			return transport.MiniResponse{MiniGrant: g}, nil
 		}), "device")
-		if s.running() || s.store.Len() != 0 {
+		if s.running() || s.access.store.Len() != 0 {
 			t.Fatal("started from late response")
 		}
 	})
@@ -358,7 +389,7 @@ func TestSSHTransportTimeoutBeforeContextDeadline(t *testing.T) {
 	s.heartbeat(t.Context(), fakeHeartbeat(func(transport.MiniReport) (transport.MiniResponse, error) {
 		return transport.MiniResponse{}, errors.Join(transport.ErrMiniUnavailable, context.DeadlineExceeded)
 	}), "device")
-	if s.running() || s.store.Len() != 0 {
+	if s.running() || s.access.store.Len() != 0 {
 		t.Fatal("transport timeout retained SSH access")
 	}
 }
@@ -375,7 +406,7 @@ func TestExpiredShorteningCannotRestoreSSH(t *testing.T) {
 	expired.ExpiresAtMS = time.Now().Add(-time.Second).UnixMilli()
 	for _, grant := range []transport.MiniGrant{expired, original} {
 		exchange(t, s, grant)
-		if s.running() || s.lease != (lease{}) || s.store.Len() != 0 {
+		if s.running() || s.active != (lease{}) || s.access.store.Len() != 0 {
 			t.Fatal("expired lease retained or restored SSH authorization")
 		}
 	}

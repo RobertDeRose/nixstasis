@@ -1,10 +1,11 @@
-import { operator } from "./auth";
-import { apiHeaders, body, check, json, Problem } from "./common";
-import { uuid } from "./constants";
-import { register, heartbeat, decide, listDevices } from "./devices";
-import { button, prunePresses, startLight, stopLight } from "./identify";
-import { pinHost } from "./ssh";
-import { open, close, sweep } from "./leases";
+import { operator } from "./auth.ts";
+import { body, check, json, problem } from "./common.ts";
+import { ACTIONS } from "./operator.ts";
+import { uuid } from "./constants.ts";
+import { register, heartbeat, decide, listDevices } from "./devices.ts";
+import { button, prunePresses, startLight, stopLight } from "./identify.ts";
+import { pinHost } from "./ssh.ts";
+import { open, close, sweep } from "./leases.ts";
 
 /** Separates device bearer endpoints from same-origin operator actions. */
 async function handle(req: Request, env: Env) {
@@ -19,25 +20,24 @@ async function handle(req: Request, env: Env) {
 	check(path.startsWith("/api/operator/"), 404, "Not found");
 	const user = await operator(req, env);
 	if (path === "/api/operator/devices" && req.method === "GET") return listDevices(env, user, req);
-	const action = path.match(
-		/^\/api\/operator\/devices\/([^/]+)\/(approve|reject|open|close|flash|stop|pin-ssh|ssh)$/,
-	);
+	const action = path.match(/^\/api\/operator\/devices\/([^/]+)\/([^/]+)$/);
 	check(req.method === "POST" && action && uuid.test(action[1]), 404, "Not found");
 	check(
 		req.headers.get("origin") === origin && req.headers.get("X-Mini-Action") === "1",
 		403,
 		"Use the dashboard to change access",
 	);
-	const [, id, op] = action;
+	const [, id, operation] = action;
+	const op = ACTIONS.find((actionName) => actionName === operation);
+	check(op, 404, "Not found");
 	const input = await body(req);
 	switch (op) {
 		case "approve":
 		case "reject":
-			await decide(env, user, id, op === "approve", input.code);
+			await decide(env, user, id, op === "approve", input.code, input.scope);
 			break;
 		case "flash":
-			await startLight(env, user, id);
-			break;
+			return json({ ok: true, flash: await startLight(env, user, id) });
 		case "stop":
 			await stopLight(env, user, id, input.flash);
 			break;
@@ -51,7 +51,6 @@ async function handle(req: Request, env: Env) {
 			await open(env, user, id, "ssh", input.publicKey);
 			break;
 		case "close":
-			check(typeof input.lease === "string" && uuid.test(input.lease), 400, "Session required");
 			await close(env, user, id, input.lease);
 			break;
 	}
@@ -64,12 +63,7 @@ export default {
 		try {
 			return await handle(request, env);
 		} catch (error) {
-			const expected = error instanceof Problem;
-			if (!expected) console.error("Mini request failed");
-			return Response.json(
-				{ error: expected ? error.message : "Service unavailable" },
-				{ status: expected ? error.status : 503, headers: apiHeaders },
-			);
+			return problem(error);
 		}
 	},
 	async scheduled(_event, env) {

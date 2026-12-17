@@ -11,6 +11,8 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 )
 
+const buttonTimeout = 5 * time.Second
+
 var buttonPressedCmd = &cobra.Command{
 	Use:   "button-pressed",
 	Short: "Report one physical button press from a trusted local Mini handler",
@@ -27,7 +29,7 @@ var buttonPressedCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(cmd.Context(), buttonTimeout)
 		defer cancel()
 		return client.ButtonPressed(ctx, credentials.UUID)
 	},

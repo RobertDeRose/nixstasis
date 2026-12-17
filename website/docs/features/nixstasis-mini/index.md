@@ -7,33 +7,51 @@ The original plan is in the [design record](design.md).
 ## What changed for users
 
 - An administrator checks the MAC and the device's pairing code before admitting it to their scope.
-- A button press puts the device near the top of the list for one minute. A technician can flash one light per
-  scope for up to ten seconds. **Found it** records the device in the current browser tab's visit.
-- One operator can reserve a device for web or SSH access for up to ten minutes. Only the owner gets connection
-  details, and only after the device confirms readiness. SSH also requires a pinned host key and confirmation
-  of the technician's temporary public key.
+- A button press prioritizes a device in the list. Technicians can flash one light per scope and use
+  **Found it** to record a device in the current browser tab's visit.
+- One operator can reserve a device for web or SSH access. Only the owner gets connection details after
+  the device confirms readiness. SSH also requires a pinned host key and confirmation of the technician's
+  temporary public key.
 
 ## How it fits in
 
 The Worker verifies Cloudflare Access identities and stores enrollment, reservations and audit events in D1.
-The client runs a separate Mini poll loop. A withdrawn grant stops the connector and removes any temporary SSH
-authorization. Local timers enforce expiry and a 30-second limit on lost authorization even if polling stalls.
+The client runs a separate Mini poll loop. A withdrawn grant stops the connector and removes temporary SSH
+authorization. Local timers enforce [access and identification limits](../../reference/mini.md#polling-and-leases)
+even if polling stalls.
+
+## Differences from the design
+
+The implementation makes the following failure and access rules explicit.
+
+- An SSH heartbeat timeout immediately stops the connector and withdraws the key. A non-network heartbeat
+  error stops the connector and the light immediately.
+- Losing `cloudflare-web-v1` permanently cancels the web lease even if the capability returns.
+- Both the Access subject and email must match the owner. Scoped administrators can stop another
+  operator's session without receiving connection details.
 
 ## Running it
 
-Follow `packages/mini/README.md` for Worker bindings, device setup, hardware hooks and the technician SSH helper.
-Install `cloudflared` separately. Enable the dedicated loopback SSH service only on devices that need it.
+Follow [Operate Nixstasis Mini](../../operations/mini.md) for Worker deployment, device setup, identification,
+native SSH and recovery. See the [Mini reference](../../reference/mini.md) for bindings and API contracts.
 
 ## Not included
 
-Mini omits Stary execution, provisioning and the Full command queue. The pairing code links an approval to a
-pending enrollment. Factory identity verification and physical button debouncing belong to the device integration.
+Mini omits Stary execution, provisioning and the Full command queue. A pairing code proves possession of
+the pending enrollment. Device integrations handle factory identity verification and button debouncing.
 
 ## Tests
 
-`mise run mini:check` covers the Worker with local D1, simulated provider calls and the technician helper.
-Under `packages/client`, Go tests in `internal/mini` and `internal/transport` exercise grant validation, light timers,
-connector shutdown and SSH authorization. Live Access, network and hardware checks are separate deployment tests.
+- `mise run mini:check` runs the tests under `packages/mini/test/`. `index.test.ts` exercises the Worker
+  with local D1. `dashboard.test.ts` covers browser decisions and response validation. Node runs
+  `broker.test.mjs` with simulated Cloudflare calls and `ssh-helper.test.mjs` for the technician helper.
+- Under `packages/client/cmd/nixstasis`, `register_test.go` covers Mini enrollment retries and MAC checks.
+  `pairing_code_test.go` and `button_pressed_test.go` exercise the local commands. `poll_test.go` checks
+  the shared poll interval. Under `packages/client`, `internal/mini` and `internal/transport` test the
+  Mini poll loop, grants, light timers, connector shutdown and SSH authorization.
+- `packages/client/build/tests/native_packaging_test.sh` checks the daemon, wrapper and socket selection
+  on Linux.
+- Live Access, network and hardware checks are separate [deployment tests](design.md#validation).
 
 ## Related pages
 

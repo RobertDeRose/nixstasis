@@ -46,7 +46,7 @@ func runRegister(cfg *config.Config) error {
 
 // runRegisterWithClient registers with the MAC from resolveMAC, which receives
 // the MAC saved by an interrupted enrollment or an existing runtime identity.
-func runRegisterWithClient(client *transport.Client, mini bool, resolveMAC func(saved string) (string, error)) error {
+func runRegisterWithClient(client *transport.Client, miniMode bool, resolveMAC func(saved string) (string, error)) error {
 	slog.Info("Starting registration process")
 
 	// 1. Load any proof from an interrupted enrollment or an existing runtime
@@ -55,7 +55,7 @@ func runRegisterWithClient(client *transport.Client, mini bool, resolveMAC func(
 	registrationPath := config.RegistrationPath()
 	identityStore := identity.NewStore(identityPath)
 	registrationStore := identity.NewStore(registrationPath)
-	enrollment, err := prepareRegistration(identityStore, registrationStore, mini, resolveMAC)
+	enrollment, err := prepareRegistration(identityStore, registrationStore, miniMode, resolveMAC)
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func runRegisterWithClient(client *transport.Client, mini bool, resolveMAC func(
 	// 5. Save runtime credentials and discard the one-time enrollment proof.
 	runtimeCredentials := identity.Credentials{UUID: credentials.UUID, Token: credentials.Token, MACAddress: mac}
 	if err := identityStore.Save(runtimeCredentials); err != nil {
-		if mini {
+		if miniMode {
 			// The durable pair from prepareRegistration remains valid after approval.
 			return fmt.Errorf("failed to save credentials: %w (Mini enrollment preserved for retry)", err)
 		}
@@ -180,7 +180,7 @@ func loadEnrollment(identityStore, registrationStore *identity.Store) (identity.
 
 // prepareRegistration resolves the identity MAC and persists the proof and proposed
 // runtime token before registration can send a request.
-func prepareRegistration(identityStore, registrationStore *identity.Store, mini bool, resolveMAC func(saved string) (string, error)) (identity.Enrollment, error) {
+func prepareRegistration(identityStore, registrationStore *identity.Store, miniMode bool, resolveMAC func(saved string) (string, error)) (identity.Enrollment, error) {
 	enrollment, err := loadEnrollment(identityStore, registrationStore)
 	if err != nil {
 		return identity.Enrollment{}, err
@@ -189,16 +189,12 @@ func prepareRegistration(identityStore, registrationStore *identity.Store, mini 
 	if err != nil {
 		return identity.Enrollment{}, fmt.Errorf("failed to detect MAC address: %w", err)
 	}
-	if mini && enrollment.Token != "" && (mac == "" || !strings.EqualFold(mac, enrollment.MACAddress)) {
-		return identity.Enrollment{}, errors.New("use the original device MAC address to retry Mini enrollment")
+	if miniMode {
+		if err := prepareMiniProposal(&enrollment, mac); err != nil {
+			return identity.Enrollment{}, err
+		}
 	}
 	enrollment.MACAddress = mac
-	// Mini retries the approved runtime token as the proposal. Never use a
-	// committed Mini credential as proof to request a different runtime token.
-	if mini && enrollment.UUID != "" && enrollment.ReplacementToken == "" {
-		enrollment.ReplacementToken = enrollment.Token
-		enrollment.Token = identity.NewToken()
-	}
 	if enrollment.Token == "" {
 		enrollment.Token = identity.NewToken()
 	}
@@ -211,4 +207,17 @@ func prepareRegistration(identityStore, registrationStore *identity.Store, mini 
 		return identity.Enrollment{}, fmt.Errorf("failed to prepare registration credentials: %w", err)
 	}
 	return enrollment, nil
+}
+
+// prepareMiniProposal binds retries to the original MAC and keeps the approved
+// runtime token as the proposal. Only a fresh proof may accompany it on re-registration.
+func prepareMiniProposal(enrollment *identity.Enrollment, mac string) error {
+	if enrollment.Token != "" && (mac == "" || !strings.EqualFold(mac, enrollment.MACAddress)) {
+		return errors.New("use the original device MAC address to retry Mini enrollment")
+	}
+	if enrollment.UUID != "" && enrollment.ReplacementToken == "" {
+		enrollment.ReplacementToken = enrollment.Token
+		enrollment.Token = identity.NewToken()
+	}
+	return nil
 }

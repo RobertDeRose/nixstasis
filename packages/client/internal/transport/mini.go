@@ -64,7 +64,7 @@ type MiniReport struct {
 	LeaseID          string
 	Label, Host      string
 	SSHHostKey       string
-	SSHAuthorizedKey string
+	SSHAuthorizedKey string // Candidate operator key. MiniHeartbeat sends it only for an active lease with a host key.
 	IdentifyCapable  bool
 	Identify         IdentifyAck
 }

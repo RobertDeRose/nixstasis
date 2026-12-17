@@ -1,25 +1,49 @@
-import { describe, expect, it } from "vitest";
-import { decodeResponse, networkMessage } from "../dashboard/api.js";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import {
+	FLASH_STATES,
+	SESSION_KINDS,
+	SESSION_STATES,
+	type Device,
+	type Session,
+	type Snapshot,
+} from "../src/operator.ts";
+import { loadVisit, saveVisit } from "../dashboard/visit.js";
+import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboard/api.js";
+import {
+	accessKind,
+	accessLock,
 	accessStatus,
 	active,
+	adminLock,
 	age,
 	canClose,
+	canFlash,
+	canOpen,
+	canRevoke,
+	canStop,
+	confirmLabel,
 	connectionLine,
+	deviceHint,
+	deviceStatus,
+	emptyMessage,
 	freshSession,
+	lightHolder,
 	lightStatus,
+	listCount,
+	lit,
 	lockKey,
 	matchesFilter,
 	matchesLabel,
 	nextExpiry,
 	pressed,
 	readyUrl,
+	rowStatus,
 	singleLine,
 	sshAction,
+	sshNotes,
 	sshRequest,
-	type Device,
-	type Session,
-	type Snapshot,
+	usable,
+	type View,
 } from "../dashboard/state.js";
 
 const device: Device = {
@@ -79,7 +103,32 @@ describe("identification", () => {
 		expect(matchesFilter({ ...device, session: web }, "0427", "sessions")).toBe(true);
 		expect(matchesFilter(device, "", "sessions")).toBe(false);
 	});
+	it("prioritizes a current press over pairing, network and label hints", () => {
+		const pending = { ...device, sharedIp: true, pending: true, pressedAt: 1000 };
+		expect(rowStatus(pending, 60_999)).toBe("Button pressed");
+		expect(deviceHint(pending, 60_999)).toBe("Button pressed · 59 sec ago");
+		expect(deviceStatus(pending)).toBe("Pending");
+		expect(rowStatus(pending, 61_000)).toBe("Pending");
+		expect(deviceHint(pending, 61_000)).toBe("Waiting for pairing approval.");
+		expect(rowStatus({ ...pending, pending: false }, 61_000)).toBe("Shared public IP");
+		expect(rowStatus({ ...pending, pending: false, online: false }, 61_000)).toBe("Offline");
+		expect(confirmLabel(true, true, true)).toBe("✓ Found · Undo");
+		expect(confirmLabel(false, true, true)).toBe("Confirm ID");
+		expect(confirmLabel(false, false, true)).toBe("Found it");
+		expect(confirmLabel(false, false, false)).toBe("Check label");
+	});
+	it("counts pending and offline devices separately from usable devices", () => {
+		const devices = [device, { ...device, pending: true }, { ...device, online: false }];
+		expect(listCount(devices, false)).toEqual({ online: 1, text: "1 device online · 1 pending" });
+		expect(listCount(devices, true)).toEqual({ online: 1, text: "3 found" });
+		expect(listCount([], false).text).toBe("0 devices online");
+		expect(emptyMessage(false, 0)).toContain("checked in");
+		expect(emptyMessage(false, 1)).toContain("No matches");
+		expect(emptyMessage(true, 0)).toContain("visit");
+	});
 	it("groups writes by reservation and device", () => {
+		expect(lockKey("a", "open")).toBe(accessLock("a"));
+		expect(lockKey("a", "reject")).toBe(adminLock("a"));
 		expect(lockKey("a", "stop")).toBe(lockKey("b", "flash"));
 		expect(lockKey("a", "open")).toBe(lockKey("a", "pin-ssh"));
 		expect(lockKey("a", "ssh")).toBe(lockKey("a", "close"));
@@ -89,7 +138,82 @@ describe("identification", () => {
 	});
 });
 
+describe("visit storage", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+	it("retains confirmations per tab identity and never restores tried lights", () => {
+		const storage = { getItem: vi.fn(() => '["a",null,12,"a"]'), setItem: vi.fn() };
+		vi.stubGlobal("sessionStorage", storage);
+		const first = loadVisit(operator, undefined);
+		expect([...first.found]).toEqual(["a"]);
+		first.tried.add("b");
+		expect(saveVisit(first)).toBe(true);
+		expect(storage.setItem).toHaveBeenCalledWith(first.visitKey, '["a"]');
+		expect(loadVisit(operator, first)).toBe(first);
+		storage.getItem.mockReturnValue("{");
+		for (const change of [{ scope: "other" }, { email: "other@example.test" }]) {
+			const next = loadVisit({ ...operator, ...change }, first);
+			expect(next.visitKey).not.toBe(first.visitKey);
+			expect(next.found.size).toBe(0);
+			expect(next.tried.size).toBe(0);
+		}
+	});
+	it("retains in-memory confirmations when storage is blocked", () => {
+		vi.stubGlobal("sessionStorage", undefined);
+		const visit = loadVisit(operator, undefined);
+		visit.found.add("a");
+		expect(saveVisit(visit)).toBe(false);
+		expect(loadVisit(operator, visit).found.has("a")).toBe(true);
+	});
+});
+
+describe("access controls", () => {
+	it("requires pairing, connectivity, capability and a free reservation to open web", () => {
+		expect(canOpen(device)).toBe(true);
+		for (const change of [{ pending: true }, { online: false }]) {
+			const d = { ...device, ...change };
+			expect(usable(d)).toBe(false);
+			expect(canFlash(d)).toBe(false);
+			expect(canOpen(d)).toBe(false);
+			expect(sshAction(operator, d)).toBeUndefined();
+			expect(readyUrl({ ...d, session: web }, 1000)).toBeUndefined();
+		}
+		expect(canFlash({ ...device, identify: false })).toBe(false);
+		expect(canOpen({ ...device, web: false })).toBe(false);
+		expect(canOpen({ ...device, session: ssh })).toBe(false);
+		expect(canClose(null)).toBe(false);
+	});
+	it("allows revocation during teardown even if cleanup is stuck", () => {
+		expect(canRevoke(device)).toBe(true);
+		expect(canRevoke({ ...device, pending: true })).toBe(false);
+		expect(canRevoke({ ...device, session: web })).toBe(false);
+		expect(canRevoke({ ...device, session: { ...web, state: "closing" } })).toBe(true);
+	});
+	it("uses the confirmed kind during writes and hides stale readiness", () => {
+		expect(accessKind(device, "pin-ssh")).toBe("ssh");
+		expect(accessKind({ ...device, session: web }, "ssh")).toBe("web");
+		expect(accessKind({ ...device, session: ssh }, "close")).toBe("ssh");
+		for (const session of [web, ssh]) {
+			const d = { ...device, session };
+			expect(accessStatus(d, 1000, undefined, undefined, false)).toBe("Checking access…");
+			expect(accessStatus(d, 1000, "close", undefined, true)).toBe("Closing…");
+		}
+	});
+});
+
 describe("local deadlines between snapshots", () => {
+	it.each(FLASH_STATES)("distinguishes a %s reservation from acknowledged light", (state) => {
+		const d = { ...device, flash: { id: "light", state, expires: 2000 } };
+		expect(lightHolder([device, d], 1999)).toBe(d);
+		expect(lit(d, 1999)).toBe(state === "flashing");
+		expect(canStop(d, 1999)).toBe(state === "queued" || state === "flashing");
+		expect(canStop(d, 1999, "previous")).toBe(false);
+		expect(canStop(d, 1999, "light")).toBe(state === "queued" || state === "flashing");
+		expect(canStop(d, 2000, "light")).toBe(false);
+		expect(lightHolder([d], 2000)).toBeUndefined();
+		expect(lit(d, 2000)).toBe(false);
+	});
 	it("consumes each transition exactly once, even after skipped ticks", () => {
 		const d: Device = {
 			...device,
@@ -138,7 +262,7 @@ describe("local deadlines between snapshots", () => {
 			const d = { ...device, session: { ...web, state } };
 			expect(nextExpiry([d], 1000)).toBe(web.expires);
 			expect(readyUrl(d, 1000)).toBeUndefined();
-			expect(accessStatus(d, web.expires, undefined, undefined)).toBe("Checking access…");
+			expect(accessStatus(d, web.expires, undefined, undefined, true)).toBe("Checking access…");
 			expect(canClose(d.session)).toBe(true);
 			expect(canClose({ ...web, state: "closing" })).toBe(false);
 			expect(canClose({ ...web, state: "busy", id: null })).toBe(false);
@@ -149,7 +273,7 @@ describe("local deadlines between snapshots", () => {
 		const d = { ...device, session: web };
 		expect(readyUrl(d, 30_999)).toBe(web.url);
 		expect(readyUrl(d, 31_000)).toBeUndefined();
-		expect(accessStatus(d, 31_000, undefined, undefined)).toBe("Waiting for device…");
+		expect(accessStatus(d, 31_000, undefined, undefined, true)).toBe("Waiting for device…");
 		const early = { ...device, session: { ...ssh, expires: 2000 } };
 		expect(nextExpiry([early], 1000)).toBe(2000);
 		expect(freshSession(early, 2000)).toBe(false);
@@ -176,6 +300,17 @@ describe("SSH", () => {
 		expect(sshAction(operator, { ...device, session: web })).toBeUndefined();
 		expect(sshAction(operator, { ...device, online: false })).toBeUndefined();
 	});
+	it("explains changed pins and only reports missing lines after readiness", () => {
+		const d = { ...device, session: ssh };
+		const changed = { ...d, ssh: { fingerprint: "other", pinned: false, changed: true } };
+		expect(sshNotes(operator, changed, 1000, "", false)).toContain("Ask an admin");
+		expect(sshNotes({ ...operator, admin: true }, changed, 1000, "", false)).toContain(
+			"End the current session",
+		);
+		expect(sshNotes(operator, d, 1000, "", false)).toContain("unavailable");
+		expect(sshNotes(operator, d, 1000, "", true)).toBe("");
+		expect(sshNotes(operator, d, 31_000, "", false)).toBe("");
+	});
 	it("withdraws the copyable line on stale state, access changes and mismatches", () => {
 		const d = { ...device, session: ssh };
 		expect(connectionLine(operator, d, 30_999, true, false)).toBe(ssh.sshConnection);
@@ -188,7 +323,13 @@ describe("SSH", () => {
 			{ ...d, pending: true },
 			{ ...d, online: false },
 			{ ...d, session: { ...ssh, id: null } },
-			{ ...d, session: { ...ssh, sshConnection: "first\nsecond" } },
+			{ ...d, session: { ...ssh, kind: "web" as const } },
+			{ ...d, session: { ...ssh, expires: 1000 } },
+			{ ...d, ssh: { pinned: false, changed: false, fingerprint: "other" } },
+			...[null, "first\nsecond", "line\r", "a\u2028b", "a\u2029b"].map((sshConnection) => ({
+				...d,
+				session: { ...ssh, sshConnection },
+			})),
 			{ ...d, ssh: { pinned: true, changed: true, fingerprint: "other" } },
 		])
 			expect(connectionLine(operator, invalid, 1000, true, false)).toBe("");
@@ -214,14 +355,163 @@ describe("SSH", () => {
 	});
 });
 
+describe("SSH panel handlers", () => {
+	class Control {
+		hidden = false;
+		value = "";
+		textContent = "";
+		classList = { toggle: vi.fn() };
+		setAttribute = vi.fn();
+		select = vi.fn();
+		focus = vi.fn();
+		declare onclick: () => Promise<void>;
+		declare onsubmit: (event: { preventDefault: () => void }) => void;
+	}
+	const controls = new Map<string, Control>();
+	function control(selector: string) {
+		let node = controls.get(selector);
+		if (!node) {
+			node = new Control();
+			controls.set(selector, node);
+		}
+		return node;
+	}
+	const page = { hidden: false, querySelector: control };
+	const writeText = vi.fn<(line: string) => Promise<void>>();
+	let panel: typeof import("../dashboard/ssh.js");
+	beforeAll(async () => {
+		for (const type of ["HTMLElement", "HTMLTextAreaElement", "HTMLButtonElement"])
+			vi.stubGlobal(type, Control);
+		vi.stubGlobal("document", page);
+		vi.stubGlobal("navigator", { clipboard: { writeText } });
+		panel = await import("../dashboard/ssh.js");
+	});
+	afterAll(() => {
+		vi.unstubAllGlobals();
+	});
+	function setup(selected: Device) {
+		const view: View = {
+			selected,
+			model: operator,
+			pending: new Map(),
+			fresh: true,
+			now: 1000,
+			found: new Set(),
+			tried: new Set(),
+			visitKey: "visit",
+		};
+		const change = vi.fn<Parameters<typeof panel.bindSsh>[1]>();
+		panel.bindSsh(() => view, change);
+		panel.updateSsh(view);
+		return { view, change };
+	}
+	it("checks the visible line, current pin and deadlines even before the next redraw", async () => {
+		const selected = { ...device, session: ssh };
+		const { view } = setup(selected);
+		const copy = control("#ssh-copy").onclick;
+		page.hidden = true;
+		await copy();
+		page.hidden = false;
+		view.selected = {
+			...selected,
+			ssh: { fingerprint: "replacement", pinned: false, changed: true },
+		};
+		await copy();
+		view.selected = selected;
+		view.now = 31_000;
+		await copy();
+		view.now = 1000;
+		control("#ssh-line").value = "outdated";
+		await copy();
+		expect(writeText).not.toHaveBeenCalled();
+		panel.updateSsh(view);
+		writeText.mockResolvedValueOnce(undefined);
+		await copy();
+		expect(writeText).toHaveBeenCalledWith(ssh.sshConnection);
+		expect(control("#ssh-result").textContent).toBe("Copied.");
+		writeText.mockImplementationOnce(async () => {
+			view.fresh = false;
+			throw new Error("denied");
+		});
+		await copy();
+		expect(control("#ssh-line").select).not.toHaveBeenCalled();
+		panel.updateSsh(view);
+		expect(control("#ssh-line").value).toBe("");
+	});
+	it("rejects a stale form and routes errors according to the current selection", () => {
+		const { view, change } = setup(device);
+		const submit = () => control("#ssh-form").onsubmit({ preventDefault: vi.fn() });
+		const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A".repeat(43);
+		control("#ssh-input").value = key;
+		panel.updateSsh(view);
+		expect(control("#ssh-input").value).toBe(key);
+		view.selected = { ...device, id: "b" };
+		submit();
+		expect(change).not.toHaveBeenCalled();
+		view.selected = device;
+		submit();
+		expect(change).toHaveBeenCalledOnce();
+		const report = change.mock.calls[0][3];
+		report?.("Device busy");
+		expect(control("#ssh-problem").textContent).toBe("Device busy");
+		view.selected = { ...device, session: { ...ssh, state: "closing" } };
+		panel.updateSsh(view);
+		report?.("Could not provision SSH");
+		expect(control("#error").textContent).toBe("Could not provision SSH");
+		view.selected = { ...device, id: "b" };
+		panel.updateSsh(view);
+		expect(control("#ssh-input").value).toBe("");
+		report?.("Request interrupted");
+		expect(control("#error").textContent).toBe("Request interrupted");
+		expect(control("#ssh-problem").hidden).toBe(true);
+	});
+});
+
 describe("operator responses", () => {
+	it("validates all shared states and rejects a single malformed device in a list", () => {
+		for (const kind of SESSION_KINDS)
+			for (const state of SESSION_STATES) {
+				const session = { ...web, kind, state };
+				expect(validSnapshot({ ...operator, devices: [{ ...device, session }] })).toBe(true);
+			}
+		for (const state of FLASH_STATES) {
+			const flash = { id: "light", state, expires: 2000 };
+			expect(validSnapshot({ ...operator, devices: [{ ...device, flash }] })).toBe(true);
+		}
+		for (const invalid of [
+			{ id: "" },
+			{ online: 1 },
+			{ pressedAt: "now" },
+			{ ssh: { ...device.ssh, pinned: null } },
+			{ flash: { id: "light", expires: 2000, state: "offered" } },
+			{ session: { ...web, kind: "other" } },
+			{ session: { ...web, state: "unknown" } },
+			{ session: { ...web, expires: null } },
+			{ session: { ...ssh, sshConnection: [] } },
+		]) {
+			const data = { ...operator, devices: [device, { ...device, ...invalid }] };
+			expect(() => decodeResponse(JSON.stringify({ data }), true, validSnapshot)).toThrow(
+				"Unexpected response",
+			);
+		}
+		expect(() => decodeResponse(JSON.stringify({ data: operator }), true, isAck)).toThrow(
+			"Unexpected response",
+		);
+		expect(() => decodeResponse('{"data":{"ok":true}}', true, validSnapshot)).toThrow(
+			"Unexpected response",
+		);
+	});
 	it("accepts list and action envelopes and preserves service errors", () => {
-		expect(decodeResponse(JSON.stringify({ data: operator }), true, false)).toEqual(operator);
-		expect(decodeResponse('{"data":{"ok":true}}', true, true)).toEqual({ ok: true });
-		expect(() => decodeResponse('{"error":"Device changed"}', false, true)).toThrow(
+		expect(decodeResponse(JSON.stringify({ data: operator }), true, validSnapshot)).toEqual(
+			operator,
+		);
+		expect(decodeResponse('{"data":{"ok":true}}', true, isAck)).toEqual({ ok: true });
+		expect(() => decodeResponse('{"error":"Device changed"}', false, isAck)).toThrow(
 			"Device changed",
 		);
-		expect(() => decodeResponse('{"error":{}}', false, false)).toThrow("Service unavailable");
+		expect(() => decodeResponse('{"error":{}}', false, validSnapshot)).toThrow(
+			"Service unavailable",
+		);
 	});
 	it("rejects sign-in HTML, broken JSON, partial lists and missing acknowledgements", () => {
 		for (const body of [
@@ -232,11 +522,11 @@ describe("operator responses", () => {
 			'{"data":{}}',
 			JSON.stringify({ data: { ...operator, devices: [{ ...device, session: {} }] } }),
 		])
-			expect(() => decodeResponse(body, true, false)).toThrow("Unexpected response");
-		expect(() => decodeResponse("<html>gateway</html>", false, true)).toThrow(
+			expect(() => decodeResponse(body, true, validSnapshot)).toThrow("Unexpected response");
+		expect(() => decodeResponse("<html>gateway</html>", false, isAck)).toThrow(
 			"Unexpected response",
 		);
-		expect(() => decodeResponse('{"data":{"ok":false}}', true, true)).toThrow(
+		expect(() => decodeResponse('{"data":{"ok":false}}', true, isAck)).toThrow(
 			"Unexpected response",
 		);
 	});

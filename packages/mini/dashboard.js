@@ -2,35 +2,69 @@
 
 import logo from "../server/priv/static/images/logo.svg?url";
 import { fetchDevices, postAction } from "./dashboard/api.js";
-import { el, message } from "./dashboard/dom.js";
-import { active, deviceHash, lockKey, nextExpiry } from "./dashboard/state.js";
-import { bindControls, loadVisit } from "./dashboard/visit.js";
+import { bindControls } from "./dashboard/controls.js";
+import { bindDialog, closeDialog, revalidateDecision } from "./dashboard/dialog.js";
+import { bindSsh, updateSsh } from "./dashboard/ssh.js";
+import { announce, el, message } from "./dashboard/dom.js";
+import {
+	canStop,
+	deviceHash,
+	LIGHT_LOCK,
+	lightHolder,
+	lit,
+	lockKey,
+	name,
+	nextExpiry,
+} from "./dashboard/state.js";
+import { loadVisit, saveVisit } from "./dashboard/visit.js";
 import { render, showOperator, unavailable, updateTimes } from "./dashboard/views.js";
 
-/** @import {Action, Device, Pending, Snapshot, View} from "./dashboard/state.js" */
+/** @import {Action, Device, Snapshot} from "./src/operator.ts" */
+/** @typedef {typeof getView} GetView */
+/** @typedef {typeof change} Change */
+/** @typedef {typeof mark} Mark */
+/** @import {Pending, View} from "./dashboard/state.js" */
 /** @import {Visit} from "./dashboard/visit.js" */
 
 const POLL_MS = 5000;
 const TICK_MS = 1000;
 /** @type {Pending} */
 const pending = new Map();
+/** @type {Set<string>} */
 const completed = new Set();
 /** @type {Snapshot|null} */
 let model = null;
 /** @type {Visit|undefined} */
 let visit;
-let poll, request, started, expiry;
+/** @type {{visit:Visit, device:string, flash:string}|undefined} */
+let started;
+/** @type {number|undefined} */
+let poll;
+/** @type {AbortController|undefined} */
+let inflight;
+let sentAt = 0;
+let expiry = Infinity;
 let fresh = false;
 
 /**
+ * Estimate server time from the request send time.
  * Charge the entire list round trip against device deadlines. Slow reads must
  * never extend an acknowledgement or lease.
+ * @param {Snapshot} snapshot Latest successful read.
+ * @return {number} Conservative server time.
+ */
+function serverTime(snapshot) {
+	return snapshot.now + (performance.now() - sentAt);
+}
+
+/**
+ * Read the selected device and dashboard state at one instant.
  * @return {View|null} Dashboard state with one consistent clock reading.
  */
 function getView() {
-	if (!model) return null;
+	if (!model || !visit) return null;
 	const selected = model.devices.find((d) => deviceHash(d) === location.hash);
-	const now = model.now + (performance.now() - started);
+	const now = serverTime(model);
 	return { ...visit, model, selected, now, pending, fresh };
 }
 
@@ -43,34 +77,56 @@ function redraw() {
 	if (!view) return;
 	expiry = nextExpiry(view.model.devices, view.now);
 	render(view);
+	updateSsh(view);
+	revalidateDecision(view);
 }
 
 /**
+ * Update tab-local confirmations and stop an active light when its device is found.
+ * @param {Device} d Confirmed device.
+ * @param {boolean} add Whether to add or undo the confirmation.
+ * @return {void}
+ */
+function mark(d, add) {
+	const view = getView();
+	if (!view) return;
+	const { found, now } = view;
+	if (add) found.add(d.id);
+	else found.delete(d.id);
+	const saved = saveVisit(view);
+	announce(name(d) + (add ? " added to this visit." : " removed from this visit."));
+	if (add && !pending.has(LIGHT_LOCK) && canStop(d, now))
+		void change(d, "stop", { flash: d.flash.id });
+	else redraw();
+	if (!saved) message("error", "This visit is only available until you reload the page.");
+}
+
+/**
+ * Serialize conflicting writes, route errors to the initiating control and refresh the list.
  * @param {Device} d Target device.
  * @param {Action} action Requested operation.
  * @param {Record<string,string>} input Operation-specific fields.
+ * @param {(reason:string) => void} [report] Override the page error destination.
  * @return {Promise<void>} Resolves after requesting a replacement snapshot.
  */
-async function change(d, action, input) {
+async function change(d, action, input, report = (reason) => message("error", reason)) {
 	const key = lockKey(d.id, action);
 	if (pending.has(key)) return;
 	pending.set(key, action);
 	const owner = visit;
+	const trackFlash = action === "flash" && owner && !owner.found.has(d.id);
+	let failure;
 	message("error");
 	redraw();
 	try {
-		await postAction(d.id, action, input);
+		const flash = await postAction(d.id, action, input);
+		if (trackFlash && flash) started = { visit: owner, device: d.id, flash };
 	} catch (error) {
-		if (visit !== owner) return;
-		const local =
-			(action === "pin-ssh" || action === "ssh") &&
-			getView()?.selected?.id === d.id &&
-			!el("ssh").hidden;
-		message(local ? "ssh-problem" : "error", error.message);
-	} finally {
-		completed.add(key);
-		await refresh();
+		failure = error instanceof Error ? error.message : "Device action failed.";
 	}
+	completed.add(key);
+	await refresh();
+	if (failure && visit === owner) report(failure);
 }
 
 /**
@@ -80,9 +136,9 @@ async function change(d, action, input) {
  */
 async function refresh() {
 	clearTimeout(poll);
-	request?.abort();
+	inflight?.abort();
 	const controller = new AbortController();
-	request = controller;
+	inflight = controller;
 	const sent = performance.now();
 	el("refresh").setAttribute("aria-busy", "true");
 	try {
@@ -90,33 +146,50 @@ async function refresh() {
 		if (controller.signal.aborted) return;
 		for (const key of completed) pending.delete(key);
 		completed.clear();
-		visit = loadVisit(data, visit);
+		const nextVisit = loadVisit(data, visit);
+		if (nextVisit !== visit) {
+			closeDialog();
+			message("error");
+		}
+		visit = nextVisit;
 		model = data;
 		fresh = !document.hidden;
-		started = sent;
-		const { now } = getView();
+		sentAt = sent;
+		const now = serverTime(data);
 		for (const d of data.devices) {
-			if (active(d, now) && d.flash.state === "flashing") visit.tried.add(d.id);
+			if (lit(d, now)) visit.tried.add(d.id);
 		}
 		showOperator(data);
 		redraw();
+		// A confirmation may have arrived while the start request held the lock.
+		// Only stop the request this tab started, even if another poll superseded ours.
+		const request = started;
+		started = undefined;
+		if (request?.visit === visit && visit.found.has(request.device)) {
+			const d = data.devices.find((item) => item.id === request.device);
+			if (d && canStop(d, now, request.flash)) void change(d, "stop", { flash: request.flash });
+		}
 	} catch (error) {
 		if (controller.signal.aborted) return;
 		model = null;
 		fresh = false;
-		unavailable(error.message);
+		updateSsh(null);
+		closeDialog();
+		unavailable(error instanceof Error ? error.message : "Service unavailable");
 	} finally {
 		if (!controller.signal.aborted) {
 			el("refresh").setAttribute("aria-busy", "false");
 			const view = getView();
-			const flashing = view?.model.devices.some((d) => active(d, view.now));
-			if (!document.hidden) poll = setTimeout(refresh, flashing ? TICK_MS : POLL_MS);
+			const anyLight = view && !!lightHolder(view.model.devices, view.now);
+			if (!document.hidden) poll = setTimeout(refresh, anyLight ? TICK_MS : POLL_MS);
 		}
 	}
 }
 
 el("brand", HTMLImageElement).src = logo;
-bindControls(getView, change, redraw);
+bindDialog(getView, mark, change);
+bindSsh(getView, change);
+bindControls(getView, mark, change, redraw);
 el("refresh").onclick = () => {
 	message("error");
 	void refresh();
@@ -124,6 +197,7 @@ el("refresh").onclick = () => {
 document.addEventListener("visibilitychange", () => {
 	clearTimeout(poll);
 	fresh = false;
+	closeDialog();
 	redraw();
 	if (!document.hidden) void refresh();
 });

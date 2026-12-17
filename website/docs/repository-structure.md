@@ -46,4 +46,16 @@ Both use the same Go client.
 | `build/`                  | Packaging: the installed file tree with systemd units and templates, plus packaging scripts.                                                        |
 | `Dockerfile`, `mise.toml` | The device simulator image, and the Go toolchain and client tasks.                                                                                  |
 
+## Mini (`packages/mini`)
+
+| Path                                     | Contents                                                                       |
+|------------------------------------------|--------------------------------------------------------------------------------|
+| `src/`                                   | Worker handlers, Cloudflare resource management and shared operator contracts. |
+| `dashboard.js`, `dashboard/`             | Browser entry point, requests, state, controls and views.                      |
+| `index.html`, `dashboard.css`, `public/` | Dashboard markup, styles and static response headers.                          |
+| `migrations/0001_mini.sql`               | Initial D1 tables, indexes and lease cancellation trigger.                     |
+| `bin/`                                   | Technician SSH helper.                                                         |
+| `test/`                                  | Worker and dashboard tests plus Node tests for the broker and SSH helper.      |
+| `cloudflare.config.ts`                   | Worker entry point, assets, bindings, preview settings and cleanup schedule.   |
+
 Each package's architecture is described in the [Module Reference](modules/index.md).

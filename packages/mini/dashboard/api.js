@@ -1,7 +1,13 @@
 /** @fileoverview Same-origin dashboard requests and operator response validation. */
 
 import { uuid } from "../src/constants.ts";
-import { FLASH_STATES, SESSION_KINDS, SESSION_STATES } from "../src/operator.ts";
+import {
+	validCatalog,
+	RUN_STATES,
+	FLASH_STATES,
+	SESSION_KINDS,
+	SESSION_STATES,
+} from "../src/operator.ts";
 
 /** @import {Action, Device, Snapshot} from "../src/operator.ts" */
 
@@ -28,6 +34,8 @@ function validDevice(d) {
 		!d ||
 		typeof d.id !== "string" ||
 		!d.id ||
+		(d.actions !== null && !validCatalog(d.actions)) ||
+		(d.run !== null && (!RUN_STATES.includes(d.run?.state) || typeof d.run?.label !== "string")) ||
 		typeof d.name !== "string" ||
 		typeof d.mac !== "string" ||
 		!nullableText(d.host) ||

@@ -55,7 +55,8 @@ Production `DB` selects `nixstasis-mini` by name. Start with a fresh database.
    already in use, confirm that the database belongs to this installation before proceeding.
 
 Check the exact name and copy its database UUID into `D1_ID`. The migrations command takes that UUID.
-Apply the single initial schema `migrations/0001_mini.sql` and check that no migrations remain pending.
+Apply pending migrations before publishing the Worker. On an existing Mini database,
+`0002_actions.sql` adds action registration and results without changing device identities or leases.
 
 ```sh
 D1_ID='replace-with-the-database-uuid'
@@ -149,6 +150,50 @@ is checking that the new sign-in page is available. Leave the reservation open. 
 appears, follow the link and sign in. Choose **Stop access** when finished. This preserves enrollment.
 Web and SSH share one reservation per device. See [polling and leases](../reference/mini.md#polling-and-leases)
 for deadlines and withdrawal rules.
+
+## Register local actions
+
+Use the same `nixstasis` executable in both modes. Full polls for telemetry and commands. Mini uses
+Cloudflare and advertises only the Stary actions configured by the device administrator. Every operator
+in the device's scope can request those actions. Choose operations suitable for that whole group.
+
+For a read-only check, save this file as `/etc/nixstasis/actions/check-hostname.stary`. Keep action files
+outside periodic discovery directories. Give the client read access and reserve write access for the
+administrator, including the parent directory.
+
+```python
+---
+name: check-hostname
+schema:
+  type: object
+  required: [hostname]
+  properties:
+    hostname: {type: string, minLength: 1}
+---
+def main():
+    return {"hostname": read_file("/etc/hostname")}
+```
+
+Merge the following entries into the device configuration. Preserve existing runtime allowlists.
+
+```yaml
+mini:
+  actions:
+    - id: check-hostname
+      label: Check hostname
+      script: /etc/nixstasis/actions/check-hostname.stary
+runtime:
+  read_files:
+    - /etc/hostname
+```
+
+Restart `nixstasis-poll.service` after changing a registration or its script. On the device detail
+page, choose **Check hostname** under **Actions**, then **Run action**. **Completed** means the script
+ran and the output matched the schema. The hostname itself stays on the device. If the result is
+unknown, inspect the device before requesting another run. A lost response can follow a successful run.
+
+For identification, use `mini.identify_path` and **Flash light**. The dedicated control manages
+cancellation and the per-scope light limit. Avoid registering a second action for the same light.
 
 ## Native SSH
 

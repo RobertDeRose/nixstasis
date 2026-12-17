@@ -39,6 +39,8 @@ export function adminLock(id) {
  */
 export function lockKey(id, action) {
 	switch (action) {
+		case "run":
+			return "run:" + id;
 		case "flash":
 		case "stop":
 			return LIGHT_LOCK;
@@ -48,6 +50,16 @@ export function lockKey(id, action) {
 		default:
 			return accessLock(id);
 	}
+}
+
+/**
+ * @param {Device} d Device in the current snapshot.
+ * @return {boolean} Whether a registered action can be requested.
+ */
+export function canRun(d) {
+	return (
+		!!d.actions && d.online && !d.pending && d.run?.state !== "queued" && d.run?.state !== "sent"
+	);
 }
 
 /**

@@ -8,7 +8,7 @@ exception, rejects redirects and limits response sizes.
 - `packages/client/internal/transport/client.go` defines `Client`, shared registration and the Full heartbeat,
   command result and deferred payload contracts.
 - `packages/client/internal/transport/mini.go` defines Mini heartbeat reports, route grants, identification
-  actions and the authenticated button request.
+  actions, registered action choices and results, and the authenticated button request.
 - The HTTP client built by `NewHTTPClient` from the `api` configuration.
 
 ## Entry points

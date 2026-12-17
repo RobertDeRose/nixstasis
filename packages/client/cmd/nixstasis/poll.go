@@ -81,7 +81,7 @@ func runPoll(cfg *config.Config) error {
 	uuid := credentials.UUID
 	slog.Info("Device identity loaded", "uuid", uuid)
 	if cfg.Mini.Enabled {
-		return mini.Run(ctx, cfg.Mini, pollInterval(cfg), client, uuid)
+		return mini.Run(ctx, cfg.Mini, pollInterval(cfg), client, uuid, localRuntime(cfg))
 	}
 
 	// 2. Resolve the identity MAC once so heartbeats keep reporting the registered MAC.
@@ -92,21 +92,8 @@ func runPoll(cfg *config.Config) error {
 
 	// 3. Setup Components
 	policyStore := commandpolicy.NewStore(config.CommandPolicyPath())
-	execCommandAllowlist, commandPolicyVersion, commandPolicyRevision := initialCommandPolicy(cfg, policyStore)
-	runtimeCfg := script.RuntimeConfig{
-		Timeout:               5 * time.Second,
-		WarnAfter:             3 * time.Second,
-		MQTTBroker:            runtimeMQTTBroker(cfg.Runtime.MQTTBroker),
-		ExecCommandAllowlist:  execCommandAllowlist,
-		ExecArgumentAllowlist: cfg.Runtime.ExecCommandArgs,
-		ReadFileAllowlist:     cfg.Runtime.ReadFiles,
-		CommandPolicyVersion:  commandPolicyVersion,
-		CommandPolicyRevision: commandPolicyRevision,
-		ExecWorkDir:           cfg.Runtime.ExecWorkDir,
-		ExecEnv:               cfg.Runtime.ExecEnv,
-		MQTTPublishTopics:     cfg.Runtime.MQTTPublishTopics,
-		MQTTSubscribeTopics:   cfg.Runtime.MQTTSubscribeTopics,
-	}
+	runtimeCfg := localRuntime(cfg)
+	runtimeCfg.ExecCommandAllowlist, runtimeCfg.CommandPolicyVersion, runtimeCfg.CommandPolicyRevision = initialCommandPolicy(cfg, policyStore)
 	frpManager := frp.NewManager()
 	sshAuthStore := sshauth.NewStore()
 	sshAuthoritySocket := sshAuthoritySocketPath(cfg)
@@ -165,6 +152,23 @@ func sshAuthoritySocketPath(cfg *config.Config) string {
 	}
 
 	return fixedPath
+}
+
+// localRuntime shares the device's configured Stary limits across both server modes.
+// Only Full applies policy previously delivered by a Full server.
+func localRuntime(cfg *config.Config) script.RuntimeConfig {
+	return script.RuntimeConfig{
+		Timeout:               5 * time.Second,
+		WarnAfter:             3 * time.Second,
+		MQTTBroker:            runtimeMQTTBroker(cfg.Runtime.MQTTBroker),
+		ExecCommandAllowlist:  cfg.Runtime.ExecCommands,
+		ExecArgumentAllowlist: cfg.Runtime.ExecCommandArgs,
+		ReadFileAllowlist:     cfg.Runtime.ReadFiles,
+		ExecWorkDir:           cfg.Runtime.ExecWorkDir,
+		ExecEnv:               cfg.Runtime.ExecEnv,
+		MQTTPublishTopics:     cfg.Runtime.MQTTPublishTopics,
+		MQTTSubscribeTopics:   cfg.Runtime.MQTTSubscribeTopics,
+	}
 }
 
 func initialCommandPolicy(cfg *config.Config, store *commandpolicy.Store) (allowlist map[string]string, version string, revision int) {

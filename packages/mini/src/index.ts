@@ -1,3 +1,4 @@
+import { queueAction } from "./actions.ts";
 import { operator } from "./auth.ts";
 import { body, check, json, problem } from "./common.ts";
 import { ACTIONS } from "./operator.ts";
@@ -35,6 +36,9 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		case "approve":
 		case "reject":
 			await decide(env, user, id, op === "approve", input.code, input.scope);
+			break;
+		case "run":
+			await queueAction(env, user, id, input);
 			break;
 		case "flash":
 			return json({ ok: true, flash: await startLight(env, user, id) });

@@ -73,6 +73,10 @@ same way.
 assertion and operator scope. Enrolled devices authenticate directly with a runtime token. Only the Worker
 holds the Cloudflare management token. The device receives credentials for one tunnel.
 
+The same Linux client can advertise [registered Stary actions](operations/mini.md#register-local-actions).
+The operator selects a name. The client loads the code locally and applies its own runtime policy.
+Only the outcome crosses back to the Worker.
+
 The Linux poller starts a locally installed `cloudflared` child. It passes ingress rules and tunnel credentials
 in sealed, anonymous memory files (`memfd`) through `/proc/self/fd/3` and `/proc/self/fd/4`, respectively.
 The connector checks the Access team and audience and routes the lease hostname to the configured loopback

@@ -9,6 +9,7 @@ import {
 	type Operator,
 	limit,
 } from "./common.ts";
+import { actionGrant, actionView, catalogJSON, type ActionRow } from "./actions.ts";
 import { credential, credentialHash } from "./auth.ts";
 import { lightGrant, rejectLight, networkHint, lightView } from "./identify.ts";
 import { publicKey } from "./keys.ts";
@@ -93,6 +94,7 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 	const web = features.includes("cloudflare-web-v1");
 	const sshHost = features.includes("cloudflare-ssh-v1") ? publicKey(data.ssh_host_key) : null;
 	const identify = features.includes("identify-v1");
+	const catalog = features.includes("actions-v1") ? catalogJSON(data.actions) : null;
 	const label =
 		typeof data.label === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}$/.test(data.label)
 			? data.label
@@ -110,7 +112,7 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 	const device = await env.DB.prepare(`UPDATE devices SET last_seen=?1,web=?2,ssh_host=?3,
     active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
       AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
-    fault=?6,identify=?7,label=?8,host=?9,network=?10
+    fault=?6,identify=?7,label=?8,host=?9,network=?10,action_catalog=?13
     WHERE id=?11 AND status='approved' AND runtime_hash=?12 RETURNING scope`)
 		.bind(
 			Date.now(),
@@ -125,12 +127,16 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 			await networkHint(req, env),
 			id,
 			token,
+			catalog,
 		)
 		.first<{ scope: string }>();
 	check(device, 403, "Device is not approved");
 	const grant = await grantFor(env, id, device.scope, ctx);
 	const action = identify ? await lightGrant(env, device.scope, id, data.identify) : {};
-	return json({ commands: [], ...grant, ...action });
+	const selected = catalog
+		? await actionGrant(env, id, device.scope, catalog, data.action_result)
+		: undefined;
+	return json({ commands: [], ...grant, ...action, action: selected });
 }
 
 /**
@@ -178,26 +184,27 @@ export async function decide(
 	const change = approve
 		? db
 				.prepare(
-					"UPDATE devices SET status='approved',scope=? WHERE id=? AND status='pending' AND proof_hash=?",
+					"UPDATE devices SET status='approved',scope=? WHERE id=? AND status='pending' AND proof_hash=? RETURNING id",
 				)
 				.bind(user.scope, id, device.proof_hash)
 		: db
-				.prepare(`UPDATE devices SET status='rejected',scope=?1,web=0,identify=0,network=NULL,
-      ssh_host=NULL,ssh_pin=NULL,active_id=NULL WHERE id=?2 AND status=?3 AND (status='pending' OR scope=?1)`)
+				.prepare(`UPDATE devices SET status='rejected',scope=?1,web=0,identify=0,network=NULL,action_catalog=NULL,
+      ssh_host=NULL,ssh_pin=NULL,active_id=NULL WHERE id=?2 AND status=?3 AND (status='pending' OR scope=?1) RETURNING id`)
 				.bind(user.scope, id, device.status);
 	const [updated, , closing] = await db.batch<{ id: string }>([
 		change,
 		audit(db, id, user.subject, approve ? "approved" : "rejected"),
 		...(approve ? [] : [rejectLease(db, id, user.scope), rejectLight(db, id, user.scope)]),
 	]);
-	check(updated.meta.changes === 1, 409, "Device state changed");
+	check(updated.results.length === 1, 409, "Device state changed");
 	const lease = closing?.results[0];
 	if (lease) await cleanup(env, lease.id);
 }
 
 type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash"> & {
 	pressed_at: number | null;
-} & LeaseViewRow;
+} & LeaseViewRow &
+	ActionRow;
 
 /**
  * Lists scoped devices and a bounded set of approval candidates for administrators.
@@ -211,10 +218,12 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 	const light = await lightView(env, user.scope, now);
 	const { results } =
 		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.identify,d.label,d.host,d.network,d.ssh_host,d.ssh_pin,
+    d.action_catalog,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
     l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,
     json_extract(l.resources,'$.access_path') AS access_path
     FROM devices d LEFT JOIN leases l ON l.device_id=d.id
+    LEFT JOIN action_runs r ON r.device_id=d.id AND r.scope=d.scope
     WHERE (d.status='pending' AND ?=1) OR (d.status='approved' AND d.scope=?)
     ORDER BY pressed_at DESC,(l.id IS NOT NULL) DESC, (d.last_seen>=?) DESC,
        coalesce(d.label,d.name) COLLATE NOCASE,d.mac LIMIT ?`)
@@ -245,6 +254,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 					host: d.host,
 					pressedAt: d.pressed_at,
 					sharedIp: !!net && net === d.network,
+					...actionView(d, now),
 					identify: !!d.identify,
 					flash: light?.device === d.id ? light.flash : null,
 					mac: d.mac,

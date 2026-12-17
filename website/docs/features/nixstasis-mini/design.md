@@ -13,7 +13,7 @@ explicit deployment choice.
 
 ## Non-Goals
 
-Mini excludes Stary execution, provisioning, the Full command queue and factory identity verification.
+Mini excludes remote script installation, periodic telemetry, provisioning, the Full command queue and factory identity verification.
 Device integrations handle physical button debouncing.
 
 ## Decisions
@@ -35,9 +35,16 @@ retry can recover only that same token. Keep machine endpoints separate from Acc
 assertion issuer and audience before mapping an operator to a scope. Network matches and button presses
 give no additional permissions. Product integrations can add factory verification before accepting an enrollment.
 
-Mini enters a dedicated poll loop before script discovery or the general command handler starts. The agent
+Mini enters a dedicated poll loop before periodic script discovery or the general command handler starts. The agent
 advertises typed local capabilities. A new capability needs a fixed request and acknowledgment contract,
 bounded lifetime, local opt-in and a safe stop path. The Worker cannot supply a script, executable or origin.
+
+### Local actions
+
+The same client runs in Full or Mini mode. A device administrator selects local Stary files for the
+[Actions menu](../../operations/mini.md#register-local-actions). Each selection names one preloaded action.
+The Worker rechecks scope and claims a request once. A missing response leaves an uncertain result because
+retrying a script can repeat a physical operation.
 
 ### Identification and access
 

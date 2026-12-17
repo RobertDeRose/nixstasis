@@ -12,7 +12,8 @@ Windows are not supported runtime or packaging platforms.
 - **Auto-Registration**: Registers with the Nixstasis server on first boot and persists a device UUID.
 - **Full telemetry** discovers and runs `stary` scripts.
 - **Full remote access** starts `frpc` tunnels on demand.
-- **Mini** supports pairing, physical identification and temporary web or native SSH access through `cloudflared`.
+- **Mini** supports pairing, physical identification, [local Stary actions](../../website/docs/operations/mini.md#register-local-actions)
+  and temporary web or native SSH access through `cloudflared`.
 - **Resilient**: Handles network interruptions and retries automatically.
 
 ## Project Layout

@@ -52,8 +52,17 @@ type PollConfig struct {
 	Interval time.Duration `mapstructure:"interval"`
 }
 
+// MiniAction is an opt-in operator action backed by one local Stary file.
+type MiniAction struct {
+	ID     string `mapstructure:"id"`     // Stable lowercase slug, up to 32 characters.
+	Label  string `mapstructure:"label"`  // Short human-readable menu entry.
+	Script string `mapstructure:"script"` // Absolute path outside the periodic script directory.
+}
+
 // MiniConfig pins local web, SSH and identification policy and optional display metadata.
 type MiniConfig struct {
+	// Actions are advertised only by the Mini heartbeat. Empty disables custom actions.
+	Actions []MiniAction `mapstructure:"actions"`
 	// Enabled selects the Mini polling loop.
 	Enabled bool `mapstructure:"enabled"`
 	// SSHEnabled opts into the dedicated loopback SSH service.

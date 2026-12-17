@@ -2,6 +2,7 @@
 
 import logo from "../server/priv/static/images/logo.svg?url";
 import { fetchDevices, postAction } from "./dashboard/api.js";
+import { bindActions, updateActions } from "./dashboard/actions.js";
 import { bindControls } from "./dashboard/controls.js";
 import { bindDialog, closeDialog, revalidateDecision } from "./dashboard/dialog.js";
 import { bindSsh, updateSsh } from "./dashboard/ssh.js";
@@ -78,6 +79,7 @@ function redraw() {
 	expiry = nextExpiry(view.model.devices, view.now);
 	render(view);
 	updateSsh(view);
+	updateActions(view);
 	revalidateDecision(view);
 }
 
@@ -174,6 +176,7 @@ async function refresh() {
 		model = null;
 		fresh = false;
 		updateSsh(null);
+		updateActions(null);
 		closeDialog();
 		unavailable(error instanceof Error ? error.message : "Service unavailable");
 	} finally {
@@ -189,6 +192,7 @@ async function refresh() {
 el("brand", HTMLImageElement).src = logo;
 bindDialog(getView, mark, change);
 bindSsh(getView, change);
+bindActions(getView, change);
 bindControls(getView, mark, change, redraw);
 el("refresh").onclick = () => {
 	message("error");

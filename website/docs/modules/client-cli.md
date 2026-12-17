@@ -7,7 +7,8 @@ The `nixstasis` executable registers a Linux device and runs its polling loop. F
 
 - The command tree under `packages/client/cmd/nixstasis/`, rooted in `main.go`.
 - Selection of the poll loop in `poll.go`. With `mini.enabled`, it calls `mini.Run` in `internal/mini` and
-  skips Full script discovery, command handling and FRP.
+  skips Full script discovery, command handling and FRP. Both modes share the local Stary runtime.
+  Mini runs only [explicitly registered actions](../operations/mini.md#register-local-actions).
 - Configuration loading through Viper (`internal/config`): `config.yaml` from `/etc/nixstasis`, then
   `$HOME/.config/nixstasis`, then the working directory, or the file named by `NIXSTASIS_CONFIG_FILE`, overridden by
   `NIXSTASIS_*` environment variables.

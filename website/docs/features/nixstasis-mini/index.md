@@ -9,6 +9,8 @@ The original plan is in the [design record](design.md).
 - An administrator checks the MAC and the device's pairing code before admitting it to their scope.
 - A button press prioritizes a device in the list. Technicians can flash one light per scope and use
   **Found it** to record a device in the current browser tab's visit.
+- The **Actions** menu lists [local Stary actions](../../operations/mini.md#register-local-actions)
+  advertised by the device. The dedicated light control still supports stopping an active indication.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after
   the device connects and the Access sign-in page is available. SSH also requires a pinned host key
   and confirmation of the technician's temporary public key.
@@ -39,7 +41,7 @@ native SSH and recovery. See the [Mini reference](../../reference/mini.md) for b
 
 ## Not included
 
-Mini omits Stary execution, provisioning and the Full command queue. A pairing code proves possession of
+Mini omits remote script installation, provisioning and the Full command queue. A pairing code proves possession of
 the pending enrollment. Device integrations handle factory identity verification and button debouncing.
 
 ## Tests

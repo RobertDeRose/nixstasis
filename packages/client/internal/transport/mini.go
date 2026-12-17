@@ -60,6 +60,8 @@ type CloudflareGrant struct {
 
 // MiniReport contains only Mini device metadata and runtime status.
 type MiniReport struct {
+	Actions          *ActionCatalog
+	Result           *ActionResult
 	Status           telemetry.ConnectionStatus
 	LeaseID          string
 	Label, Host      string
@@ -82,10 +84,37 @@ type IdentifyAction struct {
 	Stop        bool   `json:"stop"`
 }
 
-// MiniResponse contains independent route and identification decisions.
+// ActionChoice is public metadata. Paths and script content stay on the device.
+type ActionChoice struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// ActionCatalog binds menu choices to a single-use revision of the local registry.
+type ActionCatalog struct {
+	Revision string         `json:"revision"`
+	Items    []ActionChoice `json:"items"`
+}
+
+// ActionRequest can only select an advertised action. It cannot supply arguments.
+type ActionRequest struct {
+	ID          string `json:"id"`
+	Revision    string `json:"revision"`
+	Action      string `json:"action"`
+	ExpiresAtMS int64  `json:"expires_at_ms"`
+}
+
+// ActionResult acknowledges a request without returning script output or errors.
+type ActionResult struct {
+	ID      string `json:"id"`
+	Success bool   `json:"success"`
+}
+
+// MiniResponse contains independent route, identification and local action decisions.
 type MiniResponse struct {
 	MiniGrant
 	Identify *IdentifyAction
+	Action   *ActionRequest
 }
 
 // validMiniDevice checks for a bearer token and a path-safe device ID.
@@ -108,7 +137,9 @@ func (c *Client) MiniHeartbeat(ctx context.Context, id string, report MiniReport
 		return MiniResponse{}, errors.New("invalid Mini device credentials")
 	}
 	body := struct {
-		Capabilities []string `json:"capabilities"`
+		Actions      *ActionCatalog `json:"actions,omitempty"`
+		Result       *ActionResult  `json:"action_result,omitempty"`
+		Capabilities []string       `json:"capabilities"`
 		Status       struct {
 			Active bool   `json:"active"`
 			Error  string `json:"error,omitempty"`
@@ -131,6 +162,10 @@ func (c *Client) MiniHeartbeat(ctx context.Context, id string, report MiniReport
 			body.SSHAuthorizedKey = report.SSHAuthorizedKey
 		}
 	}
+	if report.Actions != nil {
+		body.Capabilities = append(body.Capabilities, "actions-v1")
+		body.Actions, body.Result = report.Actions, report.Result
+	}
 	if report.IdentifyCapable {
 		body.Capabilities = append(body.Capabilities, "identify-v1")
 		body.Identify = report.Identify
@@ -149,9 +184,15 @@ func (c *Client) MiniHeartbeat(ctx context.Context, id string, report MiniReport
 		}
 		return MiniResponse{}, miniRequestError("failed Mini heartbeat", err)
 	}
+	return decodeMiniHeartbeat(raw, report)
+}
+
+// decodeMiniHeartbeat keeps optional actions independent of route validation.
+func decodeMiniHeartbeat(raw jsontext.Value, report MiniReport) (MiniResponse, error) {
 	var response struct {
 		Data struct {
 			MiniGrant
+			Action   jsontext.Value   `json:"action"`
 			Commands []jsontext.Value `json:"commands"`
 			Identify jsontext.Value   `json:"identify"`
 		} `json:"data"`
@@ -161,6 +202,12 @@ func (c *Client) MiniHeartbeat(ctx context.Context, id string, report MiniReport
 		return MiniResponse{}, errors.New("invalid Mini heartbeat response")
 	}
 	result := MiniResponse{MiniGrant: response.Data.MiniGrant}
+	if report.Actions != nil && len(response.Data.Action) > 0 {
+		var req ActionRequest
+		if err := json.Unmarshal(response.Data.Action, &req, json.RejectUnknownMembers(true)); err == nil && req.Revision == report.Actions.Revision {
+			result.Action = &req
+		}
+	}
 	if report.IdentifyCapable && len(response.Data.Identify) > 0 {
 		result.Identify = decodeIdentify(response.Data.Identify)
 	}

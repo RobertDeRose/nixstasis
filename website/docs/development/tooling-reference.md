@@ -36,7 +36,7 @@ when matching files change.
 | Deployment         | `compose-stack` and `frps-render`; see [Local Stack](local-stack.md#contract-validation).                                                                                               |
 | Server             | `server-compile` with warnings as errors, `server-deps` for unused lock entries, and `server-format`.                                                                                   |
 | Client             | `go-fmt` (`gofumpt`, then `goimports` with local import grouping), `go-mod` for module tidiness, and `go-lint`.                                                                         |
-| Mini               | `mini` runs `mise run mini:check` for changes under `packages/mini/` or to the shared `packages/server/priv/static/images/logo.svg`.                                                    |
+| Mini               | `mini` runs `mise run mini:check` for changes to `packages/mini/`, the Full theme in `assets/css/app.css`, the shared logo, or the Noto Sans font files.                                |
 | Commit messages    | Cocogitto, Conventional Commit format, line lengths, required scopes, and the `Beads:` footer.                                                                                          |
 
 Custom steps exist only where hk has no equivalent built-in, and independent steps run in parallel without ordering

@@ -26,6 +26,9 @@ The Worker decides who can connect. The agent controls which local service the t
   responses. `state.js` holds pure display and action rules. `controls.js` handles navigation, filters and
   actions. `visit.js` keeps confirmations in this tab. `views.js`, `ssh.js` and `dialog.js` render the
   device views, SSH controls and dialogs using `dom.js`.
+- The dashboard bundles Full's logo and Noto Sans font. `dashboard/theme.js` manages the browser's
+  appearance preference. `dashboard.css` follows Full's default Coherent Current colors in both modes.
+  `test/theme.test.mjs` checks them against the server's `assets/css/app.css`.
 - In `packages/client/internal/mini`, `poll.go` coordinates grants, `grant.go` validates routes,
   `connector_linux.go` supervises `cloudflared`, `identify.go` bounds the light and `ssh.go` checks SSH readiness.
 

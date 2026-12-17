@@ -96,13 +96,6 @@ export function bindControls(getView, mark, change, render) {
 		const view = getView();
 		if (view) ask("label", undefined, view.model.scope);
 	};
-	el("filter-toggle").onclick = () => {
-		const show = filters.hidden;
-		el("filter-toggle").setAttribute("aria-expanded", String(show));
-		if (!show) filters.reset();
-		render();
-		if (show) el("search", HTMLInputElement).focus();
-	};
 	filters.onsubmit = (event) => event.preventDefault();
 	filters.oninput = render;
 	filters.onreset = () => queueMicrotask(render);
@@ -111,6 +104,8 @@ export function bindControls(getView, mark, change, render) {
 		render();
 		const heading = document.querySelector("section:not([hidden]) h1");
 		if (heading instanceof HTMLElement) heading.focus();
+		// The phone layout scrolls the body above a reserved navigation area.
+		document.body.scrollTop = 0;
 		window.scrollTo(0, 0);
 	});
 }

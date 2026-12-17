@@ -87,6 +87,7 @@ function updateUnit(root, d, view, current) {
 	root.classList.toggle("lit", flashing);
 	root.classList.toggle("pressed", fresh);
 	root.classList.toggle("online", usable(d));
+	root.classList.toggle("pending", d.pending);
 	text(child(root, ".host"), d.host || d.mac);
 	text(child(root, ".state"), lightStatus(d, now, tried.has(d.id)));
 	const flash = child(root, ".flash", HTMLButtonElement);
@@ -186,29 +187,25 @@ function row(d, view, current) {
 /**
  * @param {View} view Current dashboard state.
  * @param {Device|undefined} current Scope-wide light reservation.
- * @param {number} count Confirmed devices still in scope.
  * @param {boolean} review Whether this is the visit review.
  * @return {void}
  */
-function showList(view, current, count, review) {
+function showList(view, current, review) {
 	const { model, found, now } = view;
 
-	child(finder, ".back").hidden = !review;
-	text(child(finder, "h1"), review ? "Review visit" : "Find a device");
+	text(child(finder, "h1"), review ? "Review visit" : "Devices");
 	text(
 		child(finder, ".heading p"),
 		review
 			? "Devices you confirmed in this browser tab."
-			: `Flash a light for ${flashWindow / 1000} seconds to see which device is in front of you.`,
+			: `Flash a light for ${flashWindow / 1000} seconds to identify a device.`,
 	);
-	el("review").hidden = review || !count;
-	text(el("review"), "Review visit (" + count + ")");
 	el("help").hidden = review;
-	el("filters", HTMLFormElement).hidden =
-		review || el("filter-toggle").getAttribute("aria-expanded") !== "true";
+	el("filters", HTMLFormElement).hidden = review;
 
 	const query = el("search", HTMLInputElement).value;
 	const filter = el("filter", HTMLSelectElement).value;
+	child(finder, '[type="reset"]').hidden = !query && filter === "all";
 	const devices = model.devices.filter((d) =>
 		review ? found.has(d.id) : matchesFilter(d, query, filter),
 	);
@@ -243,9 +240,15 @@ function showList(view, current, count, review) {
  * @return {void}
  */
 export function showOperator(model) {
-	text(el("operator"), [model.email, model.admin ? "Admin" : "Operator"].join(" · "));
+	text(el("operator"), model.email);
 	text(el("avatar"), model.email.slice(0, 2).toUpperCase());
-	text(el("scope"), model.scope + (model.limited ? " (first " + deviceListLimit + ")" : ""));
+	text(
+		el("scope"),
+		[
+			model.scope + (model.limited ? " (first " + deviceListLimit + ")" : ""),
+			model.admin ? "Admin" : "Operator",
+		].join(" · "),
+	);
 	el("loading").hidden = true;
 }
 
@@ -270,7 +273,7 @@ export function unavailable(reason) {
 	clearLinks(detail);
 	list.replaceChildren();
 	rows.clear();
-	detail.hidden = finder.hidden = el("filter-toggle").hidden = true;
+	detail.hidden = finder.hidden = el("confirmed").hidden = true;
 	for (const id of ["operator", "avatar", "scope"]) text(el(id), "");
 	message("loading", "Device list unavailable. " + reason);
 }
@@ -289,10 +292,16 @@ export function render(view) {
 	if (!selected && !detail.hidden) clearLinks(detail);
 	finder.hidden = !!selected;
 	detail.hidden = !selected;
-	child(detail, ".review").hidden = !count;
-	el("filter-toggle").hidden = !!selected || review;
+	const confirmed = el("confirmed");
+	confirmed.hidden = count === 0;
+	text(confirmed, String(count));
+	for (const link of document.querySelectorAll(".sidebar nav a")) {
+		if (link.getAttribute("href") === (review ? "#review" : "#devices"))
+			link.setAttribute("aria-current", "page");
+		else link.removeAttribute("aria-current");
+	}
 	if (selected) showDetail(selected, view, current);
-	else showList(view, current, count, review);
+	else showList(view, current, review);
 }
 
 /**

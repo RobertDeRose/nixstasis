@@ -104,7 +104,12 @@ local linters = new Mapping<String, Step> {
     check = "uv run packages/frp/bin/test_frps_render_config.py"
   }
   ["mini"] = new Step {
-    glob = List("packages/mini/**", "packages/server/priv/static/images/logo.svg")
+    glob = List(
+      "packages/mini/**",
+      "packages/server/assets/css/app.css",
+      "packages/server/priv/static/images/logo.svg",
+      "packages/server/priv/static/fonts/noto-sans/**"
+    )
     check = "mise run mini:check"
   }
   ["docs"] = new Step {

@@ -1,6 +1,6 @@
 /** @fileoverview Dashboard entry point. Coordinate polling, writes and local expiry. */
 
-import logo from "../server/priv/static/images/logo.svg?url";
+import { bindTheme } from "./dashboard/theme.js";
 import { fetchDevices, postAction } from "./dashboard/api.js";
 import { bindActions, updateActions } from "./dashboard/actions.js";
 import { bindControls } from "./dashboard/controls.js";
@@ -189,7 +189,7 @@ async function refresh() {
 	}
 }
 
-el("brand", HTMLImageElement).src = logo;
+bindTheme();
 bindDialog(getView, mark, change);
 bindSsh(getView, change);
 bindActions(getView, change);

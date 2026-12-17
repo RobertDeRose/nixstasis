@@ -1,7 +1,7 @@
 # Nixstasis Client (Go)
 
-The Nixstasis client is a lightweight IoT monitoring agent written in Go. It replaces the original Bash prototype and
-now provides embedded Starlark scripting for telemetry, durable identity, and FRP tunnel control.
+The Nixstasis client is a Linux agent written in Go. Full uses Phoenix, Starlark telemetry and FRP by default.
+[Nixstasis Mini](../mini/README.md) uses the same agent with a Cloudflare Worker and a separate polling loop.
 
 The supported client runtime and release targets are Linux only. Native service,
 SSH packaging, and release-artifact validation require a Linux host. macOS and
@@ -10,15 +10,17 @@ Windows are not supported runtime or packaging platforms.
 ## Features
 
 - **Auto-Registration**: Registers with the Nixstasis server on first boot and persists a device UUID.
-- **Starlark Scripts**: Discovers and runs `stary` scripts to collect telemetry.
-- **Remote Access**: Manages `frpc` tunnels on-demand based on server directives.
+- **Full telemetry** discovers and runs `stary` scripts.
+- **Full remote access** starts `frpc` tunnels on demand.
+- **Mini** supports pairing, physical identification and temporary web or native SSH access through `cloudflared`.
 - **Resilient**: Handles network interruptions and retries automatically.
 
 ## Project Layout
 
 - `cmd/nixstasis`: Source directory for the `nixstasis` CLI (`register`, `poll`, etc.).
-- `internal`: Core packages (config, identity, transport, telemetry, script, frp).
-- `bin`: Packaging scripts and helper utilities.
+- `internal/` includes shared identity and transport, Full telemetry, scripts and FRP, and the Mini agent in
+  `internal/mini/`.
+- `build/` contains packaging scripts and the installed file tree.
 
 ## Building
 
@@ -146,10 +148,13 @@ This executes Linux coverage and does not establish native support for the host 
 
 ## Configuration
 
-Configuration is loaded from `/etc/nixstasis/config.yaml`. The poll service and the
-root-owned SSH `AuthorizedKeysCommand` helper use the fixed trusted socket
-`/run/nixstasis/ssh-authority.sock`; a configured non-default
-`runtime.ssh_authority_socket` is ignored with a warning.
+Configuration is loaded from `/etc/nixstasis/config.yaml`. For Mini, set `mini.enabled: true` before registration,
+install `cloudflared` separately and follow the [device setup](../mini/README.md#configure-the-device).
+Use `nixstasis pairing-code` during enrollment and `nixstasis button-pressed` for a debounced hardware press.
+
+The Full poller uses `/run/nixstasis/ssh-authority.sock` and ignores a different `runtime.ssh_authority_socket`
+with a warning. The dedicated Mini SSH wrapper sets `NIXSTASIS_SSH_AUTHORITY_SOCKET` to
+`/run/nixstasis/mini-ssh-authority.sock`. A typical Full configuration follows.
 
 ```yaml
 api:
@@ -218,6 +223,11 @@ The generated archive and native packages install these client assets:
 - bundled `frpc` at `/usr/libexec/nixstasis/frpc`
 - config template at `/usr/share/nixstasis/config.example.yaml`
 - systemd units `nixstasis-registration.service`, `nixstasis-poll.service`, and `nixstasis-poll.path`
+- Full SSH wrapper at `/usr/libexec/nixstasis/ssh-authorized-keys`
+- opt-in Mini SSH unit at `/lib/systemd/system/nixstasis-mini-sshd.service`, standalone configuration at
+  `/etc/ssh/nixstasis-mini-sshd.conf` and wrapper at `/usr/libexec/nixstasis/mini-ssh-authorized-keys`
+
+The installer leaves the Mini SSH unit disabled. Follow [Native SSH](../mini/README.md#native-ssh) to enable it.
 
 On package install, the maintainer script seeds `/etc/nixstasis/config.yaml`
 from the example template if the host does not already have one. It also ensures
@@ -314,9 +324,3 @@ export FRPC_SOURCE_BINARY=/absolute/path/to/frpc
 export FRPC_SOURCE_SHA256=<sha256>
 goreleaser release --snapshot --clean
 ```
-
-## Rewrite Status
-
-From `website/docs/features/go-client-rewrite/tasks.md`, the Go rewrite is largely complete. Remaining items:
-
-- T027: FRP lifecycle hooks for connection metadata

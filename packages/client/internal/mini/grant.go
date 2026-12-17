@@ -67,7 +67,7 @@ func (s *session) validGrant(grant transport.MiniGrant) bool {
 		return false
 	}
 	// A lease cannot change profiles, host pins or operator keys on retry.
-	if grant.LeaseID == s.leaseID && grant.SSHAuthorize != s.authorization {
+	if grant.LeaseID == s.last.leaseID && grant.SSHAuthorize != s.last.authorization {
 		return false
 	}
 	a := grant.SSHAuthorize
@@ -86,7 +86,7 @@ func (s *session) validGrant(grant transport.MiniGrant) bool {
 }
 
 func validRoute(cfg config.MiniConfig, grant transport.MiniGrant) bool {
-	if grant.Provider != "cloudflare" || !validUUID(grant.LeaseID) ||
+	if grant.Provider != "cloudflare" || !validUUID(grant.LeaseID) || grant.LeaseID != strings.ToLower(grant.LeaseID) ||
 		grant.Profile.Version != 1 {
 		return false
 	}
@@ -100,7 +100,7 @@ func validRoute(cfg config.MiniConfig, grant transport.MiniGrant) bool {
 		validUUID(cf.TunnelID) && account.MatchString(cf.AccountID) && audience.MatchString(cf.AUD)
 }
 
-// JSON is a YAML subset. Only these explicitly constructed rules reach cloudflared.
+// ingress encodes only the pinned rules as JSON, a subset of YAML.
 func ingress(cfg config.MiniConfig, cf transport.CloudflareGrant) ([]byte, error) {
 	return json.Marshal(map[string]any{ // #nosec G101 -- credentials-file names an inherited descriptor.
 		"tunnel":           cf.TunnelID,

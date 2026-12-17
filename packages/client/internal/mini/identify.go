@@ -10,9 +10,13 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
-const identifyLimit = 10 * time.Second
+const (
+	identifyLimit     = 10 * time.Second
+	identifyRetention = 2 * time.Minute
+	maxCompleted      = 128
+)
 
-// The trusted helper must arm its own <=10s failsafe on start and make stop
+// identifyHelper requires a trusted helper to arm a <=10s failsafe on start and make stop
 // idempotent, including after an interrupted start or an agent crash.
 func identifyHelper(path string) func(context.Context, bool) error {
 	if path == "" {
@@ -31,8 +35,8 @@ func identifyHelper(path string) func(context.Context, bool) error {
 	}
 }
 
-// Only the polling goroutine updates state. The timer independently runs stop
-// even during a blocked request and must finish before another start.
+// indicator belongs to the polling goroutine. The independent stop timer
+// must finish before another start.
 type indicator struct {
 	run      func(context.Context, bool) error
 	ack      transport.IdentifyAck
@@ -41,14 +45,52 @@ type indicator struct {
 	timer    *time.Timer
 	done     chan error
 
-	// Preserve terminal outcomes across withdrawal and intervening actions.
-	completed map[string]string
+	completed    map[string]outcome
+	blockedUntil time.Time
+}
+
+type outcome struct {
+	state string
+	until time.Time
+}
+
+func (l *indicator) enabled() bool { return l.run != nil }
+
+func (l *indicator) busy() bool { return l.timer != nil || l.pending }
+
+func (l *indicator) changed(previous transport.IdentifyAck) bool {
+	return l.pending && l.ack != previous
+}
+
+// report completes an elapsed stop before advertising the light state.
+func (l *indicator) report(ctx context.Context) transport.IdentifyAck {
+	if l.timer != nil && !time.Now().Before(l.deadline) {
+		l.stop(ctx)
+	}
+	return l.ack
+}
+
+// receive acknowledges the prior report only after a successful heartbeat.
+func (l *indicator) receive(ctx context.Context, action *transport.IdentifyAction, requested time.Time) {
+	l.pending = false
+	l.apply(ctx, action, requested)
+}
+
+// prune keeps outcomes beyond the Worker's 90s pickup window, including
+// across withdrawals. Only the polling goroutine accesses the map.
+func (l *indicator) prune(now time.Time) {
+	for id, result := range l.completed {
+		if !now.Before(result.until) {
+			delete(l.completed, id)
+		}
+	}
 }
 
 func (l *indicator) apply(ctx context.Context, action *transport.IdentifyAction, requested time.Time) {
 	if l.run == nil {
 		return
 	}
+	l.prune(time.Now())
 	if action == nil || !validUUID(action.ID) || ctx.Err() != nil {
 		l.stop(ctx)
 		if !l.pending {
@@ -69,9 +111,7 @@ func (l *indicator) apply(ctx context.Context, action *transport.IdentifyAction,
 	}
 
 	l.stop(ctx)
-	l.ack = transport.IdentifyAck{ID: id, State: l.completed[id]}
-	l.pending = true
-	if l.ack.State != "" {
+	if !l.begin(id, action.ExpiresAtMS) {
 		return
 	}
 	if action.Stop || !deadline.After(time.Now()) {
@@ -79,6 +119,29 @@ func (l *indicator) apply(ctx context.Context, action *transport.IdentifyAction,
 		return
 	}
 	l.start(ctx, deadline)
+}
+
+// begin reuses a terminal outcome or reserves space before starting.
+// When full, keep all live outcomes and fail closed for unrecorded actions.
+func (l *indicator) begin(id string, expires int64) bool {
+	l.ack = transport.IdentifyAck{ID: id, State: l.completed[id].state}
+	l.pending = true
+	if l.ack.State != "" {
+		return false
+	}
+	now := time.Now()
+	if len(l.completed) >= maxCompleted {
+		l.blockedUntil = now.Add(identifyRetention)
+		l.ack.State = "failed"
+		return false
+	}
+	// Every accepted offer must expire before its outcome can age out.
+	if now.Before(l.blockedUntil) || expires > now.Add(identifyRetention).UnixMilli() {
+		l.ack.State = "failed"
+		l.remember()
+		return false
+	}
+	return true
 }
 
 func minDeadline(limit, expiry time.Time) time.Time {
@@ -93,7 +156,7 @@ func (l *indicator) start(ctx context.Context, deadline time.Time) {
 	if err := l.run(startCtx, true); err != nil {
 		// The helper may have switched on before failing or timing out.
 		if cleanupErr := l.run(context.WithoutCancel(ctx), false); cleanupErr != nil {
-			slog.Warn("Mini identification cleanup failed")
+			slog.Warn("Mini identification cleanup failed", "error", cleanupErr)
 		}
 		l.finish(err)
 		return
@@ -124,10 +187,14 @@ func (l *indicator) finish(err error) {
 	l.ack.State = "stopped"
 	if err != nil {
 		l.ack.State = "failed"
-		slog.Warn("Mini identification failed")
+		slog.Warn("Mini identification failed", "error", err)
 	}
+	l.remember()
+}
+
+func (l *indicator) remember() {
 	if l.completed == nil {
-		l.completed = make(map[string]string)
+		l.completed = make(map[string]outcome)
 	}
-	l.completed[l.ack.ID] = l.ack.State
+	l.completed[l.ack.ID] = outcome{state: l.ack.State, until: time.Now().Add(identifyRetention)}
 }

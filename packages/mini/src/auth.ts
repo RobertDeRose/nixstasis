@@ -1,16 +1,43 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
-import { check, type Operator } from "./common";
+import { check, hash, type Operator } from "./common";
+import { credential, emailPattern } from "./constants";
 
 let jwks: { issuer: string; key: JWTVerifyGetKey } | undefined;
 
-export function scopeFor(env: Env, email: string) {
-	const roles = JSON.parse(env.OPERATORS);
-	const role = Object.hasOwn(roles, email) ? roles[email] : null;
-	if (!role || typeof role.scope !== "string" || !/^[a-z0-9_-]{1,48}$/.test(role.scope))
+type Role = Pick<Operator, "scope" | "admin" | "ssh">;
+
+/** Reads the role map without letting invalid configuration abort device polling.
+ * @return Valid scoped roles, or null if the map is unavailable.
+ */
+export function parseOperators(env: Env): Record<string, Role> | null {
+	let data: unknown;
+	try {
+		data = JSON.parse(env.OPERATORS);
+	} catch {
 		return null;
-	return { scope: role.scope, admin: role.admin === true, ssh: role.ssh === true };
+	}
+	if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+	const roles: Record<string, Role> = Object.create(null);
+	for (const [email, role] of Object.entries(data)) {
+		if (!role || typeof role.scope !== "string" || !/^[a-z0-9_-]{1,48}$/.test(role.scope)) continue;
+		roles[email] = { scope: role.scope, admin: role.admin === true, ssh: role.ssh === true };
+	}
+	return roles;
 }
 
+/** Rechecks a grant owner's current scope, denying grants on invalid configuration. */
+export function scopeFor(env: Env, email: string) {
+	return parseOperators(env)?.[email] ?? null;
+}
+
+/** Extracts a device bearer token and returns only its digest. */
+export async function credentialHash(req: Request) {
+	const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+	check(credential(token), 401, "Device credential required");
+	return hash(token);
+}
+
+/** Verifies Cloudflare Access claims and resolves the operator's current role. */
 export async function operator(req: Request, env: Env): Promise<Operator> {
 	const token = req.headers.get("Cf-Access-Jwt-Assertion");
 	check(token, 401, "Sign in through Cloudflare Access");
@@ -34,11 +61,13 @@ export async function operator(req: Request, env: Env): Promise<Operator> {
 		typeof email === "string" &&
 			typeof subject === "string" &&
 			subject.length > 0 &&
-			/^[^\s@]+@[^\s@]+$/.test(email),
+			emailPattern.test(email),
 		401,
 		"Session invalid or expired",
 	);
-	const role = scopeFor(env, email.toLowerCase());
+	const roles = parseOperators(env);
+	check(roles, 503, "Operator configuration unavailable");
+	const role = roles[email.toLowerCase()];
 	check(role, 403, "Operator access is disabled");
 	return { email: email.toLowerCase(), subject, ...role };
 }

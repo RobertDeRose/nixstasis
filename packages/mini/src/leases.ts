@@ -1,27 +1,20 @@
-import { provision, retire } from "../broker.mjs";
-import { publicKey } from "./ssh";
-import { scopeFor } from "./auth";
-import { audit, check, encode, Problem, type Lease, type Operator } from "./common";
+import { provision, retire, type BrokerLease } from "./broker";
+import { publicKey } from "./keys";
+import { parseOperators, scopeFor } from "./auth";
+import { audit, check, hmacSha256, Problem, type Lease, type Operator } from "./common";
+import { fqdn, minute, onlineWindow } from "./constants";
 
-const minute = 60_000;
 const lifetime = 10 * minute;
 const lock = 2 * minute;
 
-// Derive the same single-tunnel credential on retries without storing it in D1.
+/** Derives the same per-lease tunnel secret on retry without storing it in D1. */
 async function tunnelSecret(env: Env, id: string) {
-	check(/^[0-9a-f]{64}$/.test(env.TUNNEL_SEED), 503, "Tunnel seed missing");
-	const key = await crypto.subtle.importKey(
-		"raw",
-		encode(env.TUNNEL_SEED),
-		{ name: "HMAC", hash: "SHA-256" },
-		false,
-		["sign"],
-	);
-	const signature = await crypto.subtle.sign("HMAC", key, encode("mini:tunnel:v1:" + id));
-	return btoa(String.fromCharCode(...new Uint8Array(signature)));
+	const signature = await hmacSha256(env.TUNNEL_SEED, "mini:tunnel:v1:" + id);
+	return btoa(String.fromCharCode(...signature));
 }
 
-function resourceLease(row: Lease) {
+/** Selects only the identity and provider checkpoints required for teardown. */
+function resourceLease(row: Lease): BrokerLease {
 	return {
 		id: row.id,
 		email: row.email,
@@ -30,6 +23,7 @@ function resourceLease(row: Lease) {
 	};
 }
 
+/** Returns the active device grant only while its owner retains permission. */
 export async function grantFor(env: Env, device: string, scope: string) {
 	const row =
 		await env.DB.prepare(`SELECT l.*,d.ssh_pin FROM leases l JOIN devices d ON l.device_id=d.id
@@ -70,6 +64,9 @@ export async function grantFor(env: Env, device: string, scope: string) {
 	};
 }
 
+/** Reserves a device and checkpoints each remote resource before publishing access.
+ * @param input Temporary operator public key for SSH sessions.
+ */
 export async function open(
 	env: Env,
 	user: Operator,
@@ -86,7 +83,7 @@ export async function open(
 	const now = Date.now();
 	const id = crypto.randomUUID();
 	check(
-		/^(?:[a-z0-9][a-z0-9-]{0,61}\.)+[a-z]{2,63}$/.test(env.TUNNEL_ZONE),
+		fqdn.test(env.TUNNEL_ZONE) && env.TUNNEL_ZONE.length + kind.length + id.length + 2 <= 253,
 		503,
 		"Tunnel zone missing",
 	);
@@ -109,7 +106,7 @@ export async function open(
 				key,
 				device,
 				user.scope,
-				now - 6 * minute,
+				now - onlineWindow,
 				kind,
 				kind,
 				key,
@@ -119,7 +116,7 @@ export async function open(
 	check(result.meta.changes === 1, 409, "Device unavailable or already in use");
 	try {
 		const lease = { id, email: user.email, hostname, resources: {} };
-		const grant = await provision(env, lease, secret, async (resources: unknown) => {
+		const grant = await provision(env, lease, secret, async (resources) => {
 			const updated = await db
 				.prepare(`UPDATE leases SET resources=? WHERE id=? AND phase='creating'
         AND busy_until>? AND EXISTS(SELECT 1 FROM devices WHERE id=device_id AND status='approved')`)
@@ -149,9 +146,21 @@ export async function open(
 	}
 }
 
-// Keep history separate from the active row. A failed cleanup holds the device
-// reservation until a scheduled retry finishes. No second tunnel can overlap.
-async function cleanup(env: Env, id: string) {
+/** Marks the rejected device's reservation for cleanup in the decision batch.
+ * The approval state guards concurrent decisions. A closing lease keeps its lock.
+ */
+export function rejectLease(db: D1Database, device: string, scope: string) {
+	return db
+		.prepare(`UPDATE leases SET phase='closing' WHERE device_id=?
+ AND EXISTS (SELECT 1 FROM devices WHERE id=? AND status='rejected' AND scope=?)
+ RETURNING id`)
+		.bind(device, device, scope);
+}
+
+/** Claims a closing lease once. Already swept or busy leases need no action.
+ * Failed cleanup retains the reservation for a scheduled retry.
+ */
+export async function cleanup(env: Env, id: string) {
 	const now = Date.now();
 	const row = await env.DB.prepare(`UPDATE leases SET busy_until=? WHERE id=? AND phase='closing'
     AND busy_until<=? RETURNING *`)
@@ -180,6 +189,7 @@ async function cleanup(env: Env, id: string) {
 	}
 }
 
+/** Closes an explicit operator request only for its owner or scoped approver. */
 export async function close(env: Env, user: Operator, device: string, id: string) {
 	const db = env.DB;
 	const [result] = await db.batch([
@@ -194,6 +204,7 @@ export async function close(env: Env, user: Operator, device: string, id: string
 	await cleanup(env, id);
 }
 
+/** Invalidates a grant without racing a provision or cleanup lock. */
 async function withdraw(env: Env, row: Lease) {
 	await env.DB.batch([
 		env.DB.prepare(
@@ -203,13 +214,11 @@ async function withdraw(env: Env, row: Lease) {
 	]);
 }
 
+/** Retires a bounded set of expired, unauthorized or interrupted leases. */
 export async function sweep(env: Env) {
 	const now = Date.now();
 	const db = env.DB;
-	await db
-		.prepare("DELETE FROM presses WHERE at<?")
-		.bind(now - 86400000)
-		.run();
+
 	// Filter before limiting. Sort retries behind leases awaiting a first pass.
 	const { results } = await db
 		.prepare(`SELECT l.* FROM leases l JOIN devices d ON d.id=l.device_id
@@ -218,7 +227,7 @@ export async function sweep(env: Env) {
     WHERE allowed.key=l.email AND json_extract(allowed.value,'$.scope')=d.scope
       AND (l.kind='web' OR json_type(allowed.value,'$.ssh')='true')))
   ORDER BY l.busy_until,l.expires LIMIT 2`)
-		.bind(now, now, env.OPERATORS)
+		.bind(now, now, JSON.stringify(parseOperators(env) ?? {}))
 		.all<Lease>();
 	for (const row of results) {
 		if (row.phase !== "closing") await withdraw(env, row);

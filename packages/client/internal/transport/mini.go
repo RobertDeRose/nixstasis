@@ -88,8 +88,17 @@ type MiniResponse struct {
 	Identify *IdentifyAction
 }
 
+// validMiniDevice checks for a bearer token and a path-safe device ID.
 func (c *Client) validMiniDevice(id string) bool {
 	return c.apiKey != "" && payloadRefPattern.MatchString(id)
+}
+
+// miniRequestError preserves only the numeric HTTP status in Mini diagnostics.
+func miniRequestError(message string, err error) error {
+	if status, ok := errors.AsType[*HTTPStatusError](err); ok {
+		return fmt.Errorf("%s: %w", message, status)
+	}
+	return errors.New(message)
 }
 
 // MiniHeartbeat sends lease-scoped health and optional identification status.
@@ -130,11 +139,15 @@ func (c *Client) MiniHeartbeat(ctx context.Context, id string, report MiniReport
 	var raw jsontext.Value
 	endpoint := c.baseURL + "/api/v1/devices/" + id + "/heartbeat"
 	if err := c.doDeviceJSON(ctx, http.MethodPost, endpoint, body, &raw, http.StatusOK, http.StatusAccepted); err != nil {
-		var networkError net.Error
-		if errors.As(err, &networkError) {
+		if failure, ok := errors.AsType[*transportIOError](err); ok {
+			// Expose timeouts separately so SSH can withdraw immediately even when
+			// the transport times out before the polling context.
+			if timeout, ok := errors.AsType[net.Error](failure); ok && timeout.Timeout() {
+				return MiniResponse{}, errors.Join(ErrMiniUnavailable, context.DeadlineExceeded)
+			}
 			return MiniResponse{}, ErrMiniUnavailable
 		}
-		return MiniResponse{}, errors.New("failed Mini heartbeat")
+		return MiniResponse{}, miniRequestError("failed Mini heartbeat", err)
 	}
 	var response struct {
 		Data struct {
@@ -154,8 +167,8 @@ func (c *Client) MiniHeartbeat(ctx context.Context, id string, report MiniReport
 	return result, nil
 }
 
-// Malformed identification withdraws only the light. Missing or null stop must
-// never default to a start instruction.
+// decodeIdentify withdraws only the light for malformed identification.
+// Missing or null stop must never default to a start instruction.
 func decodeIdentify(raw jsontext.Value) *IdentifyAction {
 	var action struct {
 		ID          string `json:"id"`
@@ -186,7 +199,7 @@ func (c *Client) ButtonPressed(ctx context.Context, id string) error {
 	}
 	endpoint := c.baseURL + "/api/v1/devices/" + id + "/button"
 	if err := c.doDeviceJSON(ctx, http.MethodPost, endpoint, body, &response, http.StatusOK); err != nil || !response.Data.OK {
-		return errors.New("button press was not acknowledged")
+		return miniRequestError("button press was not acknowledged", err)
 	}
 	return nil
 }

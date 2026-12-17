@@ -28,13 +28,19 @@ type heartbeatClient interface {
 	MiniHeartbeat(context.Context, string, transport.MiniReport) (transport.MiniResponse, error)
 }
 
+type lease struct {
+	leaseID       string
+	expires       int64
+	authorization transport.MiniSSHAuthorize
+}
+
 type session struct {
 	light indicator
 	cfg   config.MiniConfig
 	start func(context.Context, config.MiniConfig, transport.CloudflareGrant) (*connector, error)
 
-	leaseID  string
-	expires  int64
+	lease
+	last     lease // Retain retry limits independently of the reportable lease.
 	failure  string
 	current  [sha256.Size]byte
 	process  *connector
@@ -46,7 +52,6 @@ type session struct {
 	loadHostKey    func() (string, error)
 	checkAuthority func(context.Context, string) bool
 	hostKey        string
-	authorization  transport.MiniSSHAuthorize
 	revoked        <-chan struct{}
 }
 
@@ -81,8 +86,8 @@ func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeat
 		// Bound immediate follow-ups to one per cycle. While flashing the
 		// regular fast poll also probes readiness without a five-second wait.
 		newLease := s.leaseID != "" && s.leaseID != before
-		if newLease || s.light.ack != ack && s.light.pending {
-			if newLease && s.light.timer == nil && !s.light.pending {
+		if newLease || s.light.changed(ack) {
+			if newLease && !s.light.busy() {
 				s.awaitReady(ctx)
 			}
 			s.heartbeat(ctx, client, id)
@@ -98,12 +103,12 @@ func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeat
 }
 
 func (s *session) delay(idle time.Duration) time.Duration {
-	if s.light.timer != nil || s.light.pending {
+	if s.light.busy() {
 		return time.Second
 	}
 	delay := min(max(idle, time.Second), 5*time.Minute)
 	// Identification requests expire after 90 seconds. Leave time for retries.
-	if s.light.run != nil {
+	if s.light.enabled() {
 		delay = min(delay, 30*time.Second)
 	}
 	if s.leaseID != "" || s.failure != "" {
@@ -113,9 +118,6 @@ func (s *session) delay(idle time.Duration) time.Duration {
 }
 
 func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id string) {
-	if s.light.timer != nil && !time.Now().Before(s.light.deadline) {
-		s.light.stop(ctx)
-	}
 	s.hostKey = s.readHostKey()
 	if s.authorization.SessionRef != "" && s.authorization.HostPublicKey != s.hostKey {
 		s.stop()
@@ -123,7 +125,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 	}
 	report := transport.MiniReport{
 		Status: s.status(ctx), LeaseID: s.leaseID, Label: s.cfg.Label, Host: s.cfg.Host,
-		IdentifyCapable: s.light.run != nil, Identify: s.light.ack, SSHHostKey: s.hostKey,
+		IdentifyCapable: s.light.enabled(), Identify: s.light.report(ctx), SSHHostKey: s.hostKey,
 	}
 	if report.Status.Active {
 		report.SSHAuthorizedKey = s.authorization.PublicKey
@@ -134,7 +136,8 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 	response, err := client.MiniHeartbeat(requestCtx, id, report)
 	// A timed-out request must neither renew nor start SSH. Other network
 	// losses leave the original watchdog armed, as for web.
-	if requestCtx.Err() != nil && (s.authorization.SessionRef != "" || response.Profile.Name == "ssh") {
+	timedOut := requestCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded)
+	if timedOut && (s.authorization.SessionRef != "" || response.Profile.Name == "ssh") {
 		s.stop()
 		s.failure = "SSH heartbeat timed out"
 		return
@@ -154,44 +157,50 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		return
 	}
 	s.apply(ctx, response.MiniGrant, requested)
-	s.light.pending = false
-	s.light.apply(ctx, response.Identify, requested)
+	s.light.receive(ctx, response.Identify, requested)
 }
 
 func (s *session) apply(ctx context.Context, grant transport.MiniGrant, requested time.Time) {
 	s.failure = ""
 	if grant == (transport.MiniGrant{}) {
 		s.stop()
-		s.leaseID, s.expires = "", 0
-		s.authorization = transport.MiniSSHAuthorize{}
 		return
 	}
 
-	if ctx.Err() != nil || !s.validGrant(grant) || time.Since(requested) >= maxLoss {
+	if !s.validGrant(grant) {
 		s.stop()
 		s.failure = "invalid Mini grant"
 		return
 	}
 
-	// A retry can shorten an existing lease, never move its deadline out.
-	sameLease := grant.LeaseID == s.leaseID
-	if sameLease {
-		grant.ExpiresAtMS = min(grant.ExpiresAtMS, s.expires)
-	}
-	s.leaseID, s.expires = grant.LeaseID, grant.ExpiresAtMS
-	s.authorization = grant.SSHAuthorize
-	deadline := time.UnixMilli(s.expires)
 	// Compare all route and credential fields without retaining the secret.
 	data, err := json.Marshal(grant.Cloudflare)
-	if err != nil || !deadline.After(time.Now()) {
+	// Keep the retry ceiling independent of the active credentials. Even an
+	// already expired shortening must prevent a later retry from restoring access.
+	if err == nil && grant.LeaseID == s.last.leaseID {
+		grant.ExpiresAtMS = min(grant.ExpiresAtMS, s.last.expires)
+		s.last.expires = grant.ExpiresAtMS
+	}
+	deadline := time.UnixMilli(grant.ExpiresAtMS)
+	// Measure loss from dispatch, so time waiting on the API cannot buy time.
+	cutoff := minDeadline(requested.Add(maxLoss), deadline)
+	if err != nil || ctx.Err() != nil || !cutoff.After(time.Now()) {
 		s.stop()
 		s.failure = "invalid or expired Mini grant"
 		return
 	}
 	digest := sha256.Sum256(data)
-	// Measure loss from dispatch, so time waiting on the API cannot buy time.
-	cutoff := minDeadline(requested.Add(maxLoss), deadline)
-	if sameLease && digest == s.current && s.running() && s.watchdog.Stop() {
+	renew := grant.LeaseID == s.leaseID && digest == s.current && s.running() && s.watchdog.Stop()
+	if !renew {
+		s.stop()
+		if ctx.Err() != nil || !cutoff.After(time.Now()) {
+			s.failure = "stale Mini grant"
+			return
+		}
+	}
+	s.lease = lease{leaseID: grant.LeaseID, expires: grant.ExpiresAtMS, authorization: grant.SSHAuthorize}
+	s.last = s.lease
+	if renew {
 		s.watchdog.Reset(time.Until(cutoff))
 		s.authorizeSSH(cutoff)
 		return
@@ -201,11 +210,6 @@ func (s *session) apply(ctx context.Context, grant transport.MiniGrant, requeste
 }
 
 func (s *session) launch(ctx context.Context, cf transport.CloudflareGrant, digest [sha256.Size]byte, deadline, cutoff time.Time) {
-	s.stop()
-	if !time.Now().Before(cutoff) || ctx.Err() != nil {
-		s.failure = "stale Mini grant"
-		return
-	}
 	runCtx, cancel := context.WithDeadline(ctx, deadline)
 	s.watchdog = time.AfterFunc(time.Until(cutoff), cancel)
 	s.cancel, s.canceled = cancel, runCtx.Done()
@@ -217,7 +221,7 @@ func (s *session) launch(ctx context.Context, cf transport.CloudflareGrant, dige
 	if err != nil {
 		s.stop()
 		s.failure = "cloudflared start failed"
-		slog.Warn(s.failure)
+		slog.Warn(s.failure, "error", err)
 		return
 	}
 	s.process, s.current = process, digest
@@ -284,5 +288,6 @@ func (s *session) stop() {
 		}
 	}
 	s.process, s.cancel, s.watchdog, s.canceled = nil, nil, nil, nil
+	s.lease = lease{}
 	s.current = [sha256.Size]byte{}
 }

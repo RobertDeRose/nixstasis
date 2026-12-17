@@ -1,18 +1,80 @@
-const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
-const dnsId = /^[\da-f]{32}$/i;
-const fqdn = /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i;
+/** @fileoverview Provisions and retires one Cloudflare route per Mini lease. */
+import { dnsId, emailPattern, fqdn, uuid } from "./constants.ts";
 
-function check(condition, message) {
+type Config = Pick<Env, "CF_ACCOUNT_ID" | "CF_ZONE_ID" | "CF_API_TOKEN" | "CF_IDP_ID">;
+type Resources = Partial<Record<"tunnel_id" | "app_id" | "dns_id", string>>;
+/** Minimal lease data for provider calls. Checkpoints contain identifiers only. */
+export interface BrokerLease {
+	id: string;
+	email: string;
+	hostname: string;
+	resources: Resources;
+}
+type Rule = { email?: { email: string }; login_method?: { id: string } };
+interface Policy {
+	id: string;
+	include?: Rule[];
+	require?: Rule[];
+	decision?: string;
+	reusable?: boolean;
+	exclude?: unknown[];
+}
+interface ProviderObject {
+	id: string;
+	name?: string;
+	config_src?: string;
+	remote_config?: boolean;
+	account_tag?: string;
+	tun_type?: string;
+	deleted_at?: string | null;
+	destinations?: { type: string; uri: string; overrides?: unknown[] }[];
+	self_hosted_domains?: string[];
+	type?: string;
+	domain?: string;
+	comment?: string;
+	zone_id?: string;
+	content?: string;
+	proxied?: boolean;
+	policies?: Policy[];
+	aud?: string;
+	allowed_idps?: string[];
+	allow_authenticate_via_warp?: boolean;
+	options_preflight_bypass?: boolean;
+}
+interface Resource {
+	key: keyof Resources;
+	path: string;
+	format: RegExp;
+	filter: Record<string, string>;
+	owns: (object: ProviderObject) => boolean;
+}
+interface Reply<T> {
+	success?: boolean;
+	errors?: unknown[];
+	result: T;
+	result_info?: { total_pages?: number; total_count?: number };
+}
+type Options = { method?: "GET" | "POST" | "DELETE"; body?: unknown; missingOK?: boolean };
+
+/** Raises only fixed, secret-free provider diagnostics. */
+function check(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
-function single(items) {
+/** Accepts only unambiguous single-entry policy fields. */
+function single<T>(items: T[] | undefined): T | undefined {
 	return Array.isArray(items) && items.length === 1 ? items[0] : undefined;
 }
 
-// Never propagate response bodies, request headers or fetch errors to the caller.
-async function request(token, path, { method = "GET", body, missingOK = false } = {}) {
-	let response, data;
+/** Strips request headers, response bodies and fetch errors from failures.
+ * @return Null only for explicitly tolerated missing resources.
+ */
+async function request<T>(
+	token: string,
+	path: string,
+	{ method = "GET", body, missingOK = false }: Options = {},
+): Promise<Reply<T> | null> {
+	let response: Response, data: Reply<T>;
 	try {
 		response = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
 			method,
@@ -42,21 +104,38 @@ async function request(token, path, { method = "GET", body, missingOK = false } 
 	return data;
 }
 
-function broker(env, lease) {
+/** Binds resource searches and ownership predicates to one lease and account. */
+function broker(env: Config, lease: BrokerLease) {
 	const { CF_ACCOUNT_ID: account, CF_ZONE_ID: zone, CF_API_TOKEN: token } = env;
 	const { id, resources } = lease;
 	const hostname = lease.hostname.toLowerCase();
 	check(
-		account && zone && token && uuid.test(id) && hostname.length <= 253 && fqdn.test(hostname),
+		dnsId.test(account) &&
+			dnsId.test(zone) &&
+			token &&
+			uuid.test(id) &&
+			hostname.length <= 253 &&
+			fqdn.test(hostname),
 		"Invalid Cloudflare configuration or lease",
 	);
 	const name = `nixstasis-mini-${id}`;
-	const api = request.bind(null, token);
-	const tunnel = {
+	/** Requires a result unless the operation explicitly allows a missing resource. */
+	function api<T = ProviderObject>(
+		path: string,
+		options: Options & { missingOK: true },
+	): Promise<Reply<T> | null>;
+	function api<T = ProviderObject>(
+		path: string,
+		options?: Options & { missingOK?: false },
+	): Promise<Reply<T>>;
+	function api<T>(path: string, options?: Options) {
+		return request<T>(token, path, options);
+	}
+	const tunnel: Resource = {
 		key: "tunnel_id",
 		path: `/accounts/${account}/cfd_tunnel`,
 		format: uuid,
-		filter: { name, is_deleted: false },
+		filter: { name, is_deleted: "false" },
 		owns: (t) =>
 			t.name === name &&
 			t.config_src === "local" &&
@@ -64,11 +143,11 @@ function broker(env, lease) {
 			(t.account_tag == null || t.account_tag === account) &&
 			(t.tun_type == null || t.tun_type === "cfd_tunnel"),
 	};
-	const app = {
+	const app: Resource = {
 		key: "app_id",
 		path: `/accounts/${account}/access/apps`,
 		format: uuid,
-		filter: { name, exact: true },
+		filter: { name, exact: "true" },
 		owns(a) {
 			const destination = single(a.destinations);
 			return (
@@ -80,13 +159,13 @@ function broker(env, lease) {
 			);
 		},
 	};
-	const dns = (tunnelId) => ({
+	const dns = (tunnelId: string | undefined): Resource => ({
 		key: "dns_id",
 		path: `/zones/${zone}/dns_records`,
 		format: dnsId,
 		filter: { name: hostname, type: "CNAME" },
 		owns: (d) =>
-			uuid.test(tunnelId) &&
+			uuid.test(tunnelId ?? "") &&
 			d.comment === name &&
 			d.name === hostname &&
 			(d.zone_id == null || d.zone_id === zone) &&
@@ -95,7 +174,8 @@ function broker(env, lease) {
 			d.proxied === true,
 	});
 
-	function verify(resource, value, expectedId) {
+	/** Checks both provider identity and exact resource ownership before use. */
+	function verify(resource: Resource, value: ProviderObject, expectedId?: string) {
 		check(
 			resource.format.test(value?.id) &&
 				(!expectedId || value.id === expectedId) &&
@@ -105,9 +185,10 @@ function broker(env, lease) {
 		return value;
 	}
 
-	// Saved IDs locate resources but never authorize deletion. An unacknowledged
-	// POST has no saved ID, so recover only a unique, exact lease match.
-	async function find(resource) {
+	/** Recovers an unacknowledged creation only from a unique exact match.
+	 * A saved ID locates a resource but cannot by itself authorize deletion.
+	 */
+	async function find(resource: Resource) {
 		const { key, path, format, filter } = resource;
 		const saved = resources[key];
 		if (saved != null) {
@@ -118,13 +199,15 @@ function broker(env, lease) {
 				return resource === tunnel && value.deleted_at ? null : value;
 			}
 		}
-		const query = new URLSearchParams({ ...filter, per_page: 2 });
-		const { result, result_info: info } = await api(`${path}?${query}`);
+		const query = new URLSearchParams({ ...filter, per_page: "2" });
+		const { result, result_info: info } = await api<ProviderObject[]>(
+			`${path}?${query.toString()}`,
+		);
 		check(
 			Array.isArray(result) &&
 				result.length <= 1 &&
-				!(info?.total_pages > 1) &&
-				!(info?.total_count > result.length),
+				(info?.total_pages ?? 0) <= 1 &&
+				(info?.total_count ?? 0) <= result.length,
 			`Ambiguous Cloudflare ${key}`,
 		);
 		if (!result.length) return null;
@@ -136,18 +219,28 @@ function broker(env, lease) {
 	return { api, name, hostname, tunnel, app, dns, find, verify };
 }
 
-async function verifyAccess(api, path, app, email, idp) {
+/** Verifies the effective Access policy before exposing the public route.
+ * @return Audience for the lease-bound connector.
+ */
+async function verifyAccess(
+	api: ReturnType<typeof broker>["api"],
+	path: string,
+	app: ProviderObject,
+	email: string,
+	idp: string,
+) {
 	let policy = single(app.policies);
 	// Some app responses identify the policy without expanding its rules.
-	if (uuid.test(policy?.id) && policy.include == null) {
-		const { result } = await api(`${path}/${app.id}/policies/${policy.id}`);
+	if (policy && uuid.test(policy.id) && policy.include == null) {
+		const { result } = await api<Policy>(`${path}/${app.id}/policies/${policy.id}`);
 		check(result?.id === policy.id, "Unexpected Cloudflare Access policy ID");
 		policy = result;
 	}
 	const include = single(policy?.include);
 	const required = single(policy?.require);
 	check(
-		/^[\da-f]{64}$/i.test(app.aud) &&
+		typeof app.aud === "string" &&
+			/^[\da-f]{64}$/i.test(app.aud) &&
 			single(app.allowed_idps) === idp &&
 			!app.allow_authenticate_via_warp &&
 			!app.options_preflight_bypass &&
@@ -161,15 +254,25 @@ async function verifyAccess(api, path, app, email, idp) {
 			Object.keys(required).length === 1,
 		"Unexpected Cloudflare Access policy or audience",
 	);
+	return app.aud;
 }
 
-export async function provision(env, lease, secret, save) {
+/** Ensures the tunnel, Access app and DNS record in publication order.
+ * @param secret Single-tunnel credential derived by the Worker.
+ * @param save Persists the cumulative resource IDs before the next provider call.
+ */
+export async function provision(
+	env: Config,
+	lease: BrokerLease,
+	secret: string,
+	save: (resources: Resources) => Promise<void>,
+) {
 	const { email } = lease;
 	const idp = env.CF_IDP_ID;
 	check(
 		typeof idp === "string" &&
-			idp.trim() &&
-			/^[^@\s*,]+@[^@\s*,]+$/.test(email) &&
+			(uuid.test(idp) || dnsId.test(idp)) &&
+			emailPattern.test(email) &&
 			/^[a-zA-Z0-9+/]{43}=$/.test(secret) &&
 			btoa(atob(secret)) === secret,
 		"Invalid identity or tunnel secret",
@@ -177,7 +280,8 @@ export async function provision(env, lease, secret, save) {
 	const { api, name, hostname, tunnel, app, dns, find, verify } = broker(env, lease);
 	let resources = lease.resources;
 
-	async function ensure(resource, body) {
+	/** Recovers or creates a resource and checkpoints its verified ID. */
+	async function ensure(resource: Resource, body: unknown) {
 		let value = await find(resource);
 		if (!value) {
 			check(resources[resource.key] == null, `Missing saved ${resource.key}`);
@@ -211,7 +315,7 @@ export async function provision(env, lease, secret, save) {
 	});
 	// Read back the effective app before exposing a route, including on retries.
 	const access = verify(app, (await api(`${app.path}/${appId}`)).result, appId);
-	await verifyAccess(api, app.path, access, email, idp);
+	const aud = await verifyAccess(api, app.path, access, email, idp);
 	await ensure(dns(tunnelId), {
 		type: "CNAME",
 		name: hostname,
@@ -220,22 +324,26 @@ export async function provision(env, lease, secret, save) {
 		ttl: 1,
 		comment: name,
 	});
-	return { tunnel_id: tunnelId, aud: access.aud };
+	return { tunnel_id: tunnelId, aud };
 }
 
-export async function retire(env, lease) {
+/** Removes DNS and disconnects the tunnel before releasing Access protection.
+ * Can be retried after partial provisioning or retirement.
+ */
+export async function retire(env: Config, lease: BrokerLease) {
 	const { api, tunnel, app, dns, find } = broker(env, lease);
 	let active, tunnelError;
 	try {
 		active = await find(tunnel);
 	} catch (error) {
-		if (!uuid.test(lease.resources.tunnel_id)) throw error;
+		if (!uuid.test(lease.resources.tunnel_id ?? "")) throw error;
 		tunnelError = error;
 	}
 	const record = dns(active?.id ?? lease.resources.tunnel_id);
-	const deletion = { method: "DELETE", missingOK: true };
+	const deletion = { method: "DELETE", missingOK: true } as const;
 
-	async function remove(resource, value) {
+	/** Confirms an acknowledged deletion or verifies absence after a missing result. */
+	async function remove(resource: Resource, value: ProviderObject | null) {
 		if (!value) return;
 		const data = await api(`${resource.path}/${value.id}`, deletion);
 		const removed = data ? data.result?.id === value.id : !(await find(resource));

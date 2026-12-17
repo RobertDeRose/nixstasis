@@ -44,6 +44,26 @@ func init() {
 	rootCmd.AddCommand(pollCmd)
 }
 
+// enrolledClient binds the stored runtime credential to the API client used by
+// polling and the local Mini button handler.
+func enrolledClient(cfg *config.Config, store *identity.Store) (*transport.Client, identity.Credentials, error) {
+	credentials, err := store.Load()
+	if err != nil {
+		return nil, identity.Credentials{}, fmt.Errorf("no device identity found, please run 'nixstasis register' first: %w", err)
+	}
+	if credentials.UUID == "" || credentials.Token == "" {
+		return nil, identity.Credentials{}, fmt.Errorf("device credentials are incomplete, please run 'nixstasis register' after approval")
+	}
+
+	client, err := transport.NewClient(cfg.API)
+	if err != nil {
+		return nil, identity.Credentials{}, err
+	}
+	client.SetAPIKey(credentials.Token)
+
+	return client, credentials, nil
+}
+
 // runPoll loads the device credentials and resolves a stable MAC, then runs
 // heartbeats with failure backoff until a shutdown signal arrives.
 func runPoll(cfg *config.Config) error {
@@ -55,21 +75,12 @@ func runPoll(cfg *config.Config) error {
 
 	// 1. Load Identity
 	store := identity.NewStore(config.IdentityPath())
-	credentials, err := store.Load()
-	if err != nil {
-		return fmt.Errorf("no device identity found, please run 'nixstasis register' first: %w", err)
-	}
-	if credentials.UUID == "" || credentials.Token == "" {
-		return fmt.Errorf("device credentials are incomplete, please run 'nixstasis register' after approval")
-	}
-	uuid := credentials.UUID
-	slog.Info("Device identity loaded", "uuid", uuid)
-
-	client, err := transport.NewClient(cfg.API)
+	client, credentials, err := enrolledClient(cfg, store)
 	if err != nil {
 		return err
 	}
-	client.SetAPIKey(credentials.Token)
+	uuid := credentials.UUID
+	slog.Info("Device identity loaded", "uuid", uuid)
 	if cfg.Mini.Enabled {
 		return mini.Run(ctx, cfg.Mini, pollInterval(cfg), client, uuid)
 	}

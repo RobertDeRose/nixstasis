@@ -93,8 +93,8 @@ summary,
 	line-height: 1.3;
 	cursor: pointer;
 }
-button:hover,
-.button:hover {
+button:enabled:hover,
+.button:not(:disabled):hover {
 	background: #f0f6fd;
 	border-color: var(--blue);
 }
@@ -107,7 +107,7 @@ summary,
 	color: var(--blue);
 	padding: 6px;
 }
-.link:hover,
+.link:not(:disabled):hover,
 .back:hover,
 summary:hover,
 .review:hover,
@@ -120,11 +120,14 @@ summary:hover,
 	border-color: transparent;
 	color: white;
 }
-.primary:hover {
+.primary:not(:disabled):hover {
 	background: var(--deep);
 }
 .danger {
 	color: #a13334;
+}
+button[aria-busy="true"] {
+	cursor: progress;
 }
 button:disabled {
 	cursor: default;
@@ -155,6 +158,7 @@ h1:focus {
 	height: 1px;
 	overflow: hidden;
 	clip-path: inset(50%);
+	white-space: nowrap;
 }
 .shell {
 	max-width: 1192px;
@@ -407,7 +411,7 @@ li .web .link {
 	color: #0b6652;
 	font-weight: 600;
 }
-.found:hover {
+.found:not(:disabled):hover {
 	background: #dbf0e9;
 }
 .lamp {
@@ -725,8 +729,9 @@ dialog input {
 	}
 	#operator {
 		position: absolute;
-		clip-path: inset(50%);
 		width: 1px;
+		height: 1px;
+		clip-path: inset(50%);
 	}
 	#avatar {
 		width: 29px;

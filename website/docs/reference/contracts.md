@@ -7,7 +7,8 @@ find each one. The command and authorization contracts that span several compone
 
 | Contract                                                  | Page                                                     |
 |-----------------------------------------------------------|----------------------------------------------------------|
-| Request and response schemas                              | [OpenAPI Contracts](openapi/index.md)                    |
+| Full request and response schemas                         | [OpenAPI Contracts](openapi/index.md)                    |
+| Mini heartbeat, grants and button events                  | [Client Transport](../modules/client-transport.md)       |
 | HTTP protocol behavior, rate limits, errors, and examples | [Client-Server Interface](../client-server-interface.md) |
 | Device, heartbeat, command, and E2E sequences             | [Data Flow](../data-flow.md)                             |
 | Trust boundaries                                          | [Runtime Boundaries](../runtime-boundaries.md)           |
@@ -132,10 +133,18 @@ Each revoke goes to one device, and repeated attempts for the same session are m
 its own copy of the key even if the revoke cannot be queued. A failed join with an unknown session reference sends no
 revoke, and a client that receives a revoke for a session it does not know simply ignores it.
 
-The client and the root-owned `AuthorizedKeysCommand` wrapper talk over the fixed local socket
-`/run/nixstasis/ssh-authority.sock`. The helper reads no general client config and never takes a socket path from a
-request. Installs use three accounts: `nixstasis-support` for terminals, `nixstasis` for the service, and the locked
-`nixstasis-ssh-authority` account for the helper.
+## SSH authority sockets
+
+The `nixstasis` service holds authorized keys in memory. OpenSSH checks offers for `nixstasis-support` by
+running a root-owned `AuthorizedKeysCommand` wrapper as the locked `nixstasis-ssh-authority` account.
+
+- The `nixstasis ssh-authorized-keys` helper reads `NIXSTASIS_SSH_AUTHORITY_SOCKET` from its local environment.
+  An unset or blank value selects the Full socket, `/run/nixstasis/ssh-authority.sock`.
+- The dedicated [Mini daemon](../runtime-boundaries.md#mini) invokes `mini-ssh-authorized-keys`, which sets
+  `NIXSTASIS_SSH_AUTHORITY_SOCKET=/run/nixstasis/mini-ssh-authority.sock` before starting the same helper.
+
+The helper accepts only the username, key type and key blob from OpenSSH. It reads no general client configuration.
+A failed lookup or a mismatched key yields no authorized key.
 
 ## Operator Role Contract
 

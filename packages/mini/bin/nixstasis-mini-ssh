@@ -1,53 +1,107 @@
 #!/bin/sh
-# Native Mini SSH client for macOS and Linux. Only the public half leaves this machine.
+#
+# Connect to Mini with a temporary identity and a pinned host key.
+# Globals:
+#   NIXSTASIS_MINI_ZONE, TMPDIR
+# Arguments:
+#   Optional approved tunnel zone. Prompt if unset.
+# Outputs:
+#   Public key to stdout, prompts to stderr, then the SSH session.
+# Returns:
+#   SSH exit status or nonzero on cancellation or failure.
+
 set -eu
 umask 077
 export LC_ALL=C
 
+#######################################
+# Report a connection error and exit.
+# Globals:
+#   None
+# Arguments:
+#   Error message
+# Outputs:
+#   Message to stderr
+# Returns:
+#   Exits with status 1.
+#######################################
 fail() {
   printf '%s\n' "$1" >&2
   exit 1
 }
 
+#######################################
+# Remove the private directory, including any partial key files.
+# Globals:
+#   work
+# Arguments:
+#   None
+# Outputs:
+#   Errors to stderr
+# Returns:
+#   Status of rm
+#######################################
+cleanup() {
+  rm -rf -- "${work:?}"
+}
+
 for tool in ssh ssh-keygen cloudflared; do
-  command -v "$tool" >/dev/null || fail "Install $tool to connect."
+  command -v "$tool" > /dev/null || fail "Install $tool to connect."
 done
 zone=${1:-${NIXSTASIS_MINI_ZONE:-}}
 if [ -z "$zone" ]; then
   printf 'Approved tunnel zone (example.com): ' >&2
-  read -r zone
+  IFS= read -r zone || fail 'Connection cancelled.'
 fi
-case $zone in
-  *[!a-z0-9.-]* | .* | *. | *..* | -* | '') fail 'Invalid tunnel zone.' ;;
-esac
 
-work=$(mktemp -d /tmp/nixstasis-mini-ssh.XXXXXXXXXX)
-cleanup() {
-  rm -f "$work/key" "$work/key.pub" "$work/known_hosts"
-  rmdir "$work"
-}
+# Reserve 41 bytes of the 253-byte hostname for "ssh-", the UUID and a dot.
+# Reject embedded line breaks before using a line-oriented matcher.
+case "$zone" in
+  *[!a-z0-9.-]*) fail 'Invalid tunnel zone.' ;;
+esac
+# Match the Worker's lowercase DNS labels and alphabetic top-level domain.
+label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+[ "${#zone}" -le 212 ] || fail 'Invalid tunnel zone.'
+printf '%s\n' "$zone" | grep -Eq "^(${label}[.])+[a-z]{2,63}$" ||
+  fail 'Invalid tunnel zone.'
+
+# Keep TMPDIR out of OpenSSH's path expansion and configuration parser.
+# Use an absolute cleanup path so it remains valid after changing directory.
+tmpdir=${TMPDIR:-/tmp}
+case $tmpdir in
+  /*) ;;
+  *) tmpdir=$PWD/$tmpdir ;;
+esac
+work=$(mktemp -d "$tmpdir/nixstasis-mini-ssh.XXXXXXXXXX")
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
-ssh-keygen -q -t ed25519 -N '' -C '' -f "$work/key"
+cd -P "$work" || fail 'Cannot enter temporary directory.'
+ssh-keygen -q -t ed25519 -N '' -C '' -f ./key
 printf 'Paste this temporary public key into Mini and choose Request SSH.\n' >&2
-awk '{print $1, $2}' "$work/key.pub"
+awk '{print $1, $2}' ./key.pub
 printf 'Paste the connection line when Mini is ready: ' >&2
 IFS=' ' read -r host type blob fingerprint extra || fail 'Connection cancelled.'
 
 # Treat the entire clipboard as data. Check the hostname before OpenSSH
 # substitutes it into ProxyCommand and require this exact helper invocation.
-[ -z "$extra" ] && [ "$type" = ssh-ed25519 ] || fail 'Invalid connection line.'
+[ -z "$extra" ] && [ "$type" = ssh-ed25519 ] ||
+  fail 'Invalid connection line.'
 [ "${host#*.}" = "$zone" ] || fail 'Unexpected tunnel zone.'
-printf '%s\n' "${host%%.*}" | grep -Eq '^ssh-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' ||
+printf '%s\n' "${host%%.*}" |
+  grep -Eq '^ssh-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' ||
   fail 'Invalid Mini hostname.'
-printf '%s\n' "$blob" | grep -Eq '^AAAAC3NzaC1lZDI1NTE5AAAAI[A-P][A-Za-z0-9+/]{42}$' ||
+printf '%s\n' "$blob" |
+  grep -Eq '^AAAAC3NzaC1lZDI1NTE5AAAAI[A-P][A-Za-z0-9+/]{42}$' ||
   fail 'Invalid SSH host key.'
-expected=$(ssh-keygen -E sha256 -lf "$work/key.pub" | awk '{print $2}')
-[ -n "$expected" ] && [ "$expected" = "$fingerprint" ] || fail 'This connection belongs to a different key.'
-printf '%s %s %s\n' "$host" "$type" "$blob" >"$work/known_hosts"
+expected=$(ssh-keygen -E sha256 -lf ./key.pub | awk '{print $2}')
+[ -n "$expected" ] && [ "$expected" = "$fingerprint" ] ||
+  fail 'This connection belongs to a different key.'
+printf '%s %s %s\n' "$host" "$type" "$blob" > ./known_hosts
 printf 'End the lease in Mini with Stop access when finished.\n' >&2
-ssh -F /dev/null -i "$work/key" -o IdentitiesOnly=yes -o IdentityAgent=none \
-  -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
-  -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+ssh -F /dev/null -i ./key -o IdentitiesOnly=yes -o IdentityAgent=none \
+  -o BatchMode=yes -o StrictHostKeyChecking=yes \
+  -o HostKeyAlgorithms=ssh-ed25519 \
+  -o UserKnownHostsFile=./known_hosts -o GlobalKnownHostsFile=/dev/null \
   -o UpdateHostKeys=no -o ClearAllForwardings=yes \
-  -o 'ProxyCommand=cloudflared access ssh --hostname %h' "nixstasis-support@$host"
+  -o 'ProxyCommand=cloudflared access ssh --hostname %h' \
+  "nixstasis-support@$host"

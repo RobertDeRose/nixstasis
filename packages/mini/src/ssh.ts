@@ -1,24 +1,15 @@
 import { audit, check, type Operator } from "./common";
+import { publicKey } from "./keys";
+import { onlineWindow } from "./constants";
 
-// RFC 4253 wire format, length-prefixed "ssh-ed25519" and a 32-byte key.
-// No options, additional lines or trailing comments reach the SSH authority.
-export function publicKey(input: unknown): string | null {
-	if (
-		typeof input !== "string" ||
-		input.length !== 80 ||
-		!/^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$/.test(input)
-	)
-		return null;
-	const bytes = atob(input.slice(12));
-	return bytes.charCodeAt(18) === 32 ? input : null;
-}
-
+/** Formats a validated public key as an OpenSSH SHA-256 fingerprint. */
 export async function fingerprint(key: string) {
 	const bytes = Uint8Array.from(atob(key.slice(12)), (c) => c.charCodeAt(0));
 	const digest = await crypto.subtle.digest("SHA-256", bytes);
 	return "SHA256:" + btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/=+$/, "");
 }
 
+/** Pins only the observed host key the approver verified out of band. */
 export async function pinHost(env: Env, user: Operator, id: string, expected: unknown) {
 	check(user.admin, 403, "Approver required");
 	const db = env.DB;
@@ -33,7 +24,7 @@ export async function pinHost(env: Env, user: Operator, id: string, expected: un
 			.prepare(`UPDATE devices SET ssh_pin=? WHERE id=? AND status='approved' AND scope=?
 			AND ssh_host=? AND ssh_pin IS NOT ? AND last_seen>=?
 			AND NOT EXISTS (SELECT 1 FROM leases WHERE device_id=?)`)
-			.bind(key, id, user.scope, key, key, Date.now() - 360000, id),
+			.bind(key, id, user.scope, key, key, Date.now() - onlineWindow, id),
 		audit(db, id, user.subject, "ssh-host-pinned"),
 	]);
 	check(result.meta.changes === 1, 409, "Device changed or in use");

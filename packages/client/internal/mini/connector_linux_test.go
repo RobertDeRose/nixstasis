@@ -21,7 +21,7 @@ import (
 
 const readyBody = `{"status":200,"readyConnections":1,"connectorId":"22222222-2222-4222-8222-222222222222"}`
 
-// The test binary stands in for cloudflared. No external connector or API is used.
+// TestMain lets the test binary stand in for cloudflared.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "tunnel" {
 		fakeCloudflared()
@@ -133,7 +133,7 @@ func TestMiniRun(t *testing.T) {
 	}
 }
 
-// Kill the polling process without allowing any deferred cleanup to run.
+// TestParentDeath kills the polling process before deferred cleanup can run.
 func TestParentDeath(t *testing.T) {
 	if os.Getenv("MINI_TEST_PARENT") == "1" {
 		process, err := startConnector(t.Context(), localConfig(), webGrant().Cloudflare)

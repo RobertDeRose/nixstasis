@@ -347,3 +347,36 @@ func TestSSHHeartbeatTimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestSSHTransportTimeoutBeforeContextDeadline(t *testing.T) {
+	s := sshSession()
+	defer s.stop()
+	exchange(t, s, sshGrant(otherLease))
+	if !s.running() {
+		t.Fatal("SSH did not start")
+	}
+	s.heartbeat(t.Context(), fakeHeartbeat(func(transport.MiniReport) (transport.MiniResponse, error) {
+		return transport.MiniResponse{}, errors.Join(transport.ErrMiniUnavailable, context.DeadlineExceeded)
+	}), "device")
+	if s.running() || s.store.Len() != 0 {
+		t.Fatal("transport timeout retained SSH access")
+	}
+}
+
+func TestExpiredShorteningCannotRestoreSSH(t *testing.T) {
+	s := sshSession()
+	defer s.stop()
+	original := sshGrant(otherLease)
+	exchange(t, s, original)
+	if !s.running() {
+		t.Fatal("SSH did not start")
+	}
+	expired := original
+	expired.ExpiresAtMS = time.Now().Add(-time.Second).UnixMilli()
+	for _, grant := range []transport.MiniGrant{expired, original} {
+		exchange(t, s, grant)
+		if s.running() || s.lease != (lease{}) || s.store.Len() != 0 {
+			t.Fatal("expired lease retained or restored SSH authorization")
+		}
+	}
+}

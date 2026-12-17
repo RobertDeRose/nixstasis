@@ -1,6 +1,23 @@
 #!/bin/bash
+#
+# Disable managed systemd units on final package removal.
+# Globals:
+#   None
+# Arguments:
+#   Debian action or RPM count of remaining installations
+# Outputs:
+#   systemctl diagnostics
+# Returns:
+#   Zero on success or skipped removal, nonzero on systemctl failure.
 
 set -euo pipefail
+
+# Leave running services and the operator's Mini SSH choice intact on upgrade.
+case ${1:-} in
+  remove | 0) ;;
+  *) exit 0 ;;
+esac
+command -v systemctl > /dev/null 2>&1 || exit 0
 
 action=("disable")
 [[ -d /run/systemd/system/ ]] && action+=("--now")
@@ -8,11 +25,10 @@ action=("disable")
 systemctl "${action[@]}" nixstasis-registration.service
 systemctl "${action[@]}" nixstasis-poll.path
 
-# Debian passes remove, RPM passes the remaining package count.
-if [[ ${1:-} == remove || ${1:-} == 0 ]] && [[ -f /lib/systemd/system/nixstasis-mini-sshd.service ]]; then
+if [[ -f /lib/systemd/system/nixstasis-mini-sshd.service ]]; then
   systemctl "${action[@]}" nixstasis-mini-sshd.service
 fi
 
-if systemctl is-active nixstasis-poll.service &> /dev/null; then
+if systemctl is-active --quiet nixstasis-poll.service; then
   systemctl stop nixstasis-poll.service
 fi

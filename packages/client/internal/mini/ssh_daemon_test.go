@@ -17,12 +17,11 @@ import (
 
 func TestDaemonHostKeyFrom(t *testing.T) {
 	const (
-		configPath = "/etc/ssh/nixstasis-mini-sshd.conf"
-		raw        = "/usr/sbin/sshd\x00-D\x00-e\x00-f\x00" + configPath + "\x00"
-		title      = "sshd: /usr/sbin/sshd -D -e -f " + configPath + " [listener] 0 of 10-100 startups\x00\x00"
-		comm       = "/proc/42/comm"
-		status     = "/proc/42/status"
-		cmdline    = "/proc/42/cmdline"
+		raw     = daemonArgs + "\x00"
+		title   = "sshd: /usr/sbin/sshd -D -e -f " + daemonConfig + " [listener] 0 of 10-100 startups\x00\x00"
+		comm    = "/proc/42/comm"
+		status  = "/proc/42/status"
+		cmdline = "/proc/42/cmdline"
 	)
 	for _, tt := range []struct {
 		name, file, value string
@@ -39,9 +38,9 @@ func TestDaemonHostKeyFrom(t *testing.T) {
 		{"effective UID", status, "Uid:\t0\t1000\t0\t0\n", false},
 		{"truncated UID", status, "Uid:\t0\n", false},
 		{"main daemon", cmdline, "/usr/sbin/sshd\x00-D\x00", false},
-		{"alternate config", cmdline, strings.Replace(raw, configPath, "/etc/ssh/sshd_config", 1), false},
+		{"alternate config", cmdline, strings.Replace(raw, daemonConfig, "/etc/ssh/sshd_config", 1), false},
 		{"extra option", cmdline, raw + "-p\x0022\x00", false},
-		{"lookalike config", cmdline, strings.Replace(title, configPath, configPath+".bak", 1), false},
+		{"lookalike config", cmdline, strings.Replace(title, daemonConfig, daemonConfig+".bak", 1), false},
 		{"child", cmdline, strings.Replace(title, "[listener]", "[priv]", 1), false},
 		{"extra title arg", cmdline, title + "-oOption", false},
 		{"invalid key", daemonKey, "ssh-ed25519 invalid", false},
@@ -49,7 +48,7 @@ func TestDaemonHostKeyFrom(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			files := map[string]string{
-				daemonPID: "42\n", configPath: "", daemonKey: hostKey + " comment\n",
+				daemonPID: "42\n", daemonConfig: "", daemonKey: hostKey + " comment\n",
 				comm: "sshd\n", status: "Name:\tsshd\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\n", cmdline: raw,
 			}
 			files[tt.file] = tt.value
@@ -72,7 +71,7 @@ func TestDaemonHostKeyFrom(t *testing.T) {
 			if err != nil || key != hostKey {
 				t.Fatalf("missing host key: %v", err)
 			}
-			for _, file := range []string{daemonPID, daemonKey, configPath, comm, status, cmdline, "/proc/42"} {
+			for _, file := range []string{daemonPID, daemonKey, daemonConfig, comm, status, cmdline, "/proc/42"} {
 				path := filepath.Join(root, file)
 				if err := os.Rename(path, path+".real"); err != nil {
 					t.Fatal(err)

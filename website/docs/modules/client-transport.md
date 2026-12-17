@@ -28,16 +28,10 @@ It sets `pause_commands` while retrying a result batch.
 The client bounds telemetry before sending it. Inventory and the host key have separate limits. Request and
 response shapes for Full are in the Device API under [OpenAPI Contracts](../reference/openapi/index.md).
 
-Mini sends a limited heartbeat with local capabilities, connection state and optional identification results.
-It requires an empty `commands` array and keeps identification independent of tunnel authorization.
-`button-pressed` sends one fresh event ID through `ButtonPressed` without queuing or retrying.
-
-An opt-in `cloudflare-ssh-v1` device reports its Ed25519 `ssh_host_key`. An SSH grant contains a typed
-`ssh_authorize` with the lease ID as `session_ref`, fixed `target_user`, temporary `public_key` and approved
-`host_public_key`. The device reports `ssh_authorized_key` only while the matching lease, connector and
-local key lookup are ready. A missing or invalid grant withdraws both the route and authorization.
-A retry cannot extend the lease or change the authorized keys. A transport interruption leaves the existing
-deadline in force. An SSH heartbeat timeout stops the connector immediately.
+The [Mini device API](../reference/mini.md#device-api) keeps identification independent of tunnel grants.
+The client confirms an SSH key only after the lease, connector and local key lookup are ready. A retry
+cannot extend the lease or change authorized keys. See [polling and leases](../reference/mini.md#polling-and-leases)
+for withdrawal rules. `ButtonPressed` sends one event per invocation without queuing or retrying.
 
 ## Boundaries
 

@@ -99,6 +99,7 @@ const sidebars: SidebarsConfig = {
     ),
     category('Operations', [
       doc('operations/deployment', 'Deployment'),
+      doc('operations/mini', 'Operate Nixstasis Mini'),
       doc('operations/client-installation', 'Client Installation'),
       doc('operations/backup-restore', 'Backup And Restore'),
       doc('operations/secret-rotation', 'Secret Rotation'),
@@ -136,6 +137,7 @@ const sidebars: SidebarsConfig = {
         category(
           'API & Runtime Contracts',
           [
+            doc('reference/mini', 'Mini Reference'),
             category(
               'OpenAPI Contracts',
               [

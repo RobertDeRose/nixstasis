@@ -1,15 +1,18 @@
-import { credentialHash, scopeFor } from "./auth";
-import { audit, body, check, hmacSha256, json, type Operator } from "./common";
-import { day, onlineWindow, uuid } from "./constants";
+import { credentialHash, roleFor } from "./auth.ts";
+import { audit, body, check, hmacSha256, json, limit, type Operator } from "./common.ts";
+import { day, flashWindow, onlineWindow, uuid } from "./constants.ts";
 
-const lifetime = 10000;
-const pickup = 90000;
+import type { Flash } from "./operator.ts";
+
+// Leave enough time for an idle client to poll again after a dropped response.
+const pickupWindow = 90_000;
+
 /** Current indicator reservation for one operator scope. */
-export type Light = {
+type Light = {
 	id: string;
 	device_id: string;
 	email: string;
-	state: "queued" | "offered" | "flashing" | "stopping" | "failed" | "off";
+	state: Flash["state"] | "offered" | "off";
 	expires: number;
 	not_before: number;
 };
@@ -30,7 +33,13 @@ export async function prunePresses(env: Env) {
 		.run();
 }
 
-/** Records a device-authenticated physical event once, preserving its original time. */
+/**
+ * Records a device-authenticated physical event once, preserving its original time.
+ *
+ * @param id Device reporting the event.
+ * @return An acknowledgment for the first delivery or a retry.
+ * @throws Problem for unauthenticated, malformed or rate-limited events.
+ */
 export async function button(req: Request, env: Env, id: string) {
 	const token = await credentialHash(req);
 	const { event_id: event } = await body(req);
@@ -39,7 +48,7 @@ export async function button(req: Request, env: Env, id: string) {
 		400,
 		"Invalid button event",
 	);
-	check((await env.ENROLL.limit({ key: "press:" + token })).success, 429, "Slow down");
+	await limit(env, "press:" + token);
 	const result = await env.DB.prepare(`INSERT INTO presses(event_id,device_id,at)
   SELECT ?,id,? FROM devices WHERE id=? AND runtime_hash=? AND status='approved'
   ON CONFLICT(event_id) DO UPDATE SET at=presses.at WHERE device_id=excluded.device_id RETURNING device_id`)
@@ -49,20 +58,29 @@ export async function button(req: Request, env: Env, id: string) {
 	return json({ ok: true });
 }
 
-/** Releases a rejected device's slot in the decision batch.
+/**
+ * Releases a rejected device's slot in the decision batch.
  * The next device can queue immediately. A delivered light can still be running
  * offline, so preserve its original hardware cutoff across queued replacements.
+ *
+ * @return The update to execute in the same transaction as rejection.
  */
 export function rejectLight(db: D1Database, device: string, scope: string) {
 	return db
 		.prepare(`UPDATE lights SET state='off',
    not_before=CASE WHEN state='queued' THEN not_before ELSE expires END
-   WHERE device_id=? AND scope=? AND state!='off'
-   AND EXISTS (SELECT 1 FROM devices WHERE id=? AND status='rejected' AND scope=?)`)
-		.bind(device, scope, device, scope);
+   WHERE device_id=?1 AND scope=?2 AND state!='off'
+   AND EXISTS (SELECT 1 FROM devices WHERE id=?1 AND status='rejected' AND scope=?2)`)
+		.bind(device, scope);
 }
 
-/** Atomically reserves the scope's only light slot for pickup. */
+/**
+ * Atomically reserves the scope's only light slot for pickup.
+ *
+ * @param device Approved device that should receive the next flash.
+ * @return The request ID for stopping this specific reservation.
+ * @throws Problem when the scope is busy or the light is unavailable.
+ */
 export async function startLight(env: Env, user: Operator, device: string) {
 	const now = Date.now(),
 		id = crypto.randomUUID();
@@ -75,7 +93,7 @@ export async function startLight(env: Env, user: Operator, device: string) {
    WHERE state='off' OR expires<=?`).bind(
 			id,
 			user.email,
-			now + pickup,
+			now + pickupWindow,
 			device,
 			user.scope,
 			now - onlineWindow,
@@ -88,9 +106,15 @@ export async function startLight(env: Env, user: Operator, device: string) {
 		409,
 		"Light unavailable. Stop the current light or wait for it to finish.",
 	);
+	return id;
 }
 
-/** Releases a queued request or asks the device to acknowledge a stop. */
+/**
+ * Releases a queued request or asks the device to acknowledge a stop.
+ *
+ * @param id The exact request being stopped, to avoid canceling a replacement.
+ * @throws Problem for an invalid or inactive request.
+ */
 export async function stopLight(env: Env, user: Operator, device: string, id: unknown) {
 	check(typeof id === "string" && uuid.test(id), 400, "Missing flash ID");
 	const [result] = await env.DB.batch([
@@ -106,57 +130,92 @@ export async function stopLight(env: Env, user: Operator, device: string, id: un
 	check(result.meta.changes === 1, 409, "Light already stopped");
 }
 
-/** Starts the ten-second deadline at delivery and preserves it on retries.
- * Holds the slot through stop acknowledgement or the independent local cutoff.
+/**
+ * Reads the scope's active light for the operator list.
+ *
+ * @return The linked device and public state. The UI shows delivery as queued
+ * until the agent explicitly acknowledges that the light is flashing.
+ */
+export async function lightView(
+	env: Env,
+	scope: string,
+	now: number,
+): Promise<{ device: string; flash: Flash } | null> {
+	const row = await env.DB.prepare(
+		"SELECT id,device_id,state,expires FROM lights WHERE scope=? AND expires>? AND state!='off'",
+	)
+		.bind(scope, now)
+		.first<Pick<Light, "id" | "device_id" | "state" | "expires">>();
+	if (!row || row.state === "off") return null;
+	return {
+		device: row.device_id,
+		flash: {
+			id: row.id,
+			state: row.state === "offered" ? "queued" : row.state,
+			expires: row.expires,
+		},
+	};
+}
+
+/**
+ * Determines the next light state for a device heartbeat.
+ *
+ * @param row Current reservation in the device's scope.
+ * @param ack Acknowledgment for this light ID only.
+ * @param authorized Whether the requesting operator still has access.
+ * @param now Worker time in milliseconds.
+ * @return The next state. An offered light keeps its first delivery deadline.
+ */
+function nextLightState(
+	row: Light,
+	ack: unknown,
+	authorized: boolean,
+	now: number,
+): Light["state"] {
+	if (row.state === "queued") {
+		if (!authorized) return "off";
+		return row.not_before > now ? "queued" : "offered";
+	}
+	if (ack === "failed") return "failed";
+	if (ack === "stopped") return "off";
+	if (!authorized) return "stopping";
+	if (row.state === "offered" && ack === "flashing") return "flashing";
+	return row.state;
+}
+
+/**
+ * Applies a heartbeat acknowledgment without overwriting a concurrent stop.
+ * Holds a delivered slot through stop acknowledgment or the local cutoff.
+ *
+ * @param scope Device's approved operator scope.
+ * @param device Device reporting its current light state.
  * @param ack Last action and state reported by the device.
+ * @return The identify grant for the heartbeat, or an empty object.
  */
 export async function lightGrant(env: Env, scope: string, device: string, ack: unknown) {
 	const db = env.DB;
 	const row = await db
 		.prepare(`SELECT * FROM lights WHERE scope=? AND device_id=? AND expires>?
- AND state NOT IN ('off','failed')`)
+   AND state NOT IN ('off','failed')`)
 		.bind(scope, device, Date.now())
 		.first<Light>();
 	if (!row) return {};
 	const report = ack as { id?: unknown; state?: unknown } | undefined;
-	const state = report?.id === row.id ? report.state : null;
-	const authorized = scopeFor(env, row.email)?.scope === scope;
-	if (authorized && row.state === "queued" && row.not_before > Date.now()) return {};
-	let current: Light | null = row;
-	if (
-		!authorized ||
-		row.state === "queued" ||
-		state === "failed" ||
-		state === "stopped" ||
-		(state === "flashing" && row.state === "offered")
-	) {
-		const now = Date.now();
-		current = await db
-			.prepare(`UPDATE lights SET state=CASE
-    WHEN state='queued' THEN CASE WHEN ? THEN 'offered' ELSE 'off' END
-    WHEN ?='failed' THEN 'failed' WHEN ?='stopped' THEN 'off'
-    WHEN ?=0 THEN 'stopping' WHEN state='offered' AND ?='flashing' THEN 'flashing' ELSE state END,
-    expires=CASE WHEN state='queued' THEN ? ELSE expires END
-    WHERE id=? AND expires>? AND state NOT IN ('off','failed')
-    AND EXISTS (SELECT 1 FROM devices WHERE id=device_id AND status='approved' AND identify=1) RETURNING *`)
-			.bind(
-				Number(authorized),
-				state === "failed" ? "failed" : null,
-				state === "stopped" ? "stopped" : null,
-				Number(authorized),
-				state === "flashing" ? "flashing" : null,
-				now + lifetime,
-				row.id,
-				now,
-			)
-			.first<Light>();
+	const authorized = roleFor(env, row.email)?.scope === scope;
+	const now = Date.now();
+	if (row.expires <= now) return {};
+	const state = nextLightState(row, report?.id === row.id ? report.state : null, authorized, now);
+	if (state === "queued") return {};
+	const expires = row.state === "queued" && state === "offered" ? now + flashWindow : row.expires;
+	if (state !== row.state) {
+		const result = await db
+			.prepare(`UPDATE lights SET state=?, expires=?
+    WHERE id=? AND state=? AND expires>?
+    AND EXISTS (SELECT 1 FROM devices WHERE id=device_id AND status='approved' AND identify=1)`)
+			.bind(state, expires, row.id, row.state, now)
+			.run();
+		if (result.meta.changes !== 1) return {};
 	}
-	if (!current || current.state === "off" || current.state === "failed") return {};
-	return {
-		identify: {
-			id: current.id,
-			expires_at_ms: current.expires,
-			stop: current.state === "stopping",
-		},
-	};
+	if (state === "off" || state === "failed") return {};
+	return { identify: { id: row.id, expires_at_ms: expires, stop: state === "stopping" } };
 }

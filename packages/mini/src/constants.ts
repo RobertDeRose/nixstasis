@@ -1,3 +1,9 @@
+/** @fileoverview Import-free values shared by the browser, Worker and Node broker tests. */
+
+/** Maximum number of devices in one operator snapshot. */
+export const deviceListLimit = 250;
+/** Time in milliseconds from delivery to the hardware light cutoff. */
+export const flashWindow = 10_000;
 /** One minute in milliseconds. */
 export const minute = 60_000;
 /** Retention and network digest rotation interval. */
@@ -14,7 +20,3 @@ export const dnsId = /^[\da-f]{32}$/i;
 export const emailPattern = /^[^@\s*,]+@[^@\s*,]+$/;
 /** Lowercase DNS name with at least two nonempty labels. */
 export const fqdn = /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63}$/;
-/** Narrows a Mini credential to its unpadded base64url representation. */
-export function credential(value: unknown): value is string {
-	return typeof value === "string" && /^[a-zA-Z0-9_-]{43}$/.test(value);
-}

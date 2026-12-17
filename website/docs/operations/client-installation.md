@@ -1,7 +1,7 @@
 # Client Installation
 
 Install the Linux [client](../modules/client-cli.md) and choose a control plane before registration.
-Full uses Phoenix and FRP by default. For [Nixstasis Mini](../modules/mini.md), prepare the device configuration
+Full uses Phoenix and FRP by default. For [Nixstasis Mini](mini.md), prepare the device configuration
 before installing a package that starts registration automatically.
 
 ## Choose an install method
@@ -83,13 +83,9 @@ systemd units. Manage the config and services with NixOS, Home Manager, or your 
 
 ## Configure Mini
 
-Install `cloudflared` separately. In `/etc/nixstasis/config.yaml`, set `mini.enabled: true`, point `api.url`
-at the Worker and configure the Access team, tunnel zone and loopback web origin. Use a fresh identity when
-changing control planes. Match the MAC and `nixstasis pairing-code` in the dashboard during registration.
-
-Native SSH requires `mini.ssh_enabled: true` and the separately enabled `nixstasis-mini-sshd.service`.
-Keep its configuration separate from the system SSH daemon. Follow `packages/mini/README.md` for the complete
-configuration, host key verification and operator permissions. The support account has passwordless sudo.
+Follow [Configure the device](mini.md#configure-the-device) for the Mini configuration and approval
+procedure. Set `mini.team_name` to `ACCESS_TEAM` and `mini.zone` to `TUNNEL_ZONE` (up to 212 characters).
+See [Native SSH](mini.md#native-ssh) for the optional dedicated daemon and host key verification.
 
 ## Point the client at the server
 

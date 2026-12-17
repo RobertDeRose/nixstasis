@@ -1,0 +1,158 @@
+import { deviceListLimit } from "../src/constants.ts";
+import type { Snapshot } from "../src/operator.ts";
+import { it, expect, vi } from "vite-plus/test";
+import {
+	config,
+	signed,
+	call,
+	devices,
+	enroll,
+	api,
+	registration,
+	admin,
+	support,
+	other,
+	token,
+	replacement,
+	payload,
+	runtime,
+	present,
+} from "./fixtures.ts";
+
+it("requires a signed portal token, permission, pairing and same-origin approval", async () => {
+	expect((await call(api)).status).toBe(401);
+	expect(
+		(
+			await call(api, undefined, undefined, {
+				"Cf-Access-Jwt-Assertion": await signed(admin, "wrong"),
+			})
+		).status,
+	).toBe(401);
+	expect((await call(api, undefined, "unknown@example.com")).status).toBe(403);
+	expect((await call(registration, payload)).status).toBe(201);
+	const id = (await devices(admin))[0].id;
+	expect(await devices(support)).toHaveLength(0);
+	const approve = api + "/" + id + "/approve";
+	expect((await call(approve, {}, support)).status).toBe(403);
+	expect((await call(approve, {}, admin, { origin: "https://wrong.example.com" })).status).toBe(
+		403,
+	);
+	expect((await call(approve, { code: "invalid" }, admin)).status).toBe(403);
+	expect((await call("/api/v1/devices/" + id + "/heartbeat", present, runtime)).status).toBe(403);
+	expect((await call(registration, { ...payload, replacement_token: "x".repeat(43) })).status).toBe(
+		403,
+	);
+});
+
+it("binds the runtime token once, survives retries, never exposes secrets and rejects withdrawn devices", async () => {
+	const { path, beat } = await enroll();
+	const retry = await call(registration, payload);
+	expect(await retry.json()).toMatchObject({ data: { api_token: replacement } });
+	expect((await call(registration, { ...payload, replacement_token: "x".repeat(43) })).status).toBe(
+		403,
+	);
+	expect((await call(beat, present, "Bearer " + token)).status).toBe(403);
+	expect(await devices(other)).toHaveLength(0);
+	expect(JSON.stringify(await devices(admin))).not.toContain(replacement);
+	expect(
+		JSON.stringify((await config.DB.prepare("SELECT * FROM devices").all()).results),
+	).not.toContain(replacement);
+	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
+	expect((await call(beat, present, runtime)).status).toBe(403);
+	expect((await call(registration, payload)).status).toBe(403);
+});
+
+it("never converts a stale rejection into revocation after another administrator approves", async () => {
+	const { path, beat } = await enroll();
+	const reject = path + "/reject";
+	expect((await call(reject, { code: "66d34fba71f8", scope: "lab" }, admin)).status).toBe(409);
+	expect((await call(beat, present, runtime)).status).toBe(200);
+});
+
+it("binds the pairing decision to the displayed scope", async () => {
+	await call(registration, payload);
+	const { id } = (await devices(admin))[0];
+	const code = "66d34fba71f8";
+	for (const action of ["approve", "reject"]) {
+		const path = api + "/" + id + "/" + action;
+		expect((await call(path, { code }, admin)).status).toBe(409);
+		expect((await call(path, { code, scope: "previous" }, admin)).status).toBe(409);
+	}
+	expect((await devices(admin))[0].pending).toBe(true);
+});
+
+it("requires proof for a pending rejection and treats a fresh enrollment as unapproved", async () => {
+	await call(registration, payload);
+	const { id } = (await devices(admin))[0];
+	expect((await call(api + "/" + id + "/reject", {}, admin)).status).toBe(403);
+	expect(
+		(await call(api + "/" + id + "/reject", { code: "66d34fba71f8", scope: "lab" }, admin)).status,
+	).toBe(200);
+	expect((await call(registration, payload)).status).toBe(403);
+	const fresh = await call(registration, {
+		...payload,
+		registration_token: "y".repeat(43),
+		replacement_token: "z".repeat(43),
+	});
+	expect(fresh.status).toBe(201);
+	expect((await devices(admin))[0].id).not.toBe(id);
+	expect(await devices(support)).toHaveLength(0);
+});
+
+it("refuses runtime credential rotation through registration", async () => {
+	const { beat } = await enroll();
+	const next = "x".repeat(43);
+	const rotate = await call(registration, {
+		...payload,
+		registration_token: replacement,
+		replacement_token: next,
+	});
+	expect(rotate.status).toBe(403);
+	expect((await call(beat, present, runtime)).status).toBe(200);
+	expect((await call(beat, present, "Bearer " + next)).status).toBe(403);
+	expect((await call(registration, payload)).status).toBe(201);
+});
+
+it("limits registration, pairing and physical button events with separate keys", async () => {
+	const { path, id } = await enroll();
+	const {
+		data: { id: pending },
+	} = await (
+		await call(registration, {
+			...payload,
+			mac_address: "10:22:33:44:55:77",
+			registration_token: "c".repeat(43),
+			replacement_token: "d".repeat(43),
+		})
+	).json<{ data: { id: string } }>();
+	const limit = vi.fn(async (_request: { key: string }) => ({ success: false }));
+	config.ENROLL = { limit };
+	expect((await call(registration, payload)).status).toBe(429);
+	expect((await call(api + "/" + pending + "/approve", { code: "invalid" }, admin)).status).toBe(
+		429,
+	);
+	expect(
+		(await call("/api/v1/devices/" + id + "/button", { event_id: crypto.randomUUID() }, runtime))
+			.status,
+	).toBe(429);
+	expect(new Set(limit.mock.calls.map(([request]) => request.key)).size).toBe(3);
+	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
+});
+
+it("flags a truncated operator snapshot only when another device exists", async () => {
+	await config.DB.prepare(`WITH RECURSIVE ids(i) AS (
+  VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<?)
+  INSERT INTO devices(id,mac,name,status,scope,last_seen)
+  SELECT printf('id-%d',i),printf('mac-%d',i),'unit','approved','lab',? FROM ids`)
+		.bind(deviceListLimit + 1, Date.now())
+		.run();
+	const list = async () =>
+		(await (await call(api, undefined, support)).json<{ data: Snapshot }>()).data;
+	const truncated = await list();
+	expect(truncated.devices).toHaveLength(deviceListLimit);
+	expect(truncated.limited).toBe(true);
+	await config.DB.prepare("DELETE FROM devices WHERE id='id-1'").run();
+	const full = await list();
+	expect(full.devices).toHaveLength(deviceListLimit);
+	expect(full.limited).toBe(false);
+});

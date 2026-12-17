@@ -148,13 +148,11 @@ This executes Linux coverage and does not establish native support for the host 
 
 ## Configuration
 
-Configuration is loaded from `/etc/nixstasis/config.yaml`. For Mini, set `mini.enabled: true` before registration,
-install `cloudflared` separately and follow the [device setup](../mini/README.md#configure-the-device).
-Use `nixstasis pairing-code` during enrollment and `nixstasis button-pressed` for a debounced hardware press.
+The client reads `/etc/nixstasis/config.yaml`. Follow the
+[Mini device setup](../../website/docs/operations/mini.md#configure-the-device) before registration.
+See [SSH authority sockets](../../website/docs/reference/contracts.md#ssh-authority-sockets) for helper selection.
 
-The Full poller uses `/run/nixstasis/ssh-authority.sock` and ignores a different `runtime.ssh_authority_socket`
-with a warning. The dedicated Mini SSH wrapper sets `NIXSTASIS_SSH_AUTHORITY_SOCKET` to
-`/run/nixstasis/mini-ssh-authority.sock`. A typical Full configuration follows.
+A typical Full configuration follows.
 
 ```yaml
 api:
@@ -217,7 +215,8 @@ The generated archive and native packages install these client assets:
 - opt-in Mini SSH unit at `/lib/systemd/system/nixstasis-mini-sshd.service`, standalone configuration at
   `/etc/ssh/nixstasis-mini-sshd.conf` and wrapper at `/usr/libexec/nixstasis/mini-ssh-authorized-keys`
 
-The installer leaves the Mini SSH unit disabled. Follow [Native SSH](../mini/README.md#native-ssh) to enable it.
+The installer leaves the Mini SSH unit disabled.
+Follow [Native SSH](../../website/docs/operations/mini.md#native-ssh) to enable it.
 
 On package install, the maintainer script seeds `/etc/nixstasis/config.yaml`
 from the example template if the host does not already have one. It also ensures
@@ -229,9 +228,9 @@ If it points to the packaged directory, set it to `/var/lib/nixstasis/scripts`
 in `/etc/nixstasis/config.yaml` so the service can install scripts.
 
 Remote SSH access uses a separate `nixstasis-support` account with `/bin/bash` as its
-login shell, in-memory SSH keys handled via an OpenSSH `AuthorizedKeysCommand`
-helper backed by the client runtime over local IPC, and passwordless sudo for
-diagnostics and repair work.
+login shell and in-memory SSH keys handled via an OpenSSH `AuthorizedKeysCommand`
+helper backed by the client runtime over local IPC. Review the
+[support account privileges](../../website/docs/operations/mini.md#native-ssh) before granting access.
 
 Install native packages with the host package manager:
 

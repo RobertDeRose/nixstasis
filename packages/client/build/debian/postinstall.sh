@@ -12,17 +12,6 @@
 
 set -euo pipefail
 
-#######################################
-# Create a system group if missing.
-# Globals:
-#   None
-# Arguments:
-#   Group name
-# Outputs:
-#   System tool diagnostics
-# Returns:
-#   Zero on success, nonzero on failure.
-#######################################
 ensure_group() {
   local group="$1"
 
@@ -31,17 +20,6 @@ ensure_group() {
   fi
 }
 
-#######################################
-# Set up the service account with a non-login shell.
-# Globals:
-#   None
-# Arguments:
-#   None
-# Outputs:
-#   System tool diagnostics
-# Returns:
-#   Zero on success, nonzero on failure.
-#######################################
 ensure_service_user() {
   if ! getent passwd nixstasis > /dev/null; then
     useradd --system --create-home --home-dir /var/lib/nixstasis \
@@ -51,17 +29,6 @@ ensure_service_user() {
   fi
 }
 
-#######################################
-# Set up the interactive support account.
-# Globals:
-#   None
-# Arguments:
-#   None
-# Outputs:
-#   System tool diagnostics
-# Returns:
-#   Zero on success, nonzero on failure.
-#######################################
 ensure_support_user() {
   if ! getent passwd nixstasis-support > /dev/null; then
     useradd --system --create-home --home-dir /var/lib/nixstasis-support \
@@ -72,17 +39,7 @@ ensure_support_user() {
   fi
 }
 
-#######################################
 # Lock the SSH authority account and grant socket access.
-# Globals:
-#   None
-# Arguments:
-#   None
-# Outputs:
-#   System tool diagnostics
-# Returns:
-#   Zero on success, nonzero on failure.
-#######################################
 ensure_authority_user() {
   if ! getent passwd nixstasis-ssh-authority > /dev/null; then
     useradd --system --no-create-home --home-dir /var/lib/empty \

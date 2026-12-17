@@ -25,7 +25,7 @@ export function el(id, type) {
 }
 
 /**
- * Avoid replacing unchanged text nodes on every poll.
+ * Set plain text while preserving unchanged text nodes across polls.
  * @param {Element} node Text container.
  * @param {string} value Plain text.
  * @return {void}

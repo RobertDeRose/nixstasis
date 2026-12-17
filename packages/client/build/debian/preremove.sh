@@ -12,23 +12,36 @@
 
 set -euo pipefail
 
-# Leave running services and the operator's Mini SSH choice intact on upgrade.
-case ${1:-} in
-  remove | 0) ;;
-  *) exit 0 ;;
-esac
-command -v systemctl > /dev/null 2>&1 || exit 0
+# Disable units installed under a filesystem root on final removal.
+# Globals:
+#   None
+# Arguments:
+#   Root prefix (empty on the host), Debian action or RPM installation count
+# Outputs:
+#   systemctl diagnostics
+# Returns:
+#   Zero on success or skipped removal, nonzero on systemctl failure.
+preremove() {
+  local root=$1
+  # Preserve the operator's Mini SSH choice on upgrade.
+  case $2 in
+    remove | 0) ;;
+    *) return 0 ;;
+  esac
+  command -v systemctl > /dev/null 2>&1 || return 0
 
-action=("disable")
-[[ -d /run/systemd/system/ ]] && action+=("--now")
+  local -a action=("disable")
+  [[ -d "$root/run/systemd/system" ]] && action+=("--now")
 
-systemctl "${action[@]}" nixstasis-registration.service
-systemctl "${action[@]}" nixstasis-poll.path
+  systemctl "${action[@]}" nixstasis-registration.service
+  systemctl "${action[@]}" nixstasis-poll.path
+  if [[ -f "$root/lib/systemd/system/nixstasis-mini-sshd.service" ]]; then
+    systemctl "${action[@]}" nixstasis-mini-sshd.service
+  fi
 
-if [[ -f /lib/systemd/system/nixstasis-mini-sshd.service ]]; then
-  systemctl "${action[@]}" nixstasis-mini-sshd.service
-fi
+  if systemctl is-active --quiet nixstasis-poll.service; then
+    systemctl stop nixstasis-poll.service
+  fi
+}
 
-if systemctl is-active --quiet nixstasis-poll.service; then
-  systemctl stop nixstasis-poll.service
-fi
+preremove "" "${1:-}"

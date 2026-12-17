@@ -1,16 +1,82 @@
-import { provision, retire, type BrokerLease } from "./broker";
-import { publicKey } from "./keys";
-import { parseOperators, scopeFor } from "./auth";
-import { audit, check, hmacSha256, Problem, type Lease, type Operator } from "./common";
-import { fqdn, minute, onlineWindow } from "./constants";
+import { provision, retire, type BrokerLease } from "./broker.ts";
+import type { Session } from "./operator.ts";
+import { fingerprint } from "./ssh.ts";
+import { publicKey } from "./keys.ts";
+import { parseOperators, roleFor, type Role } from "./auth.ts";
+import {
+	audit,
+	check,
+	hmacSha256,
+	Problem,
+	type Device,
+	type Lease,
+	type Operator,
+} from "./common.ts";
+import { fqdn, minute, onlineWindow, readyWindow, uuid } from "./constants.ts";
 
-const lifetime = 10 * minute;
+const leaseWindow = 10 * minute;
 const lock = 2 * minute;
+
+/** SQL predicate used for both disclosure and closure. Bind subject then email. */
+export const ownerMatch = "(l.subject=? AND l.email=?)";
+
+/**
+ * Checks current scope membership and the separate SSH permission.
+ *
+ * @param role Current permissions of the reserving operator, if still configured.
+ * @param scope Scope assigned to the approved device.
+ * @param kind Route requested by the lease.
+ * @return Whether this operator may use the route.
+ */
+function authorizes(role: Role | null, scope: string | null, kind: Lease["kind"]) {
+	return role?.scope === scope && (kind === "web" || role.ssh);
+}
+
+type LeaseFields = Pick<Lease, "phase" | "hostname" | "expires" | "kind" | "ssh_key">;
+/** Nullable projection from the device list's LEFT JOIN, including its owner match. */
+export type LeaseViewRow = Pick<
+	Device,
+	"scope" | "active_id" | "ssh_host" | "ssh_pin" | "last_seen"
+> & {
+	owned: number | null;
+} & (({ lease: string } & LeaseFields) | ({ lease: null } & Record<keyof LeaseFields, null>));
+
+/**
+ * Discloses connection details only to the current owner of a ready session.
+ *
+ * @param d Device report and optional lease from the scoped query.
+ * @return The viewer's reservation state, or null without a reservation.
+ */
+export async function leaseView(
+	d: LeaseViewRow,
+	user: Operator,
+	now: number,
+): Promise<Session | null> {
+	if (d.lease === null) return null;
+	const owner = d.owned === 1;
+	const ssh = d.kind === "ssh";
+
+	const closing =
+		d.phase === "closing" || d.expires <= now || (owner && !authorizes(user, d.scope, d.kind));
+	const ready =
+		!closing && d.phase === "waiting" && d.active_id === d.lease && now - d.last_seen < readyWindow;
+	return {
+		id: owner || user.admin ? d.lease : null,
+		expires: d.expires,
+		state: closing ? "closing" : !owner ? "busy" : ready ? "ready" : d.phase,
+		kind: d.kind,
+		sshConnection:
+			owner && ready && ssh && d.ssh_key && d.ssh_pin && d.ssh_host === d.ssh_pin
+				? [d.hostname, d.ssh_pin, await fingerprint(d.ssh_key)].join(" ")
+				: null,
+		url: owner && ready && !ssh ? "https://" + d.hostname + "/" : null,
+	};
+}
 
 /** Derives the same per-lease tunnel secret on retry without storing it in D1. */
 async function tunnelSecret(env: Env, id: string) {
 	const signature = await hmacSha256(env.TUNNEL_SEED, "mini:tunnel:v1:" + id);
-	return btoa(String.fromCharCode(...signature));
+	return signature.toBase64();
 }
 
 /** Selects only the identity and provider checkpoints required for teardown. */
@@ -23,7 +89,12 @@ function resourceLease(row: Lease): BrokerLease {
 	};
 }
 
-/** Returns the active device grant only while its owner retains permission. */
+/**
+ * Returns the active device grant only while its owner retains permission.
+ *
+ * @param scope Current scope of the device, compared with the lease owner's role.
+ * @return Grant fields for the heartbeat or null. A lost authorization marks the lease for cleanup.
+ */
 export async function grantFor(env: Env, device: string, scope: string) {
 	const row =
 		await env.DB.prepare(`SELECT l.*,d.ssh_pin FROM leases l JOIN devices d ON l.device_id=d.id
@@ -31,10 +102,10 @@ export async function grantFor(env: Env, device: string, scope: string) {
 			.bind(device, Date.now())
 			.first<Lease & { ssh_pin: string | null }>();
 	if (!row) return null;
-	const role = scopeFor(env, row.email);
+	const role = roleFor(env, row.email);
 	if (
-		role?.scope !== scope ||
-		(row.kind === "ssh" && (!role.ssh || !row.ssh_pin || !row.ssh_key))
+		!authorizes(role, scope, row.kind) ||
+		(row.kind === "ssh" && (!row.ssh_pin || !row.ssh_key))
 	) {
 		await withdraw(env, row);
 		return null;
@@ -64,8 +135,11 @@ export async function grantFor(env: Env, device: string, scope: string) {
 	};
 }
 
-/** Reserves a device and checkpoints each remote resource before publishing access.
+/**
+ * Reserves a device and checkpoints each remote resource before publishing access.
+ *
  * @param input Temporary operator public key for SSH sessions.
+ * @throws Problem if access is unavailable or provisioning fails. A failed attempt reserves the route until cleanup.
  */
 export async function open(
 	env: Env,
@@ -76,7 +150,7 @@ export async function open(
 ) {
 	const key = kind === "ssh" ? publicKey(input) : null;
 	if (kind === "ssh") {
-		check(user.ssh, 403, "SSH permission required");
+		check(authorizes(user, user.scope, kind), 403, "SSH permission required");
 		check(key, 400, "Use the temporary Ed25519 public key from nixstasis-mini-ssh");
 	}
 	const db = env.DB;
@@ -89,27 +163,26 @@ export async function open(
 	);
 	const secret = await tunnelSecret(env, id);
 	const hostname = kind + "-" + id + "." + env.TUNNEL_ZONE;
+	// An operator key must differ from the pinned host key. Recheck the
+	// device capabilities inside the reservation to cover concurrent heartbeats.
 	const [result] = await db.batch([
 		db
 			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck,kind,ssh_key)
-      SELECT ?,id,?,?,?,'creating',?,?,1,?,? FROM devices WHERE id=? AND scope=? AND status='approved'
-      AND last_seen>=? AND ((?='web' AND web=1) OR (?='ssh' AND ssh_host=ssh_pin AND ssh_host!=?))
+      SELECT ?1,id,?2,?3,?4,'creating',?5,?6,1,?7,?8 FROM devices WHERE id=?9 AND scope=?10 AND status='approved'
+      AND last_seen>=?11 AND ((?7='web' AND web=1) OR (?7='ssh' AND ssh_host=ssh_pin AND ssh_host!=?8))
       ON CONFLICT(device_id) DO NOTHING`)
 			.bind(
 				id,
 				user.email,
 				user.subject,
 				hostname,
-				now + lifetime,
+				now + leaseWindow,
 				now + lock,
 				kind,
 				key,
 				device,
 				user.scope,
 				now - onlineWindow,
-				kind,
-				kind,
-				key,
 			),
 		audit(db, device, user.subject, kind === "ssh" ? "ssh-requested" : "requested", id),
 	]);
@@ -146,19 +219,25 @@ export async function open(
 	}
 }
 
-/** Marks the rejected device's reservation for cleanup in the decision batch.
+/**
+ * Marks the rejected device's reservation for cleanup in the decision batch.
  * The approval state guards concurrent decisions. A closing lease keeps its lock.
+ *
+ * @return A prepared update that returns the lease ID for cleanup after the decision commits.
  */
 export function rejectLease(db: D1Database, device: string, scope: string) {
 	return db
-		.prepare(`UPDATE leases SET phase='closing' WHERE device_id=?
- AND EXISTS (SELECT 1 FROM devices WHERE id=? AND status='rejected' AND scope=?)
+		.prepare(`UPDATE leases SET phase='closing' WHERE device_id=?1
+ AND EXISTS (SELECT 1 FROM devices WHERE id=?1 AND status='rejected' AND scope=?2)
  RETURNING id`)
-		.bind(device, device, scope);
+		.bind(device, scope);
 }
 
-/** Claims a closing lease once. Already swept or busy leases need no action.
+/**
+ * Claims a closing lease once. Already swept or busy leases need no action.
  * Failed cleanup retains the reservation for a scheduled retry.
+ *
+ * @param id Lease to retire. The reservation is released only after provider cleanup.
  */
 export async function cleanup(env: Env, id: string) {
 	const now = Date.now();
@@ -189,15 +268,21 @@ export async function cleanup(env: Env, id: string) {
 	}
 }
 
-/** Closes an explicit operator request only for its owner or scoped approver. */
-export async function close(env: Env, user: Operator, device: string, id: string) {
+/**
+ * Closes an explicit operator request only for its owner or scoped approver.
+ *
+ * @param id Client-supplied reservation ID.
+ * @throws Problem for an invalid ID or a lease that cannot be stopped by this viewer.
+ */
+export async function close(env: Env, user: Operator, device: string, id: unknown) {
+	check(typeof id === "string" && uuid.test(id), 400, "Session required");
 	const db = env.DB;
 	const [result] = await db.batch([
 		db
-			.prepare(`UPDATE leases SET phase='closing' WHERE id=? AND device_id=?
-      AND (subject=? OR ?=1) AND phase!='closing'
-      AND EXISTS(SELECT 1 FROM devices WHERE id=? AND scope=?)`)
-			.bind(id, device, user.subject, Number(user.admin), device, user.scope),
+			.prepare(`UPDATE leases AS l SET phase='closing' WHERE id=? AND device_id=?
+      AND (${ownerMatch} OR ?=1) AND phase!='closing'
+      AND EXISTS(SELECT 1 FROM devices WHERE id=l.device_id AND scope=?)`)
+			.bind(id, device, user.subject, user.email, Number(user.admin), user.scope),
 		audit(db, device, user.subject, "stopped", id),
 	]);
 	check(result.meta.changes === 1, 409, "No matching session");
@@ -214,12 +299,17 @@ async function withdraw(env: Env, row: Lease) {
 	]);
 }
 
-/** Retires a bounded set of expired, unauthorized or interrupted leases. */
+/**
+ * Retires a bounded set of expired, unauthorized or interrupted leases.
+ *
+ * @param env Worker bindings used to recheck permissions and clean up at most two leases.
+ */
 export async function sweep(env: Env) {
 	const now = Date.now();
 	const db = env.DB;
 
-	// Filter before limiting. Sort retries behind leases awaiting a first pass.
+	// Mirror authorizes() in SQL so valid leases never consume the cleanup
+	// limit. Sort retries behind leases awaiting a first pass.
 	const { results } = await db
 		.prepare(`SELECT l.* FROM leases l JOIN devices d ON d.id=l.device_id
   WHERE l.busy_until<=? AND (l.phase!='waiting' OR l.expires<=? OR d.status!='approved' OR

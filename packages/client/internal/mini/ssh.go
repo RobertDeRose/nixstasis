@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/sshauth"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
+// Keep the listener, PID and argv in sync with nixstasis-mini-sshd.conf
+// and nixstasis-mini-sshd.service, and the socket with mini-ssh-authorized-keys.
 const (
 	miniSocket   = "/run/nixstasis/mini-ssh-authority.sock"
 	sshOrigin    = "ssh://127.0.0.1:2222"
@@ -125,8 +128,16 @@ func canonicalEd25519(line string) bool {
 	return err == nil && key.Type == "ssh-ed25519" && key.Line == line
 }
 
-func (s *session) readHostKey() string {
-	if !s.cfg.SSHEnabled || s.store == nil || s.loadHostKey == nil {
+type sshAccess struct {
+	store          *sshauth.Store
+	loadHostKey    func() (string, error)
+	checkAuthority func(context.Context, string) bool
+	hostKey        string          // Key advertised at heartbeat dispatch.
+	revoked        <-chan struct{} // Closed after the watcher removes this connector's keys.
+}
+
+func (s *sshAccess) readHostKey() string {
+	if s.store == nil || s.loadHostKey == nil {
 		return ""
 	}
 	key, err := s.loadHostKey()
@@ -136,12 +147,12 @@ func (s *session) readHostKey() string {
 	return key
 }
 
-// watchSSH revokes independently of polling, even if the agent is blocked in a probe
+// watch revokes independently of polling, even if the agent is blocked in a probe
 // or heartbeat. stop joins this goroutine before another lease can add a key.
-func (s *session) watchSSH(ctx context.Context) {
+func (s *sshAccess) watch(ctx context.Context, done <-chan struct{}) {
 	revoked := make(chan struct{})
 	s.revoked = revoked
-	store, done := s.store, s.process.done
+	store := s.store
 	go func() {
 		defer close(revoked)
 		select {
@@ -152,26 +163,24 @@ func (s *session) watchSSH(ctx context.Context) {
 	}()
 }
 
-func (s *session) authorizeSSH(cutoff time.Time) {
-	a := s.authorization
-	if a.SessionRef == "" {
-		return
+func (s *sshAccess) authorize(a transport.MiniSSHAuthorize, cutoff time.Time, running func() bool) bool {
+	if !running() {
+		return false
 	}
-	if s.running() {
-		_, err := s.store.Add(a.PublicKey, a.TargetUser, "", a.SessionRef, time.Until(cutoff))
-		if err == nil && s.running() && time.Now().Before(cutoff) {
-			return
-		}
-		// The connector watcher may have revoked concurrently with Add.
-		s.store.RevokeAll()
+	_, err := s.store.Add(a.PublicKey, a.TargetUser, "", a.SessionRef, time.Until(cutoff))
+	if err == nil && running() && time.Now().Before(cutoff) {
+		return true
 	}
-	s.stop()
-	s.failure = "SSH authorization failed"
+	// The connector watcher may have revoked concurrently with Add.
+	s.store.RevokeAll()
+	return false
 }
 
-func (s *session) authorized() bool {
-	a := s.authorization
+func (s *sshAccess) authorized(ctx context.Context, a transport.MiniSSHAuthorize) bool {
+	if s.checkAuthority == nil || !s.checkAuthority(ctx, a.PublicKey) {
+		return false
+	}
 	kind, blob, _ := strings.Cut(a.PublicKey, " ")
 	key, ok := s.store.Authorize(a.TargetUser, kind, blob)
-	return ok && key.Line == a.PublicKey && a.SessionRef == s.leaseID && a.HostPublicKey == s.hostKey
+	return ok && key.Line == a.PublicKey
 }

@@ -1,12 +1,20 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
-import { check, hash, type Operator } from "./common";
-import { credential, emailPattern } from "./constants";
+import { check, hash, type Operator } from "./common.ts";
+import { emailPattern } from "./constants.ts";
+
+/** Narrows a Mini credential to its unpadded base64url representation. */
+export function credential(value: unknown): value is string {
+	return typeof value === "string" && /^[a-zA-Z0-9_-]{43}$/.test(value);
+}
 
 let jwks: { issuer: string; key: JWTVerifyGetKey } | undefined;
 
-type Role = Pick<Operator, "scope" | "admin" | "ssh">;
+/** Effective permissions after validating the scope and explicit boolean flags. */
+export type Role = Pick<Operator, "scope" | "admin" | "ssh">;
 
-/** Reads the role map without letting invalid configuration abort device polling.
+/**
+ * Reads the role map without letting invalid configuration abort device polling.
+ *
  * @return Valid scoped roles, or null if the map is unavailable.
  */
 export function parseOperators(env: Env): Record<string, Role> | null {
@@ -25,19 +33,33 @@ export function parseOperators(env: Env): Record<string, Role> | null {
 	return roles;
 }
 
-/** Rechecks a grant owner's current scope, denying grants on invalid configuration. */
-export function scopeFor(env: Env, email: string) {
+/**
+ * Returns current operator permissions for lease and light checks, or null on invalid settings.
+ *
+ * @param email Normalized address recorded when the request was authorized.
+ * @return Effective permissions or null for an unavailable or unknown operator.
+ */
+export function roleFor(env: Env, email: string) {
 	return parseOperators(env)?.[email] ?? null;
 }
 
-/** Extracts a device bearer token and returns only its digest. */
+/**
+ * Extracts a device bearer token and returns only its digest.
+ *
+ * @throws Problem with status 401 for an absent or malformed bearer token.
+ */
 export async function credentialHash(req: Request) {
 	const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
 	check(credential(token), 401, "Device credential required");
 	return hash(token);
 }
 
-/** Verifies Cloudflare Access claims and resolves the operator's current role. */
+/**
+ * Verifies Cloudflare Access claims and resolves the operator's current role.
+ *
+ * @return The verified identity and effective permissions.
+ * @throws Problem with status 401 for invalid claims, 403 for missing access or 503 for unavailable configuration.
+ */
 export async function operator(req: Request, env: Env): Promise<Operator> {
 	const token = req.headers.get("Cf-Access-Jwt-Assertion");
 	check(token, 401, "Sign in through Cloudflare Access");

@@ -238,7 +238,7 @@ func TestMiniIdleDelay(t *testing.T) {
 	if s.delay(time.Hour) != 30*time.Second {
 		t.Error("idle polling can miss an identification request")
 	}
-	s.leaseID = "web"
+	s.active.leaseID = "web"
 	if s.delay(time.Hour) != 10*time.Second {
 		t.Error("web refresh interval changed")
 	}

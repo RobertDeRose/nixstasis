@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -20,7 +21,7 @@ var pairingCodeCmd = &cobra.Command{
 			return err
 		}
 		if !cfg.Mini.Enabled {
-			return fmt.Errorf("pairing codes require Mini mode")
+			return errors.New("pairing codes require Mini mode")
 		}
 		enrollment, err := identity.NewStore(config.RegistrationPath()).LoadEnrollment()
 		if err != nil {

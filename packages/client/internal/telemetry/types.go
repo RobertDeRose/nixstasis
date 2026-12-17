@@ -32,7 +32,7 @@ type PollMeta struct {
 	Errors    []string  `json:"errors,omitempty"`
 }
 
-// ConnectionStatus reports connector health. Full also sends local process details.
+// ConnectionStatus reports connector health. Mini sends only Active and Error.
 type ConnectionStatus struct {
 	Active           bool      `json:"active"`
 	ConnectionString string    `json:"connection_string"`

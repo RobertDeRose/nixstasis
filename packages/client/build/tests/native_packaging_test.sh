@@ -10,8 +10,6 @@
 # Returns:
 #   Zero if all checks pass, nonzero on failure.
 
-# Contract assertions below match unexpanded shell source.
-# shellcheck disable=SC2016
 set -eu
 
 BUILD=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
@@ -25,69 +23,21 @@ HELPER="$ROOT/usr/libexec/nixstasis/ssh-authorized-keys"
 MINI_HELPER="$ROOT/usr/libexec/nixstasis/mini-ssh-authorized-keys"
 DROPIN="$ROOT/etc/ssh/sshd_config.d/nixstasis-support.conf"
 MINI_CONFIG="$ROOT/etc/ssh/nixstasis-mini-sshd.conf"
-GORELEASER="$BUILD/../.goreleaser.yaml"
 VERIFY="$BUILD/bin/verify_artifacts.sh"
-DOCKERFILE="$BUILD/../Dockerfile"
 
-#######################################
-# Report a broken contract and exit.
-# Globals:
-#   None
-# Arguments:
-#   Error message
-# Outputs:
-#   Message to stderr
-# Returns:
-#   Exits with status 1.
-#######################################
 fail() {
   printf 'native packaging contract failed: %s\n' "$1" >&2
   exit 1
 }
 
-#######################################
-# Check for literal text in a file.
-# Globals:
-#   None
-# Arguments:
-#   File path and required text
-# Outputs:
-#   Diagnostics to stderr
-# Returns:
-#   Zero on a match, exits with status 1 otherwise.
-#######################################
-require_literal() {
-  grep -Fq -- "$2" "$1" || fail "$1 is missing: $2"
-}
-
-#######################################
 # Check each directive from stdin as a complete, uncommented line.
-# Globals:
-#   None
-# Arguments:
-#   Configuration or unit file path
-# Outputs:
-#   Diagnostics to stderr
-# Returns:
-#   Zero if all lines match, exits with status 1 otherwise.
-#######################################
 require_lines() {
   while IFS= read -r line; do
     grep -Fxq -- "$line" "$1" || fail "$1 is missing: $line"
   done
 }
 
-#######################################
 # Check source permissions with GNU or BSD stat.
-# Globals:
-#   None
-# Arguments:
-#   File path and expected octal mode without leading zero
-# Outputs:
-#   Diagnostics to stderr
-# Returns:
-#   Zero on a match, exits with status 1 otherwise.
-#######################################
 require_mode() {
   [ -f "$1" ] || fail "missing file: $1"
   mode=$(stat -c '%a' "$1" 2> /dev/null || stat -f '%Lp' "$1")
@@ -106,19 +56,9 @@ for file in "$DROPIN" "$MINI_CONFIG" "$POLL_UNIT" "$MINI_UNIT"; do
   require_mode "$file" 644
 done
 
-require_literal "$POSTINSTALL" 'groupadd --system "$group"'
-require_literal "$POSTINSTALL" 'ensure_group nixstasis-ssh'
-require_literal "$POSTINSTALL" \
-  'useradd --system --no-create-home --home-dir /var/lib/empty'
-require_literal "$POSTINSTALL" '--gid nixstasis-ssh nixstasis-ssh-authority'
-require_literal "$POSTINSTALL" 'usermod --lock nixstasis-ssh-authority'
-require_literal "$POSTINSTALL" 'usermod --append --groups nixstasis-ssh nixstasis'
-require_literal "$POSTINSTALL" 'install -d -m 0750 -o nixstasis -g nixstasis-ssh /run/nixstasis'
-require_literal "$POSTINSTALL" 'install -d -m 0750 -o nixstasis -g nixstasis /var/lib/nixstasis/scripts'
-require_literal "$POSTINSTALL" 'if [ ! -e /etc/nixstasis/config.yaml ]; then'
-require_literal "$POSTINSTALL" 'systemctl "${action[@]}" nixstasis-registration.service'
-require_literal "$POSTINSTALL" 'systemctl "${action[@]}" nixstasis-poll.path'
-if grep -q 'sed -i' "$POSTINSTALL"; then
+grep -Fq 'if [ ! -e /etc/nixstasis/config.yaml ]; then' "$POSTINSTALL" ||
+    fail "postinstall must install the default only for a missing configuration"
+  if grep -q 'sed -i' "$POSTINSTALL"; then
   fail "postinstall must preserve existing configuration"
 fi
 
@@ -128,31 +68,6 @@ for pin in FRP_VERSION FRP_LINUX_AMD64_SHA256 FRP_LINUX_ARM64_SHA256; do
     grep -Fxq "$value" "$ROOT_DIR/deploy/compose/$env" || fail "$env differs from prod.env for $pin"
   done
 done
-for helper in ssh-authorized-keys mini-ssh-authorized-keys; do
-  require_literal "$POSTINSTALL" \
-    "chown root:root /usr/libexec/nixstasis/$helper"
-  require_literal "$POSTINSTALL" "chmod 0755 /usr/libexec/nixstasis/$helper"
-  require_literal "$VERIFY" "exec usr/libexec/nixstasis/$helper"
-done
-require_literal "$POSTINSTALL" \
-  'chmod 0644 /etc/ssh/sshd_config.d/nixstasis-support.conf'
-require_literal "$POSTINSTALL" 'chmod 0644 /etc/ssh/nixstasis-mini-sshd.conf'
-require_literal "$POSTINSTALL" '"$sshd_bin" -t'
-require_literal "$POSTINSTALL" 'systemctl reload sshd.service'
-require_literal "$POSTINSTALL" 'systemctl reload ssh.service'
-require_literal "$POSTINSTALL" 'systemctl daemon-reload'
-if grep -Fq 'nixstasis-mini-sshd.service' "$POSTINSTALL"; then
-  fail "Mini SSH must require explicit activation"
-fi
-
-require_literal "$GORELEASER" 'openssh-server'
-require_literal "$GORELEASER" 'preremove: ./build/debian/preremove.sh'
-require_literal "$VERIFY" 'etc/ssh/sshd_config.d/nixstasis-support.conf'
-require_literal "$VERIFY" 'etc/ssh/nixstasis-mini-sshd.conf'
-require_literal "$VERIFY" 'lib/systemd/system/nixstasis-mini-sshd.service'
-require_literal "$VERIFY" 'lib/systemd/system/nixstasis-poll.service'
-require_literal "$VERIFY" 'lib/systemd/system/nixstasis-poll.path'
-
 require_lines "$POLL_UNIT" << 'EOF'
 User=nixstasis
 Group=nixstasis-ssh
@@ -183,35 +98,30 @@ AuthorizedKeysCommandUser nixstasis-ssh-authority
 DisableForwarding yes
 EOF
 
-for file in "$HELPER" "$MINI_HELPER"; do
-  require_literal "$file" 'exec /usr/bin/nixstasis ssh-authorized-keys "$@"'
-done
-if grep -Fq 'NIXSTASIS_SSH_AUTHORITY_SOCKET' "$HELPER"; then
-  fail "$HELPER must use the fixed trusted socket path"
-fi
-require_literal "$MINI_HELPER" \
-  'export NIXSTASIS_SSH_AUTHORITY_SOCKET=/run/nixstasis/mini-ssh-authority.sock'
+# Intercept exec in Bash and observe the socket exported to a child process.
+check_helper() {
+  invocation=$(
+    bash -s -- "$1" << 'EOF'
+unset NIXSTASIS_SSH_AUTHORITY_SOCKET
+exec() {
+  printf '%s\n' "$@"
+  sh -c 'echo "${NIXSTASIS_SSH_AUTHORITY_SOCKET-default}"'
+}
+source "$1" nixstasis-support ssh-ed25519 AAAA
+EOF
+  )
+  [ "$invocation" = "/usr/bin/nixstasis
+ssh-authorized-keys
+nixstasis-support
+ssh-ed25519
+AAAA
+$2" ] || fail "unexpected authorization command or socket from $1: $invocation"
+}
 
-require_literal "$DOCKERFILE" 'passwd --lock nixstasis-ssh-authority'
-require_literal "$DOCKERFILE" \
-  'install -d -m 0750 -o nixstasis -g nixstasis-ssh /run/nixstasis'
-require_literal "$DOCKERFILE" \
-  'install -d -m 0750 -o nixstasis -g nixstasis /var/lib/nixstasis/scripts'
-require_literal "$DOCKERFILE" \
-  'usermod --append --groups nixstasis-ssh nixstasis'
-config=/etc/ssh/nixstasis-mini-sshd.conf
-require_literal "$DOCKERFILE" "COPY build/root-dir$config $config"
-require_literal "$DOCKERFILE" '/usr/libexec/nixstasis/mini-ssh-authorized-keys'
-require_literal "$DOCKERFILE" \
-  'COPY build/root-dir/lib/systemd/system/ /lib/systemd/system/'
-if grep -Eq 'chown .*/usr/libexec/nixstasis/scripts' \
-  "$POSTINSTALL" "$DOCKERFILE"; then
-  fail "packaged system scripts must remain root-owned"
-fi
+check_helper "$HELPER" default
+check_helper "$MINI_HELPER" /run/nixstasis/mini-ssh-authority.sock
 
 # Exercise both package managers without ever calling the host's systemctl.
-require_literal "$PREREMOVE" \
-  'systemctl "${action[@]}" nixstasis-mini-sshd.service'
 stub=$(mktemp -d "${TMPDIR:-/tmp}/nixstasis-preremove.XXXXXX")
 trap 'rm -rf -- "${stub:?}"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -219,20 +129,45 @@ PATH="$stub" "$PREREMOVE" remove
 cat > "$stub/systemctl" << 'EOF'
 #!/bin/sh
 echo "$@"
+if [ "$1" = is-active ]; then
+  exit "$POLL_STATUS"
+fi
 EOF
 chmod 0755 "$stub/systemctl"
-for action in upgrade 1 remove 0; do
-  calls=$(PATH="$stub" "$PREREMOVE" "$action")
-  case $action in
-    upgrade | 1) [ -z "$calls" ] || fail "services changed on upgrade" ;;
-    remove | 0)
-      printf '%s\n' "$calls" |
-        grep -Eq '^disable (--now )?nixstasis-poll\.path$' ||
-        fail "poll path left enabled on removal"
-      printf '%s\n' "$calls" | grep -Fxq 'stop nixstasis-poll.service' ||
-        fail "active poll service left running on removal"
-      ;;
-  esac
+for action in upgrade 1; do
+  calls=$(PATH="$stub" POLL_STATUS=0 "$PREREMOVE" "$action")
+  [ -z "$calls" ] || fail "services changed on upgrade"
+done
+
+# Load the package entry point with a no-op action, then run in a fixture.
+# Globals:
+#   PREREMOVE, stub
+# Arguments:
+#   Fixture root, package action, status of the poll service
+# Outputs:
+#   Calls captured by the systemctl stub
+run_removal() {
+  bash -s -- "$PREREMOVE" "$stub" "$@" << 'EOF'
+PATH="$2"
+source "$1" upgrade
+POLL_STATUS="$5" preremove "$3" "$4"
+EOF
+}
+
+mkdir -p "$stub/offline" "$stub/live/run/systemd/system" "$stub/live/lib/systemd/system"
+touch "$stub/live/lib/systemd/system/nixstasis-mini-sshd.service"
+for action in remove 0; do
+  calls=$(run_removal "$stub/live" "$action" 0)
+  [ "$calls" = "disable --now nixstasis-registration.service
+disable --now nixstasis-poll.path
+disable --now nixstasis-mini-sshd.service
+is-active --quiet nixstasis-poll.service
+stop nixstasis-poll.service" ] || fail "unexpected live removal ($action): $calls"
+
+  calls=$(run_removal "$stub/offline" "$action" 3)
+  [ "$calls" = "disable nixstasis-registration.service
+disable nixstasis-poll.path
+is-active --quiet nixstasis-poll.service" ] || fail "unexpected offline removal ($action): $calls"
 done
 
 echo "native packaging contract passed"

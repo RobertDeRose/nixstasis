@@ -5,12 +5,20 @@ The Worker decides who can connect. The agent controls which local service the t
 
 ## Owns
 
-- In `packages/mini`, `src/index.ts` routes requests and runs scheduled cleanup. The browser modules in
-  `dashboard/` render device and visit views. Only the browser tab stores the technician's visit selections.
-- `src/auth.ts` verifies Access assertions and maps operators to scopes. `src/devices.ts`, `src/identify.ts`
-  and `src/ssh.ts` handle enrollment, heartbeats, physical signals and host key approval.
+- In `packages/mini`, `src/index.ts` routes requests and runs scheduled cleanup. `src/auth.ts` verifies
+  Access assertions and maps operators to scopes. `src/devices.ts`, `src/identify.ts` and `src/ssh.ts`
+  handle enrollment, heartbeats, physical signals and host key approval.
 - `src/leases.ts` reserves devices and issues grants. `src/broker.ts` creates and retires Cloudflare resources.
-  D1 stores device credential hashes, leases, cleanup progress and audit events. See `migrations/`.
+  In `migrations/0001_mini.sql`, `devices` holds credential hashes, scope, capabilities, labels, hostnames,
+  network digests and reported and pinned SSH keys. `leases` tracks reservations and cleanup progress.
+  `presses` records button events, `lights` reserves indicators and `audit` records changes.
+- Keep `src/operator.ts` dependency-free. It defines the [operator API](../reference/mini.md#operator-api)
+  shared by the dashboard and Worker. Keep `src/constants.ts` and `src/keys.ts` usable in the browser,
+  Worker and Node tests without runtime-specific imports.
+- `dashboard.js` coordinates the browser modules in `dashboard/`. `api.js` sends requests and validates
+  responses. `state.js` holds pure display and action rules. `controls.js` handles navigation, filters and
+  actions. `visit.js` keeps confirmations in this tab. `views.js`, `ssh.js` and `dialog.js` render the
+  device views, SSH controls and dialogs using `dom.js`.
 - In `packages/client/internal/mini`, `poll.go` coordinates grants, `grant.go` validates routes,
   `connector_linux.go` supervises `cloudflared`, `identify.go` bounds the light and `ssh.go` checks SSH readiness.
 
@@ -21,7 +29,7 @@ The Worker decides who can connect. The agent controls which local service the t
   command handling. A local button handler invokes `nixstasis button-pressed`.
 - [Client Transport](client-transport.md) sends registration, heartbeat and button requests to
   `/api/v1/devices/`. Heartbeats advertise `cloudflare-web-v1` and optionally `identify-v1` and `cloudflare-ssh-v1`.
-- The dashboard reads `GET /api/operator/devices` and posts actions to `/api/operator/devices/{id}/{action}`.
+- The dashboard reads the [device list](../reference/mini.md#device-list) and posts [actions](../reference/mini.md#actions).
   The technician runs `packages/mini/bin/nixstasis-mini-ssh` locally to generate a temporary key and connect.
 - The scheduled Worker calls `sweep` to withdraw expired or unauthorized leases and retry unfinished cleanup.
 
@@ -34,8 +42,9 @@ The Worker decides who can connect. The agent controls which local service the t
   The Worker rechecks scope and any required SSH permission before issuing a grant. Network hints, button presses and
   visit selections confer no permissions.
 - Web and SSH share a single reservation per device. The broker verifies the operator's Entra policy before
-  publishing DNS. Only the owner receives connection details after a matching readiness report. SSH requires
-  the pinned device key and the exact temporary operator key.
+  publishing DNS. Ownership requires matching Access subject and email for disclosure and closing.
+  Scoped administrators can also stop other leases. Only the owner receives connection details after a
+  matching readiness report. SSH requires the pinned device key and the exact temporary operator key.
 - The agent accepts only a locally configured web origin or the dedicated SSH listener. It rejects commands
   and enforces deadlines independently of the Worker. See [Runtime Boundaries](../runtime-boundaries.md#mini).
 - Cleanup removes DNS and disconnects the tunnel before retiring Access. A failed cleanup holds the reservation

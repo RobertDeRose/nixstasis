@@ -9,7 +9,7 @@
 <p align="center"><strong>State synchronization</strong></p>
 
 Nixstasis is an IoT monitoring and remote access platform. The Linux agent uses the Full deployment by default,
-with Phoenix and FRP running under Compose. [Nixstasis Mini](packages/mini/README.md) pairs the same agent with
+with Phoenix and FRP running under Compose. [Nixstasis Mini](website/docs/operations/mini.md) pairs the same agent with
 a Cloudflare Worker for enrollment, device identification and time-limited web or native SSH access.
 
 ## Key Components

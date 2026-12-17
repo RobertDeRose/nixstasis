@@ -2,19 +2,43 @@
 
 import { el, message, text } from "./dom.js";
 import {
+	accessLock,
 	connectionLine,
-	freshSession,
-	lockKey,
-	sshAction,
-	sshRequest,
 	singleLine,
+	sshAction,
+	sshNotes,
+	sshRequest,
 } from "./state.js";
 
-/** @import {Change, GetView, View} from "./state.js" */
+/** @import {Device} from "../src/operator.ts" */
+/** @import {Change, GetView} from "../dashboard.js" */
+/** @import {View} from "./state.js" */
 
 const sshInput = el("ssh-input", HTMLTextAreaElement);
 const sshLine = el("ssh-line", HTMLTextAreaElement);
+const panel = el("ssh");
+/** @type {string|undefined} */
 let sshContext;
+
+/**
+ * @param {View} view Current dashboard state.
+ * @param {Device} d Selected device.
+ * @return {boolean} Whether an access change is outstanding.
+ */
+function busy(view, d) {
+	return view.pending.has(accessLock(d.id));
+}
+
+/**
+ * Bind drafts to the rendered action, identity, device and host key.
+ * @param {View} view Current dashboard state.
+ * @param {Device} d Selected device.
+ * @param {"pin-ssh"|"ssh"} action Available action.
+ * @return {string} Identity of this form.
+ */
+function formContext(view, d, action) {
+	return JSON.stringify([view.visitKey, d.id, d.mac, d.ssh?.fingerprint, d.ssh?.changed, action]);
+}
 
 /**
  * Recheck readiness at copy time, including between timer ticks.
@@ -23,12 +47,13 @@ let sshContext;
  */
 function currentLine(view) {
 	const d = view?.selected;
-	return d
-		? connectionLine(view.model, d, view.now, view.fresh, view.pending.has(lockKey(d.id, "ssh")))
+	return d && !document.hidden
+		? connectionLine(view.model, d, view.now, view.fresh, busy(view, d))
 		: "";
 }
 
 /**
+ * Refresh the SSH panel and clear obsolete drafts, connection lines and feedback.
  * @param {View|null} view Current selection, or null on loss of access.
  * @return {void}
  */
@@ -43,41 +68,31 @@ export function updateSsh(view) {
 
 	// Keep a draft through ordinary polls, never across devices, identities or key changes.
 	const action = d && sshAction(view.model, d);
-	const context =
-		action &&
-		JSON.stringify([view.visitKey, d.id, d.mac, d.ssh.fingerprint, d.ssh.changed, action]);
+	const context = action && formContext(view, d, action);
 	if (sshContext !== context) {
 		sshContext = context;
 		sshInput.value = "";
 		message("ssh-problem");
 	}
 	el("ssh-form").hidden = !action;
-	el("ssh").hidden = !view?.fresh || !d?.ssh || d.pending || (!view.model.admin && !view.model.ssh);
-	if (el("ssh").hidden) return;
+	if (!view?.fresh || !d?.ssh || d.pending || (!view.model.admin && !view.model.ssh)) {
+		panel.hidden = true;
+		return;
+	}
+	panel.hidden = false;
 
-	const { model, pending, now } = view;
-	const busy = pending.has(lockKey(d.id, "ssh"));
-	el("ssh").setAttribute("aria-busy", String(busy));
+	const locked = busy(view, d);
+	panel.setAttribute("aria-busy", String(locked));
 	const { pinned, changed } = d.ssh;
 	el("host-key").classList.toggle("changed", changed);
 	text(
 		el("host-key"),
 		changed ? "Host key changed" : pinned ? "Host key pinned" : "Host key not pinned",
 	);
-	const notes = [];
-	if (changed) notes.push("Verify why the host key changed before trusting a replacement.");
-	if (!pinned || changed) {
-		if (!model.admin) notes.push("Ask an admin to verify and pin the host key.");
-		else if (d.session) notes.push("End the current session before pinning.");
-		else if (!d.online) notes.push("The device must be online to pin its host key.");
-	} else if (!model.ssh) notes.push("Your account cannot request SSH access.");
-	else if (d.session?.kind === "web") notes.push("End web access before requesting SSH.");
-	else if (!d.session && !d.online) notes.push("SSH requires an online device.");
-	else if (freshSession(d, now) && !line && !busy) notes.push("SSH connection line unavailable.");
-	message("ssh-note", notes.join(" "));
+	message("ssh-note", sshNotes(view.model, d, view.now, line, locked));
 
 	if (!action) return;
-	sshInput.disabled = el("ssh-submit", HTMLButtonElement).disabled = busy;
+	sshInput.disabled = el("ssh-submit", HTMLButtonElement).disabled = locked;
 	const pin = action === "pin-ssh";
 	el("pin-guide").hidden = !pin;
 	el("key-guide").hidden = pin;
@@ -91,6 +106,7 @@ export function updateSsh(view) {
 }
 
 /**
+ * Bind SSH input, submission, error display and revalidated clipboard access.
  * @param {GetView} getView Live permissions and selection.
  * @param {Change} change Submit an authorized write.
  * @return {void}
@@ -111,15 +127,9 @@ export function bindSsh(getView, change) {
 		event.preventDefault();
 		const view = getView();
 		const d = view?.selected;
-		if (
-			!view?.fresh ||
-			!d ||
-			d.id !== el("detail").dataset.id ||
-			view.pending.has(lockKey(d.id, "ssh"))
-		)
-			return;
+		if (!view?.fresh || document.hidden || panel.hidden || !d?.ssh || busy(view, d)) return;
 		const action = sshAction(view.model, d);
-		if (!action) return;
+		if (!action || sshContext !== formContext(view, d, action)) return;
 		const input = sshRequest(action, sshInput.value, d.ssh.fingerprint);
 		if (!input) {
 			if (action === "pin-ssh")
@@ -131,10 +141,18 @@ export function bindSsh(getView, change) {
 			return message("ssh-problem", "Paste only the helper's one-line ssh-ed25519 public key.");
 		}
 		message("ssh-problem");
-		void change(d, action, input);
+		void change(d, action, input, (reason) => {
+			const local =
+				!document.hidden &&
+				!panel.hidden &&
+				!el("ssh-form").hidden &&
+				getView()?.selected?.id === d.id;
+			message(local ? "ssh-problem" : "error", reason);
+		});
 	};
 
 	el("ssh-copy").onclick = async () => {
+		if (panel.hidden || el("ssh-ready").hidden) return;
 		const line = currentLine(getView());
 		if (!line || line !== sshLine.value) return;
 		try {

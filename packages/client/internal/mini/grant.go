@@ -1,4 +1,3 @@
-// Package mini runs the Mini heartbeat, Cloudflare connector and optional identification light.
 package mini
 
 import (
@@ -17,6 +16,8 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
+const maxSSHLease = 10 * time.Minute // Worker limit for native SSH grants.
+
 var (
 	label    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 	uuid     = regexp.MustCompile(`(?i)^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$`)
@@ -24,6 +25,8 @@ var (
 	audience = regexp.MustCompile(`(?i)^[0-9a-f]{64}$`)
 )
 
+// Mini accepts nonzero provider UUIDs without the version and variant
+// restrictions used for persisted device identities.
 func validUUID(s string) bool {
 	return uuid.MatchString(s) && s != "00000000-0000-0000-0000-000000000000"
 }
@@ -75,11 +78,12 @@ func (s *session) validGrant(grant transport.MiniGrant) bool {
 	case "web":
 		return a == (transport.MiniSSHAuthorize{}) && !strings.HasPrefix(grant.Cloudflare.Hostname, "ssh-")
 	case "ssh":
+		// The daemon or host key may have changed since the heartbeat was sent.
 		return grant.Cloudflare.Hostname == "ssh-"+grant.LeaseID+"."+s.cfg.Zone &&
-			grant.ExpiresAtMS <= time.Now().Add(10*time.Minute).UnixMilli() &&
+			grant.ExpiresAtMS <= time.Now().Add(maxSSHLease).UnixMilli() &&
 			a.SessionRef == grant.LeaseID && a.TargetUser == sshauth.TargetUser &&
 			canonicalEd25519(a.PublicKey) && a.PublicKey != a.HostPublicKey && a.HostPublicKey != "" &&
-			a.HostPublicKey == s.hostKey && a.HostPublicKey == s.readHostKey()
+			a.HostPublicKey == s.access.hostKey && a.HostPublicKey == s.access.readHostKey()
 	default:
 		return false
 	}

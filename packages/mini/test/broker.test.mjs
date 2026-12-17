@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { provision, retire } from "./src/broker.ts";
+import { provision, retire } from "../src/broker.ts";
 
 const env = {
 	CF_ACCOUNT_ID: "a".repeat(32),

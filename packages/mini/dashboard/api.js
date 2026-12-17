@@ -1,6 +1,9 @@
 /** @fileoverview Same-origin dashboard requests and operator response validation. */
 
-/** @import {Action, Device, Snapshot} from "./state.js" */
+import { uuid } from "../src/constants.ts";
+import { FLASH_STATES, SESSION_KINDS, SESSION_STATES } from "../src/operator.ts";
+
+/** @import {Action, Device, Snapshot} from "../src/operator.ts" */
 
 const DEVICES = "/api/operator/devices";
 const READ_TIMEOUT = 15_000;
@@ -17,8 +20,8 @@ function nullableText(value) {
 
 /**
  * Check nested fields before replacing the last complete snapshot.
- * @param {Device} d Untrusted JSON device.
- * @return {boolean} Whether the dashboard can render the device.
+ * @param {any} d Untrusted JSON device.
+ * @return {d is Device} Whether the dashboard can render the device.
  */
 function validDevice(d) {
 	if (
@@ -41,7 +44,7 @@ function validDevice(d) {
 		(flash === null ||
 			(typeof flash?.id === "string" &&
 				Number.isFinite(flash.expires) &&
-				["queued", "flashing", "stopping", "failed"].includes(flash.state))) &&
+				FLASH_STATES.includes(flash.state))) &&
 		(ssh === null ||
 			(typeof ssh?.fingerprint === "string" &&
 				typeof ssh.changed === "boolean" &&
@@ -49,22 +52,52 @@ function validDevice(d) {
 		(session === null ||
 			(nullableText(session?.id) &&
 				Number.isFinite(session.expires) &&
-				["web", "ssh"].includes(session.kind) &&
-				["creating", "waiting", "ready", "closing", "busy"].includes(session.state) &&
+				SESSION_KINDS.includes(session.kind) &&
+				SESSION_STATES.includes(session.state) &&
 				nullableText(session.url) &&
 				nullableText(session.sshConnection)))
 	);
 }
 
 /**
+ * @param {any} data Untrusted JSON payload.
+ * @return {data is Snapshot} Whether the entire operator snapshot is valid.
+ */
+export function validSnapshot(data) {
+	return (
+		Number.isFinite(data?.now) &&
+		typeof data.email === "string" &&
+		typeof data.scope === "string" &&
+		typeof data.admin === "boolean" &&
+		typeof data.ssh === "boolean" &&
+		typeof data.limited === "boolean" &&
+		Array.isArray(data.devices) &&
+		data.devices.every(validDevice)
+	);
+}
+
+/**
+ * @param {any} data Untrusted JSON payload.
+ * @return {data is {ok: true, flash?:string}} Whether the operation was acknowledged.
+ */
+export function isAck(data) {
+	return (
+		data?.ok === true &&
+		(data.flash === undefined || (typeof data.flash === "string" && uuid.test(data.flash)))
+	);
+}
+
+/**
+ * Decode an operator envelope and validate its payload before use.
  * Only display explicit API errors. Access pages and proxy responses may be HTML.
+ * @template T
  * @param {string} text Response body.
  * @param {boolean} ok Whether the response succeeded.
- * @param {boolean} write Whether to expect an action acknowledgement.
- * @return {Snapshot|{ok: true}} Validated payload.
+ * @param {(data: unknown) => data is T} validate Expected response shape.
+ * @return {T} Validated payload.
  * @throws {Error} On service errors or malformed responses.
  */
-export function decodeResponse(text, ok, write) {
+export function decodeResponse(text, ok, validate) {
 	let body;
 	try {
 		body = JSON.parse(text);
@@ -76,25 +109,14 @@ export function decodeResponse(text, ok, write) {
 			typeof body?.error === "string" && body.error.trim() ? body.error : "Service unavailable",
 		);
 	}
+	/** @type {unknown} */
 	const data = body?.data;
-	if (write) {
-		if (data?.ok !== true) throw new Error(INVALID);
-	} else if (
-		!Number.isFinite(data?.now) ||
-		typeof data.email !== "string" ||
-		typeof data.scope !== "string" ||
-		typeof data.admin !== "boolean" ||
-		typeof data.ssh !== "boolean" ||
-		typeof data.limited !== "boolean" ||
-		!Array.isArray(data.devices) ||
-		!data.devices.every(validDevice)
-	) {
-		throw new Error(INVALID);
-	}
+	if (!validate(data)) throw new Error(INVALID);
 	return data;
 }
 
 /**
+ * Explain how to recover from a timeout or interrupted request.
  * @param {unknown} error Transport or body read failure.
  * @param {boolean} write Whether the device may have changed.
  * @return {string} Recovery guidance without raw fetch errors.
@@ -111,11 +133,13 @@ export function networkMessage(error, write) {
 }
 
 /**
+ * @template T
  * @param {string} path Operator API suffix.
  * @param {RequestInit} options Method and optional cancellation.
- * @return {Promise<Snapshot|{ok: true}>} Validated data.
+ * @param {(data: unknown) => data is T} validate Expected response shape.
+ * @return {Promise<T>} Validated data.
  */
-async function request(path, options) {
+async function request(path, options, validate) {
 	const write = options.method === "POST";
 	const timeout = AbortSignal.timeout(write ? WRITE_TIMEOUT : READ_TIMEOUT);
 	const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
@@ -133,27 +157,36 @@ async function request(path, options) {
 	} catch (error) {
 		throw new Error(networkMessage(signal.reason ?? error, write));
 	}
-	return decodeResponse(text, response.ok, write);
+	return decodeResponse(text, response.ok, validate);
 }
 
 /**
+ * Fetch and validate the operator's device list.
  * @param {AbortSignal} signal Cancel a superseded read.
  * @return {Promise<Snapshot>} Latest operator snapshot.
  */
-export async function fetchDevices(signal) {
-	return /** @type {Snapshot} */ (await request("", { signal }));
+export function fetchDevices(signal) {
+	return request("", { signal }, validSnapshot);
 }
 
 /**
+ * Submit a device action and require a positive acknowledgement.
  * @param {string} id Device ID.
  * @param {Action} action Operator action.
  * @param {Record<string,string>} input Action-specific fields.
- * @return {Promise<void>} Resolves on acknowledgement.
+ * @return {Promise<string|undefined>} Request ID when starting a flash.
+ * @throws {Error} When the Worker omits the flash ID or the action fails.
  */
 export async function postAction(id, action, input) {
-	await request("/" + encodeURIComponent(id) + "/" + action, {
-		method: "POST",
-		headers: { "Content-Type": "application/json", "X-Mini-Action": "1" },
-		body: JSON.stringify(input),
-	});
+	const ack = await request(
+		"/" + encodeURIComponent(id) + "/" + action,
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json", "X-Mini-Action": "1" },
+			body: JSON.stringify(input),
+		},
+		isAck,
+	);
+	if (action === "flash" && !ack.flash) throw new Error(INVALID);
+	return ack.flash;
 }

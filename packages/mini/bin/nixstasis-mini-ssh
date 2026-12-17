@@ -98,6 +98,10 @@ expected=$(ssh-keygen -E sha256 -lf ./key.pub | awk '{print $2}')
   fail 'This connection belongs to a different key.'
 printf '%s %s %s\n' "$host" "$type" "$blob" > ./known_hosts
 printf 'End the lease in Mini with Stop access when finished.\n' >&2
+# Start the browser flow with an explicit root path. The SSH proxy can
+# otherwise generate a redirect URL that Access rejects. Never print a JWT.
+cloudflared access login --quiet "https://$host/" > /dev/null ||
+  fail 'Cloudflare Access sign-in failed. Stop access and request a new key.'
 ssh -F /dev/null -i ./key -o IdentitiesOnly=yes -o IdentityAgent=none \
   -o BatchMode=yes -o StrictHostKeyChecking=yes \
   -o HostKeyAlgorithms=ssh-ed25519 \

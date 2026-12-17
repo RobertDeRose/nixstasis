@@ -12,12 +12,27 @@ const hostname = "ssh-30e7c841-045f-4596-a8f4-01d2aeb30e21.example.test";
 const hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
 
 // Use the real OpenSSH key generator, but never contact a network or an agent.
-async function runHelper(t, connection, { zone = "example.test", sshStatus = 0 } = {}) {
+async function runHelper(
+	t,
+	connection,
+	{ zone = "example.test", sshStatus = 0, loginStatus = 0 } = {},
+) {
 	const dir = mkdtempSync(join(tmpdir(), "mini-helper-test-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const temp = mkdtempSync(join(dir, 'temp " %h ${HOME} '));
 	writeFileSync(join(temp, "keep"), "");
-	writeFileSync(join(dir, "cloudflared"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+	writeFileSync(
+		join(dir, "cloudflared"),
+		`#!/bin/sh
+set -eu
+test -f ./known_hosts
+printf '%s\\n' "$@" > ./login
+echo 'login invoked' >&2
+echo 'sensitive-login-output'
+exit ${loginStatus}
+`,
+		{ mode: 0o700 },
+	);
 	writeFileSync(
 		join(dir, "ssh"),
 		`#!/bin/sh
@@ -26,6 +41,8 @@ test "$3" = -i
 test "$4" = ./key
 test -s "$4"
 test -f ../keep
+test -f ./login
+cat ./login
 mkdir leftover
 printf '%s\\n' "$@"
 cat ./known_hosts
@@ -59,12 +76,14 @@ exit ${sshStatus}
 	const [code] = await end;
 	assert.deepEqual(readdirSync(temp), ["keep"]);
 	if (connection) assert.match(output.shift(), /^ssh-ed25519 [a-zA-Z0-9+/]{68}$/);
+	assert.doesNotMatch(output.join("\n") + error, /sensitive-login-output/);
 	return { code, output, error };
 }
 
 void test("technician helper pins the host, uses the isolated identity, and cleans up", async (t) => {
 	const { code, output } = await runHelper(t, (fp) => [hostname, hostKey, fp].join(" "));
 	assert.equal(code, 0);
+	assert.deepEqual(output.slice(0, 4), ["access", "login", "--quiet", "https://" + hostname + "/"]);
 	assert.equal(output.at(-1), hostname + " " + hostKey);
 	assert.equal(output.at(-2), "nixstasis-support@" + hostname);
 	for (const arg of [
@@ -79,6 +98,16 @@ void test("technician helper pins the host, uses the isolated identity, and clea
 	}
 });
 
+void test("a failed Access login cleans up without starting SSH", async (t) => {
+	const { code, output, error } = await runHelper(t, (fp) => [hostname, hostKey, fp].join(" "), {
+		loginStatus: 1,
+	});
+	assert.equal(code, 1);
+	assert.deepEqual(output, []);
+	assert.match(error, /login invoked/);
+	assert.match(error, /sign-in failed/);
+});
+
 for (const [reason, line] of [
 	["another helper", () => [hostname, hostKey, "SHA256:other"].join(" ")],
 	["another zone", (fp) => [hostname + ".other", hostKey, fp].join(" ")],
@@ -87,7 +116,8 @@ for (const [reason, line] of [
 	["invalid host key", (fp) => [hostname, "ssh-ed25519 truncated", fp].join(" ")],
 ]) {
 	void test("technician helper rejects " + reason + " before running SSH", async (t) => {
-		const { code, output } = await runHelper(t, line);
+		const { code, output, error } = await runHelper(t, line);
+		assert.doesNotMatch(error, /login invoked/);
 		assert.equal(code, 1);
 		assert.deepEqual(output, []);
 	});

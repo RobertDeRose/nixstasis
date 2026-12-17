@@ -17,6 +17,8 @@ export default defineConfig(({ mode }) => ({
 					: { name: "nixstasis-mini" },
 			),
 			ENROLL: bindings.rateLimit({ namespace: "1001", simple: { limit: 120, period: 60 } }),
+			// Map approved device UUIDs to relative web UI paths rooted at /.
+			WEB_PATHS: bindings.json<Record<string, string>>({}),
 			ACCESS_TEAM: bindings.secret(),
 			ACCESS_AUD: bindings.secret(),
 			OPERATORS: bindings.secret(),

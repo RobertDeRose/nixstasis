@@ -14,6 +14,7 @@ import {
 	identifying,
 	audience,
 } from "./fixtures.ts";
+import { accessReady } from "../src/access.ts";
 import { sweep } from "../src/leases.ts";
 import { provision, retire } from "../src/broker.ts";
 
@@ -58,6 +59,57 @@ it("reserves a single lease and shows the URL only to its owner after the matchi
 		"stopped",
 		"closed",
 	]);
+});
+
+it("waits for the exact web path and retries Access until ready without disclosing early", async () => {
+	const { id, path, beat } = await enroll();
+	config.WEB_PATHS = { [id]: "/cockpit/device-configuration" };
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	const lease = (await devices(support))[0].session?.id;
+	const report = { ...present, remote_access_lease_id: lease, connection_status: { active: true } };
+	expect(accessReady).not.toHaveBeenCalled();
+	vi.mocked(accessReady).mockResolvedValueOnce(false);
+	expect((await call(beat, report, runtime)).status).toBe(200);
+	expect((await devices(support))[0].session).toMatchObject({ state: "checking", url: null });
+	expect((await devices(admin))[0].session).toMatchObject({ state: "busy", url: null });
+	await call(beat, report, runtime);
+	const url = "https://web-" + lease + ".example.com/cockpit/device-configuration";
+	expect((await devices(support))[0].session).toMatchObject({ state: "ready", url });
+	await call(beat, report, runtime);
+	expect(accessReady).toHaveBeenCalledTimes(2);
+	expect(vi.mocked(accessReady).mock.calls[1][2]).toBe("/cockpit/device-configuration");
+	config.WEB_PATHS = {};
+	expect((await devices(support))[0].session?.url).toBeNull();
+	await call(beat, report, runtime);
+	expect((await devices(support))[0].session?.url).toBe("https://web-" + lease + ".example.com/");
+});
+
+it("blocks invalid launch paths before provisioning", async () => {
+	const { id, path } = await enroll();
+	config.WEB_PATHS = { [id]: "//external.example" };
+	expect((await call(path + "/open", {}, support)).status).toBe(503);
+	expect(provision).not.toHaveBeenCalled();
+});
+
+it("does not confirm a lease withdrawn during a login check", async () => {
+	const { path, beat } = await enroll();
+	await call(path + "/open", {}, support);
+	const lease = (await devices(support))[0].session?.id;
+	vi.mocked(accessReady).mockImplementationOnce(async () => {
+		await config.DB.prepare("UPDATE leases SET phase='closing'").run();
+		return true;
+	});
+	await call(
+		beat,
+		{ ...present, remote_access_lease_id: lease, connection_status: { active: true } },
+		runtime,
+	);
+	expect((await devices(support))[0].session).toMatchObject({ state: "closing", url: null });
+	expect(
+		await config.DB.prepare(
+			"SELECT json_extract(resources,'$.access_path') AS path FROM leases",
+		).first("path"),
+	).toBeNull();
 });
 
 it("withdraws expired access before retrying incomplete cleanup", async () => {

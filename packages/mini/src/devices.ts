@@ -82,10 +82,11 @@ export async function register(req: Request, env: Env) {
  * Updates the authenticated device report and returns any still-authorized work.
  *
  * @param id Device whose capabilities and readiness are refreshed.
+ * @param ctx Extends the Worker lifetime for a pending Access check.
  * @return Device response containing only currently approved grants.
  * @throws Problem if the bearer credential does not belong to an approved device.
  */
-export async function heartbeat(req: Request, env: Env, id: string) {
+export async function heartbeat(req: Request, env: Env, id: string, ctx: ExecutionContext) {
 	const token = await credentialHash(req);
 	const data = await body(req);
 	const features = Array.isArray(data.capabilities) ? data.capabilities : [];
@@ -127,7 +128,7 @@ export async function heartbeat(req: Request, env: Env, id: string) {
 		)
 		.first<{ scope: string }>();
 	check(device, 403, "Device is not approved");
-	const grant = await grantFor(env, id, device.scope);
+	const grant = await grantFor(env, id, device.scope, ctx);
 	const action = identify ? await lightGrant(env, device.scope, id, data.identify) : {};
 	return json({ commands: [], ...grant, ...action });
 }
@@ -211,7 +212,8 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 	const { results } =
 		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.identify,d.label,d.host,d.network,d.ssh_host,d.ssh_pin,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
-    l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key
+    l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,
+    json_extract(l.resources,'$.access_path') AS access_path
     FROM devices d LEFT JOIN leases l ON l.device_id=d.id
     WHERE (d.status='pending' AND ?=1) OR (d.status='approved' AND d.scope=?)
     ORDER BY pressed_at DESC,(l.id IS NOT NULL) DESC, (d.last_seen>=?) DESC,
@@ -259,7 +261,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 								}
 							: null,
 					failed: !!d.fault,
-					session: await leaseView(d, user, now),
+					session: await leaseView(d, user, now, env.WEB_PATHS),
 				};
 			}),
 		),

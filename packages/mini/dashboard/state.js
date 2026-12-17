@@ -352,6 +352,7 @@ export function accessStatus(d, now, action, url, fresh) {
 	if (action === "close" || s.state === "closing") return "Closing…";
 	if (s.expires <= now) return "Checking access…";
 	if (s.state === "busy") return "In use by another operator";
+	if (s.state === "checking") return "Waiting for Cloudflare Access…";
 	if (freshSession(d, now)) {
 		const end = new Date(s.expires).toLocaleTimeString();
 		if (s.kind === "ssh") return "Ready · Ends " + end;

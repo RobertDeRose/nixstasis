@@ -8,14 +8,14 @@ import { pinHost } from "./ssh.ts";
 import { open, close, sweep } from "./leases.ts";
 
 /** Separates device bearer endpoints from same-origin operator actions. */
-async function handle(req: Request, env: Env) {
+async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	const { pathname: path, origin } = new URL(req.url);
 	if (req.method === "POST") {
 		if (path === "/api/v1/devices/register") return register(req, env);
 		const press = path.match(/^\/api\/v1\/devices\/([^/]+)\/button$/);
 		if (press && uuid.test(press[1])) return button(req, env, press[1]);
 		const beat = path.match(/^\/api\/v1\/devices\/([^/]+)\/heartbeat$/);
-		if (beat && uuid.test(beat[1])) return heartbeat(req, env, beat[1]);
+		if (beat && uuid.test(beat[1])) return heartbeat(req, env, beat[1], ctx);
 	}
 	check(path.startsWith("/api/operator/"), 404, "Not found");
 	const user = await operator(req, env);
@@ -59,9 +59,9 @@ async function handle(req: Request, env: Env) {
 
 /** Mini Worker entry point for HTTP and scheduled maintenance. */
 export default {
-	async fetch(request: Request, env: Env) {
+	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
 		try {
-			return await handle(request, env);
+			return await handle(request, env, ctx);
 		} catch (error) {
 			return problem(error);
 		}

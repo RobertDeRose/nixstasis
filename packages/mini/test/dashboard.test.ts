@@ -279,6 +279,15 @@ describe("local deadlines between snapshots", () => {
 		expect(freshSession(early, 2000)).toBe(false);
 		expect(nextExpiry([early], 2000)).toBe(Infinity);
 	});
+	it("waits for Access without offering a link or preventing closure", () => {
+		const session = { ...web, state: "checking" as const };
+		const d = { ...device, session };
+		expect(accessStatus(d, 1000, undefined, undefined, true)).toBe(
+			"Waiting for Cloudflare Access…",
+		);
+		expect(readyUrl(d, 1000)).toBeUndefined();
+		expect(canClose(session)).toBe(true);
+	});
 	it("rejects unsafe or non-web destinations", () => {
 		for (const url of ["bad", "http://unit/", "https://user:secret@unit/", "javascript:alert(1)"])
 			expect(readyUrl({ ...device, session: { ...web, url } }, 1000)).toBeUndefined();

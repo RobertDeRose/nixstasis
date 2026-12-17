@@ -133,6 +133,7 @@ void test("provision checkpoints a local tunnel and exact Entra app before publi
 	});
 	assert.equal(calls.find((c) => c.path === tunnels).searchParams.get("is_deleted"), "false");
 	assert.equal(calls.find((c) => c.path === apps).searchParams.get("exact"), "true");
+	assert.equal(calls.find((c) => c.path === apps).searchParams.get("per_page"), "5");
 	assert.deepEqual(await run(), grant);
 	assert.equal(calls.filter((c) => c.method === "POST").length, 3);
 	await close();
@@ -143,7 +144,7 @@ void test("provision checkpoints a local tunnel and exact Entra app before publi
 	);
 	for (const c of calls.filter((c) => c.method !== "SAVE")) {
 		assert.equal(c.origin, "https://api.cloudflare.com");
-		assert.equal(c.redirect, "error");
+		assert.equal(c.redirect, "manual");
 		assert.equal(c.headers.Authorization, `Bearer ${env.CF_API_TOKEN}`);
 		if (c !== createTunnel) assert.ok(!JSON.stringify(c).includes(secret));
 	}
@@ -371,4 +372,12 @@ void test("rejects malformed provider identifiers before making any request", as
 		}
 	}
 	assert.equal(calls.length, 0);
+});
+
+void test("broker refuses redirects before sending credentials to another host", async (t) => {
+	const mock = fixture(t);
+	mock.intercept = () => Response.redirect("https://elsewhere.example/", 307);
+	await assert.rejects(mock.run(), { message: "Cloudflare GET failed" });
+	assert.equal(mock.calls.length, 1);
+	assert.equal(mock.calls[0].redirect, "manual");
 });

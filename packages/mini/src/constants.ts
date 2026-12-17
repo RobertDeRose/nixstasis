@@ -14,6 +14,10 @@ export const onlineWindow = 6 * minute;
 export const readyWindow = 30_000;
 /** Canonical lowercase identifier shared by Mini devices, leases and events. */
 export const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
+/** Stable Cloudflare resource name for provisioning, login checks and cleanup. */
+export function leaseName(id: string) {
+	return "nixstasis-mini-" + id;
+}
 /** Cloudflare account, zone and DNS record identifiers. */
 export const dnsId = /^[\da-f]{32}$/i;
 /** An individual Access principal without list or wildcard syntax. */

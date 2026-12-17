@@ -45,6 +45,12 @@ defmodule Mix.Tasks.E2e.ExportStaticTest do
     assert File.exists?(Path.join(pages_dir, "runs/main/abcdef1/run.json"))
     assert File.exists?(Path.join(pages_dir, "runs.json"))
 
+    run_dir = Path.join(pages_dir, "runs/main/abcdef1")
+    run = run_dir |> Path.join("run.json") |> File.read!() |> Jason.decode!()
+    [%{"Journeys" => [%{"log_payload" => path}]}] = run["reports"]
+    log = run_dir |> Path.join(path) |> File.read!() |> Jason.decode!()
+    assert [%{"metadata" => %{"note" => "café 23 °C"}}] = log["entries"]
+
     manifest = pages_dir |> Path.join("runs.json") |> File.read!() |> Jason.decode!()
     [entry] = manifest["runs"]
     assert entry["ref_name"] == "main"
@@ -351,6 +357,7 @@ defmodule Mix.Tasks.E2e.ExportStaticTest do
         "level" => "step",
         "status" => "passed",
         "action" => "register_device",
+        "note" => "café 23 °C",
         "expect" => "uuid_returned",
         "duration_ms" => 12
       })

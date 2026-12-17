@@ -64,6 +64,142 @@ defmodule NixstasisWeb.DeviceCommandControllerTest do
     assert %{"data" => %{"acknowledged_count" => 1}} = json_response(conn, 202)
   end
 
+  test "standalone payload references never imply a workbench run on either endpoint", %{
+    conn: conn,
+    device: device,
+    token: token
+  } do
+    for api <- [:runtime, :json_api], ref <- ["install-disk-v2", "install-disk-v12", Ecto.UUID.generate()] do
+      {:ok, command} = Devices.queue_command(device, %{"type" => "install_script", "payload_ref" => ref})
+      Devices.pop_pending_commands(device)
+      results = %{"results" => [%{"command_id" => command.id, "status" => "OK"}]}
+      authenticated = put_device_bearer(conn, token)
+
+      response =
+        case api do
+          :runtime ->
+            post(authenticated, ~p"/api/v1/devices/#{device.id}/command_results", results)
+
+          :json_api ->
+            authenticated
+            |> put_req_header("accept", "application/vnd.api+json")
+            |> put_req_header("content-type", "application/vnd.api+json")
+            |> post("/api/json/device_runtime/devices/#{device.id}/command_results", %{"data" => results})
+        end
+
+      assert json_response(response, 202)["data"]["acknowledged_count"] == 1
+      assert Devices.command_result_status(device.id, command.id) == :ok
+    end
+  end
+
+  test "NULs in a result cannot stall the batch or poison a policy write", %{
+    conn: conn,
+    device: device,
+    token: token,
+    command: first
+  } do
+    {:ok, assignment} = Nixstasis.CommandAllowlists.queue_revoke_all(device.id)
+    {:ok, last} = Devices.queue_command(device, %{"type" => "list_scripts"})
+    policy = Enum.find(Devices.pop_pending_commands(device), &(&1.command_payload["type"] == "apply_command_policy"))
+
+    results = [
+      %{"command_id" => first.id, "status" => "OK"},
+      %{
+        "command_id" => policy.id,
+        "status" => "FAILED",
+        "error" => "failed\0here",
+        "output" => [%{"key\0" => ["a\0b", "literal\\u0000", 1, true, nil], "key\\u0000" => "distinct"}]
+      },
+      %{"command_id" => last.id, "status" => "OK"}
+    ]
+
+    for _ <- 1..2 do
+      response =
+        post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/command_results", %{results: results})
+
+      assert json_response(response, 202)["data"]["acknowledged_count"] == 3
+    end
+
+    assert {:ok, [delivery]} = Domain.list_command_policy_delivery_results()
+    assert delivery.assignment_id == assignment.id
+    assert delivery.failure_reason == "failed�here"
+
+    assert delivery.client_payload["output"] == [
+             %{"key\\u0000" => ["a�b", "literal\\u0000", 1, true, nil], "key\\\\u0000" => "distinct"}
+           ]
+
+    saved = Nixstasis.Repo.get!(Devices.PendingCommand, policy.id)
+    assert saved.command_payload["result"] == delivery.client_payload
+    assert Devices.command_result_status(device.id, first.id) == :ok
+    assert Devices.command_result_status(device.id, last.id) == :ok
+  end
+
+  test "a failed write leaves only that command pending and the batch can be replayed", %{
+    conn: conn,
+    device: device,
+    token: token,
+    command: first
+  } do
+    {:ok, middle} = Devices.queue_command(device, %{"type" => "list_scripts"})
+    {:ok, last} = Devices.queue_command(device, %{"type" => "list_scripts"})
+    assert length(Devices.pop_pending_commands(device)) == 3
+
+    submit = fn ->
+      results = for cmd <- [first, middle, last], do: %{"command_id" => cmd.id, "status" => "OK"}
+      post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/command_results", %{"results" => results})
+    end
+
+    Nixstasis.Repo.query!("""
+    ALTER TABLE pending_commands ADD CONSTRAINT reject_middle
+    CHECK (id <> '#{middle.id}'::uuid OR status <> 'acked')
+    """)
+
+    assert json_response(submit.(), 503)["error"]["code"] == "acknowledgement_failed"
+    assert Devices.command_result_status(device.id, first.id) == :ok
+    assert Devices.command_result_status(device.id, middle.id) == :pending
+    assert Devices.command_result_status(device.id, last.id) == :ok
+
+    Nixstasis.Repo.query!("ALTER TABLE pending_commands DROP CONSTRAINT reject_middle")
+    assert json_response(submit.(), 202)["data"]["acknowledged_count"] == 3
+    assert Devices.command_result_status(device.id, middle.id) == :ok
+  end
+
+  test "final write failure rolls back policy changes and retries publish once per command", %{
+    conn: conn,
+    device: device,
+    token: token
+  } do
+    {:ok, assignment} = Nixstasis.CommandAllowlists.queue_revoke_all(device.id)
+
+    [command] =
+      Devices.pop_pending_commands(device) |> Enum.filter(&(&1.command_payload["type"] == "apply_command_policy"))
+
+    Phoenix.PubSub.subscribe(Nixstasis.PubSub, "command_policy_audit")
+
+    submit = fn id ->
+      post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/command_results", %{
+        "results" => [%{"command_id" => id, "status" => "OK"}]
+      })
+    end
+
+    Nixstasis.Repo.query!("ALTER TABLE pending_commands ADD CONSTRAINT reject_ack CHECK (status <> 'acked') NOT VALID")
+    assert json_response(submit.(command.id), 503)["error"]["code"] == "acknowledgement_failed"
+    assert {:ok, %{status: :queued}} = Domain.get_command_policy_assignment(assignment.id)
+    assert {:ok, []} = Domain.list_command_policy_delivery_results()
+    assert Devices.command_result_status(device.id, command.id) == :pending
+    refute_received {:command_policy_audit, _}
+
+    Nixstasis.Repo.query!("ALTER TABLE pending_commands DROP CONSTRAINT reject_ack")
+    for _ <- 1..2, do: assert(json_response(submit.(command.id), 202)["data"]["acknowledged_count"] == 1)
+    assert_receive {:command_policy_audit, %{action: :assignment_acknowledged}}
+    refute_received {:command_policy_audit, %{action: :assignment_acknowledged}}
+    assert {:ok, [_]} = Domain.list_command_policy_delivery_results()
+
+    {:ok, retried} = Nixstasis.CommandAllowlists.retry_assignment(device.id, assignment.id)
+    assert json_response(submit.(retried.id), 202)["data"]["acknowledged_count"] == 1
+    assert {:ok, [_, _]} = Domain.list_command_policy_delivery_results()
+  end
+
   test "POST /api/v1/devices/:device_id/command_results completes script test runs", %{
     conn: conn,
     device: device,
@@ -127,7 +263,7 @@ defmodule NixstasisWeb.DeviceCommandControllerTest do
         resolved_policy: %{"commands" => %{"df" => "/usr/bin/df"}}
       })
 
-    {:ok, command} = Devices.queue_command_policy_assignment(assignment)
+    {:ok, command} = Nixstasis.CommandAllowlists.retry_assignment(assignment.device_id, assignment.id)
 
     payload = %{
       "results" => [
@@ -163,7 +299,7 @@ defmodule NixstasisWeb.DeviceCommandControllerTest do
         resolved_policy: %{"commands" => %{"df" => "/usr/bin/df"}}
       })
 
-    {:ok, command} = Devices.queue_command_policy_assignment(assignment)
+    {:ok, command} = Nixstasis.CommandAllowlists.retry_assignment(assignment.device_id, assignment.id)
 
     payload = %{
       "results" => [
@@ -197,7 +333,7 @@ defmodule NixstasisWeb.DeviceCommandControllerTest do
         resolved_policy: %{"commands" => %{"df" => "/usr/bin/df"}}
       })
 
-    {:ok, command} = Devices.queue_command_policy_assignment(assignment)
+    {:ok, command} = Nixstasis.CommandAllowlists.retry_assignment(assignment.device_id, assignment.id)
 
     payload = %{
       "results" => [

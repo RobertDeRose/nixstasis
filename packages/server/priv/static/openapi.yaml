@@ -8155,6 +8155,12 @@ paths:
                           x-struct:
                           x-validate:
                         - type: 'null'
+                    pause_commands:
+                      anyOf:
+                        - type: boolean
+                          x-struct:
+                          x-validate:
+                        - type: 'null'
                     ssh_host_key:
                       anyOf:
                         - type: string

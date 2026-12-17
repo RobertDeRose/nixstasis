@@ -50,7 +50,19 @@ require_literal "$POSTINSTALL" 'usermod --lock nixstasis-ssh-authority'
 require_literal "$POSTINSTALL" 'usermod --append --groups nixstasis-ssh nixstasis'
 require_literal "$POSTINSTALL" 'install -d -m 0750 -o nixstasis -g nixstasis-ssh /run/nixstasis'
 require_literal "$POSTINSTALL" 'install -d -m 0750 -o nixstasis -g nixstasis /var/lib/nixstasis/scripts'
-require_literal "$POSTINSTALL" 'dir: "/usr/libexec/nixstasis/scripts"$#  dir: "/var/lib/nixstasis/scripts"'
+require_literal "$POSTINSTALL" 'if [ ! -e /etc/nixstasis/config.yaml ]; then'
+require_literal "$POSTINSTALL" 'systemctl "${action[@]}" nixstasis-registration.service'
+require_literal "$POSTINSTALL" 'systemctl "${action[@]}" nixstasis-poll.path'
+if grep -q 'sed -i' "$POSTINSTALL"; then
+  fail "postinstall must preserve existing configuration"
+fi
+
+for pin in FRP_VERSION FRP_LINUX_AMD64_SHA256 FRP_LINUX_ARM64_SHA256; do
+  value=$(grep "^$pin=" "$ROOT_DIR/prod.env") || fail "missing $pin"
+  for env in dev.env .env.example; do
+    grep -Fxq "$value" "$ROOT_DIR/deploy/compose/$env" || fail "$env differs from prod.env for $pin"
+  done
+done
 require_literal "$POSTINSTALL" 'chown root:root /usr/libexec/nixstasis/ssh-authorized-keys'
 require_literal "$POSTINSTALL" 'chmod 0644 /etc/ssh/sshd_config.d/nixstasis-support.conf'
 require_literal "$POSTINSTALL" '"$sshd_bin" -t'

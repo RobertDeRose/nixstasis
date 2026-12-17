@@ -22,6 +22,44 @@ defmodule NixstasisWeb.OpenAPIContractTest do
     assert Map.has_key?(operation["responses"], "401")
   end
 
+  test "device registration requires a product schema and a proof or committed replacement" do
+    spec =
+      YamlElixir.read_from_file!(Path.expand("../../../../website/docs/reference/openapi/device-api.yaml", __DIR__))
+
+    paths = spec["paths"]
+    body = get_in(paths, ["/api/v1/devices/register", "post", "requestBody", "content", "application/json", "schema"])
+    schema = JsonXema.new(body)
+
+    initial = %{
+      "mac_address" => "00:11:22:33:44:55",
+      "schema_definition" => %{"product" => "fixture"},
+      "registration_token" => String.duplicate("p", 43)
+    }
+
+    exchange = Map.put(initial, "replacement_token", String.duplicate("r", 43))
+    recovery = Map.delete(exchange, "registration_token")
+
+    for request <- [initial, exchange, recovery] do
+      assert :ok = JsonXema.validate(schema, request)
+    end
+
+    assert {:error, _} = JsonXema.validate(schema, Map.delete(initial, "registration_token"))
+    legacy = initial |> Map.delete("schema_definition") |> Map.put("schema", initial["schema_definition"])
+    assert {:error, _} = JsonXema.validate(schema, legacy)
+  end
+
+  test "delivery responses describe each polling outcome" do
+    spec =
+      YamlElixir.read_from_file!(Path.expand("../../../../website/docs/reference/openapi/device-api.yaml", __DIR__))
+
+    responses = get_in(spec, ["paths", "/api/v1/provisioning/deliveries/{id}", "get", "responses"])
+
+    for status <- ~w(200 202 422 503) do
+      assert get_in(responses, [status, "content", "application/json", "schema", "$ref"]) ==
+               "#/components/schemas/DeliveryResponse"
+    end
+  end
+
   test "generated OpenAPI includes builder contract action routes" do
     openapi = File.read!(@openapi_path)
 

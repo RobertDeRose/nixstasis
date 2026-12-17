@@ -1,29 +1,29 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/commandpolicy"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/commands"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
+	"github.com/RobertDeRose/nixstasis/packages/client/scripts/mock_api/api"
 )
-
-type fakeCommandHandler struct {
-	called   bool
-	commands []transport.CommandRequest
-	results  []transport.CommandResult
-}
 
 // defaultRemoteAccessProfile is the profile reference the server sends with every remote access token.
 func defaultRemoteAccessProfile() *config.RouteProfileSelection {
@@ -36,7 +36,7 @@ func TestPollOnceRejectsTokenWithoutProfile(t *testing.T) {
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
 	runtimeCfg := script.RuntimeConfig{}
 
-	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, manager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), &remoteAccessPollState{}); err != nil {
+	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, manager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), &pollState{}); err != nil {
 		t.Fatal(err)
 	}
 	if manager.startCalls != 0 {
@@ -87,23 +87,6 @@ func TestInitialCommandPolicyUsesPersistedServerPolicyBeforeLocalConfig(t *testi
 	}
 }
 
-func (f *fakeCommandHandler) ExecuteBatch(_ context.Context, commands []transport.CommandRequest) []transport.CommandResult {
-	f.called = true
-	f.commands = commands
-	return f.results
-}
-
-type fakeCommandClient struct {
-	called  bool
-	results []transport.CommandResult
-}
-
-type fakePayloadFetcher struct {
-	delay       time.Duration
-	inFlight    atomic.Int64
-	maxInFlight atomic.Int64
-}
-
 type fakePollClient struct {
 	response  *transport.PollResponse
 	inventory *transport.CommandInventoryEvidence
@@ -119,38 +102,9 @@ type fakeFRPController struct {
 	errors         []string
 }
 
-func (f *fakeCommandClient) SendCommandResults(_ context.Context, _ string, results []transport.CommandResult) error {
-	f.called = true
-	f.results = results
-	return nil
-}
-
-func (f *fakePayloadFetcher) FetchCommandPayload(ctx context.Context, _ string, ref string) (*transport.CommandPayload, error) {
-	current := f.inFlight.Add(1)
-	defer f.inFlight.Add(-1)
-	for {
-		maxInFlight := f.maxInFlight.Load()
-		if current <= maxInFlight || f.maxInFlight.CompareAndSwap(maxInFlight, current) {
-			break
-		}
-	}
-
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(f.delay):
-		return &transport.CommandPayload{Data: ref}, nil
-	}
-}
-
-func (f *fakePollClient) Poll(_ context.Context, _ string, payload telemetry.Payload, _ frp.ConnectionStatus) (*transport.PollResponse, error) {
-	f.payload = payload
-	return f.response, nil
-}
-
-func (f *fakePollClient) PollWithInventory(_ context.Context, _ string, payload telemetry.Payload, _ frp.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error) {
-	f.payload = payload
-	f.inventory = inventory
+func (f *fakePollClient) Poll(_ context.Context, _ string, req transport.PollRequest) (*transport.PollResponse, error) {
+	f.payload = req.Telemetry
+	f.inventory = req.CommandInventory
 	return f.response, nil
 }
 
@@ -180,29 +134,6 @@ func (f *fakeFRPController) GetStatus() frp.ConnectionStatus {
 
 func (f *fakeFRPController) SetError(message string) {
 	f.errors = append(f.errors, message)
-}
-
-func TestGivenCommands_WhenHandleCommandResponses_ThenResultsSent(t *testing.T) {
-	handler := &fakeCommandHandler{
-		results: []transport.CommandResult{
-			{CommandID: "cmd-1", Status: transport.CommandStatusOK},
-		},
-	}
-	client := &fakeCommandClient{}
-	commands := []transport.CommandRequest{{CommandID: "cmd-1", Type: "list_scripts"}}
-
-	if err := handleCommandResponses(context.Background(), client, nil, handler, "device-1", commands); err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
-	if !handler.called {
-		t.Fatalf("expected handler to be called")
-	}
-	if !client.called {
-		t.Fatalf("expected client to be called")
-	}
-	if len(client.results) != 1 || client.results[0].CommandID != "cmd-1" {
-		t.Fatalf("unexpected results: %+v", client.results)
-	}
 }
 
 func TestRuntimeFRPConfigDerivesDeviceIdentityAndPreservesOtherConfiguredValues(t *testing.T) {
@@ -263,7 +194,7 @@ func TestPollOnceStartsFRPWithSelectedRouteProfile(t *testing.T) {
 			},
 		},
 	}
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 
 	if err := pollOnce(context.Background(), cfg, client, &script.RuntimeConfig{}, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
@@ -291,7 +222,7 @@ func TestPollOnceRestartsFRPWhenSelectedRouteProfileChanges(t *testing.T) {
 	}}
 	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{ServerAddr: "frps.example"}}
-	state := &remoteAccessPollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "bootstrap:1"}
+	state := &pollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "bootstrap:1"}
 
 	if err := pollOnce(context.Background(), cfg, client, &script.RuntimeConfig{}, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
@@ -313,7 +244,7 @@ func TestPollOnceFailsClosedForUnknownRouteProfile(t *testing.T) {
 	}}
 	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{ServerAddr: "frps.example"}}
-	state := &remoteAccessPollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "default:1"}
+	state := &pollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "default:1"}
 
 	if err := pollOnce(context.Background(), cfg, client, &script.RuntimeConfig{}, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
@@ -340,7 +271,7 @@ func TestPollOnceStoresProbeAndReportsBoundedInventoryOnNextHeartbeat(t *testing
 	frpManager := &fakeFRPController{}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
 	runtimeCfg := script.RuntimeConfig{ExecCommandAllowlist: map[string]string{"local": "/bin/true"}}
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("first pollOnce() error = %v", err)
@@ -373,7 +304,7 @@ func TestPollOnceClearsFRPErrorAfterRemoteAccessWithdrawal(t *testing.T) {
 	}}
 	frpManager := &fakeFRPController{}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 
 	if err := pollOnce(context.Background(), cfg, client, &script.RuntimeConfig{}, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() rejected-profile error = %v", err)
@@ -399,7 +330,7 @@ func TestPollOnceStartsFRPWithRemoteAccessToken(t *testing.T) {
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token", ServerAddr: "frps.example"}}
 	runtimeCfg := script.RuntimeConfig{}
 
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
 	}
@@ -430,7 +361,7 @@ func TestPollOnceStopsFRPWhenRemoteAccessTokenAbsent(t *testing.T) {
 
 	runtimeCfg := script.RuntimeConfig{}
 
-	state := &remoteAccessPollState{tokenHash: tokenHash("previous-token"), profileKey: "default:1"}
+	state := &pollState{tokenHash: tokenHash("previous-token"), profileKey: "default:1"}
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
 	}
@@ -455,7 +386,7 @@ func TestPollOnceDoesNothingWhenTokenAbsentAndFRPInactive(t *testing.T) {
 
 	runtimeCfg := script.RuntimeConfig{}
 
-	state := &remoteAccessPollState{tokenHash: tokenHash("previous-token")}
+	state := &pollState{tokenHash: tokenHash("previous-token")}
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
 	}
@@ -477,7 +408,7 @@ func TestPollOnceKeepsActiveFRPWhenTokenPresent(t *testing.T) {
 
 	runtimeCfg := script.RuntimeConfig{}
 
-	state := &remoteAccessPollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "default:1"}
+	state := &pollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "default:1"}
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
 	}
@@ -495,7 +426,7 @@ func TestPollOnceKeepsActiveFRPWhenShortLivedCredentialChanges(t *testing.T) {
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token"}}
 
 	runtimeCfg := script.RuntimeConfig{}
-	state := &remoteAccessPollState{tokenHash: tokenHash("old-token"), profileKey: "default:1"}
+	state := &pollState{tokenHash: tokenHash("old-token"), profileKey: "default:1"}
 
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
@@ -512,7 +443,7 @@ func TestPollOnceRestartsOnLeaseChangeEvenWithSameProfileAndLaterExpiry(t *testi
 	manager := &fakeFRPController{}
 	client := &fakePollClient{}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 	runtimeCfg := script.RuntimeConfig{}
 	for index, lease := range []string{"lease-a", "lease-b", "lease-b"} {
 		response := &transport.PollResponse{}
@@ -549,7 +480,7 @@ func TestPollOnceRefreshesCredentialBeforeExpiryWithoutHeartbeatChurn(t *testing
 			client := &fakePollClient{response: &transport.PollResponse{RemoteAccessProfile: defaultRemoteAccessProfile(), RemoteAccessToken: "new-token", RemoteAccessExpiresAtMS: test.newExpiry}}
 			manager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
 			cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
-			state := &remoteAccessPollState{tokenHash: tokenHash("old-token"), profileKey: "default:1", expiresAtMS: test.storedExpiry}
+			state := &pollState{tokenHash: tokenHash("old-token"), profileKey: "default:1", expiresAtMS: test.storedExpiry}
 			runtimeCfg := script.RuntimeConfig{}
 			if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, manager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 				t.Fatal(err)
@@ -572,7 +503,7 @@ func TestPollOnceRestartsActiveFRPWhenTokenStateUnknown(t *testing.T) {
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token"}}
 
 	runtimeCfg := script.RuntimeConfig{}
-	state := &remoteAccessPollState{}
+	state := &pollState{}
 
 	if err := pollOnce(context.Background(), cfg, client, &runtimeCfg, frpManager, &fakeCommandHandler{}, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
 		t.Fatalf("pollOnce() error = %v", err)
@@ -605,57 +536,132 @@ func TestRuntimeFRPConfigFallsBackToGeneratedDeviceIDNameOnly(t *testing.T) {
 	if got.AuthToken != "" {
 		t.Fatalf("runtimeFRPConfig() should not default auth token, got %q", got.AuthToken)
 	}
-	// ServerAddr is not defaulted here; Viper provides that default at config
-	// load time. runtimeFRPConfig only derives Name from MAC.
+	// Viper supplies the server address at config load time.
 	if got.ServerAddr != "" {
 		t.Fatalf("runtimeFRPConfig() should not default server addr, got %q", got.ServerAddr)
 	}
 }
 
-func TestGivenDeferredRunScriptCommand_WhenHandleCommandResponses_ThenHydratesBeforeExecution(t *testing.T) {
-	handler := &fakeCommandHandler{
-		results: []transport.CommandResult{{CommandID: "cmd-script", Status: transport.CommandStatusOK}},
+func TestMockHeartbeatPreservesOverflowInOrder(t *testing.T) {
+	server := httptest.NewServer(api.NewHandler(api.Config{}))
+	defer server.Close()
+	client, err := transport.NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
+	if err != nil {
+		t.Fatal(err)
 	}
-	client := &fakeCommandClient{}
-	fetcher := &fakePayloadFetcher{}
-	commands := []transport.CommandRequest{{
-		CommandID:  "cmd-script",
-		Type:       "run_script",
-		PayloadRef: "script-payload",
-	}}
-
-	if err := handleCommandResponses(context.Background(), client, fetcher, handler, "device-1", commands); err != nil {
-		t.Fatalf("expected deferred run_script handling to succeed, got %v", err)
+	for i := range commands.MaxCommandsPerPoll + 1 {
+		queueMockCommand(t, server, fmt.Sprint(i))
 	}
-	if len(handler.commands) != 1 {
-		t.Fatalf("expected one hydrated command, got %+v", handler.commands)
-	}
-	if handler.commands[0].PayloadRef != "script-payload" {
-		t.Fatalf("payload ref = %q", handler.commands[0].PayloadRef)
-	}
-	if handler.commands[0].Payload == nil || handler.commands[0].Payload.Data != "script-payload" {
-		t.Fatalf("expected hydrated payload, got %+v", handler.commands[0].Payload)
+	next := 0
+	for _, step := range []struct {
+		pause bool
+		want  int
+	}{{true, 0}, {false, commands.MaxCommandsPerPoll}, {false, 1}, {false, 0}} {
+		response, err := client.Poll(t.Context(), "device-1", transport.PollRequest{PauseCommands: step.pause})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(response.Commands) != step.want {
+			t.Fatalf("got %d commands, want %d", len(response.Commands), step.want)
+		}
+		for _, cmd := range response.Commands {
+			if cmd.CommandID != fmt.Sprint(next) {
+				t.Fatalf("got command %s, want %d", cmd.CommandID, next)
+			}
+			next++
+		}
 	}
 }
 
-func TestHydrateCommandPayloadsUsesBoundedParallelism(t *testing.T) {
-	fetcher := &fakePayloadFetcher{delay: 20 * time.Millisecond}
-	cmds := make([]transport.CommandRequest, 12)
-	for i := range cmds {
-		cmds[i] = transport.CommandRequest{
-			CommandID:  fmt.Sprintf("cmd-%d", i),
-			PayloadRef: fmt.Sprintf("payload-%d", i),
+func queueMockCommand(t *testing.T, server *httptest.Server, id string) {
+	t.Helper()
+	body, err := json.Marshal(transport.CommandRequest{CommandID: id, Type: "list_scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/v1/devices/device-1/commands", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("queue command: HTTP %d", resp.StatusCode)
+	}
+}
+
+func TestPollPausesNewCommandsUntilResultsAreAccepted(t *testing.T) {
+	t.Run("503", func(t *testing.T) { testPollRetry(t, false) })
+	t.Run("connection lost", func(t *testing.T) { testPollRetry(t, true) })
+}
+
+func testPollRetry(t *testing.T, disconnect bool) {
+	var mu sync.Mutex
+	var posts [][]transport.CommandResult
+	server := httptest.NewServer(api.NewHandler(api.Config{
+		ResultStatus: func(id string, results []transport.CommandResult) int {
+			if id != "device-1" {
+				t.Errorf("unexpected device %s", id)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			posts = append(posts, results)
+			if disconnect && len(posts) == 1 {
+				panic(http.ErrAbortHandler)
+			}
+			if len(posts) <= 2 {
+				return http.StatusServiceUnavailable
+			}
+			return http.StatusAccepted
+		},
+	}))
+	defer server.Close()
+	queueMockCommand(t, server, "c1")
+
+	client, err := transport.NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetAPIKey("runtime-token")
+	state := &pollState{}
+	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
+	handler := &fakeCommandHandler{}
+	poll := func() {
+		t.Helper()
+		if err := pollOnce(t.Context(), cfg, client, &script.RuntimeConfig{}, &fakeFRPController{}, handler, "device-1", "02:00:00:00:00:01", time.Now(), state); err != nil {
+			t.Fatal(err)
 		}
 	}
 
-	ready, failures := hydrateCommandPayloads(context.Background(), fetcher, "device-1", cmds)
-	if len(failures) != 0 {
-		t.Fatalf("expected no failures, got %+v", failures)
+	poll()
+	queueMockCommand(t, server, "c2")
+	poll()
+	poll()
+	if handler.calls != 1 {
+		t.Fatalf("executions before recovery = %d, want 1", handler.calls)
 	}
-	if len(ready) != len(cmds) {
-		t.Fatalf("expected %d ready commands, got %d", len(cmds), len(ready))
+	poll()
+	poll()
+	mu.Lock()
+	defer mu.Unlock()
+	first := []transport.CommandResult{{CommandID: "c1", Status: transport.CommandStatusOK, Output: "run 1"}}
+	second := []transport.CommandResult{{CommandID: "c2", Status: transport.CommandStatusOK, Output: "run 2"}}
+	if handler.calls != 2 || !reflect.DeepEqual(posts, [][]transport.CommandResult{first, first, first, second}) {
+		t.Fatalf("executions = %d, posts = %+v", handler.calls, posts)
 	}
-	if got := fetcher.maxInFlight.Load(); got < 2 || got > 8 {
-		t.Fatalf("expected bounded parallel fetches between 2 and 8, got %d", got)
+}
+
+type fakeCommandHandler struct{ calls int }
+
+func (f *fakeCommandHandler) ExecuteBatch(_ context.Context, cmds []transport.CommandRequest) []transport.CommandResult {
+	f.calls++
+	results := make([]transport.CommandResult, 0, len(cmds))
+	for _, cmd := range cmds {
+		results = append(results, transport.CommandResult{CommandID: cmd.CommandID, Status: transport.CommandStatusOK, Output: fmt.Sprintf("run %d", f.calls)})
 	}
+	return results
 }

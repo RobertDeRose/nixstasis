@@ -222,16 +222,10 @@ structured audit logs and existing application observability.
 
 ## Documentation Impact
 
-| Documentation concern      | Exact page                                               | Create or update | Planned change                                                        | Owning Beads task               |
-|----------------------------|----------------------------------------------------------|------------------|-----------------------------------------------------------------------|---------------------------------|
-| Introduction               | `website/docs/README.md`                                 | Update           | Mention manual fleet organization in the operator capability summary  | `nixstasis-vpu.7.8`             |
-| Architecture               | `website/docs/architecture.md`                           | Update           | Record group ownership, scope, and preserved device invariants        | `nixstasis-vpu.7.8`             |
-| Usage / Operations         | `website/docs/operations/device-groups.md`               | Create           | Explain lifecycle, memberships, filters, scoped counts, and conflicts | `nixstasis-vpu.7.8`             |
-| Module reference           | `website/docs/modules/server-devices.md`                 | Update           | Document resource, context, permission, and audit interfaces          | `nixstasis-vpu.7.8`             |
-| Development                | Not applicable                                           | —                | Existing server development guidance remains sufficient               | —                               |
-| Reference                  | Not applicable                                           | —                | No public API or configuration contract is added                      | —                               |
-| Navigation                 | `website/docs/SUMMARY.md`                                | Update           | Register design now; add operations page and delivered record later   | `nixstasis-vpu.1`, `.7.8`, `.8` |
-| Implemented Feature Record | `website/docs/features/dashboard-device-groups/index.md` | Create close-out | Preserve delivery and audit history and add to Implemented Features   | `nixstasis-vpu.8`               |
+- `website/docs/README.mdx` introduces manual fleet organization.
+- `website/docs/architecture.md` and `website/docs/modules/server-devices.md` explain membership and ownership.
+- `website/docs/operations/device-groups.md` covers selection, filtering and membership changes.
+- `website/docs/features/dashboard-device-groups/index.md` describes the delivered behavior.
 
 ## Validation Strategy
 
@@ -243,43 +237,14 @@ structured audit logs and existing application observability.
 - `mix format --check-formatted`
 - `mix credo --strict`
 - `mix precommit`
-- `mdbook build docs`
-- `mdbook build docs`
+- `mise run docs:build`
+- `mise run docs:build`
 - `mise run check`
 - For every implementation child, run its focused checks while editing. Once fixes stabilize, invoke the repository-wide
   suite once immediately before that child's commit.
 - Manual responsive checks for group management, group chips or summaries, filter preservation, empty states, conflict
   feedback, and keyboard operation.
 - Permission checks using unscoped manager, scoped manager, scoped viewer, empty scope, and denied sessions.
-
-## Implementation Decomposition
-
-- `nixstasis-vpu.7.1` (DGD-001) owned resource/database lifecycle actions, invariants, relationships, named migration,
-  and focused resource tests. Validation: focused tests, codegen check, formatter, and Credo. Commit: persistence only.
-- `nixstasis-vpu.7.2` (DGD-002) owned scoped query/filter APIs, trusted authorization construction, and authorized
-  `Nixstasis.Devices` orchestration for metadata create, update, archive, restore, and permanent delete. Validation:
-  focused group, Devices, and Permissions tests, formatter, and Credo. Commit: reads, authorization, and metadata context
-  orchestration only.
-- `nixstasis-vpu.7.3` (DGD-003) owned transactional, idempotent membership mutation orchestration and failure semantics.
-  Validation: focused group and Devices tests, formatter, and Credo. Commit: membership mutations only.
-- `nixstasis-vpu.7.4` (DGD-004) owned post-transaction audit emission and payload-free UI invalidation. Validation:
-  focused audit, context, and refresh tests, formatter, and Credo. Commit: audit and refresh integration only.
-- `nixstasis-vpu.7.5` (DGD-005) owned behavior-first LiveView tests and group metadata lifecycle UI states. Validation:
-  focused DeviceLive tests, formatter, Credo, and keyboard checks. Commit: metadata management UI only.
-- `nixstasis-vpu.7.6` (DGD-006) owned behavior-first LiveView tests and selected-device membership workflows. Validation:
-  focused DeviceLive tests, formatter, Credo, and permission-state checks. Commit: membership UI only.
-- `nixstasis-vpu.7.7` (DGD-007) owned behavior-first route/filter tests and responsive membership summaries. Validation:
-  focused DeviceLive and Devices tests, formatter, Credo, and browser checks. Commit: route and presentation only.
-- `nixstasis-vpu.7.8` (DGD-008) owned `website/docs/README.md`, `website/docs/architecture.md`, the new
-  `website/docs/operations/device-groups.md`, `website/docs/modules/server-devices.md`, and operations navigation. Validation:
-  strict docs checks, mdBook build, and changed-file Markdown checks. Commit: reader-facing documentation only.
-
-## Dependencies and Parallelism
-
-The implementation chain is DGD-001 through DGD-008 in order. Persistence precedes scoped reads; scoped reads precede
-membership writes; mutation contracts precede audit and refresh integration; metadata UI precedes membership UI; route
-filtering and responsive summaries follow both UI workflows; documentation follows stable behavior. Serial execution
-avoids conflicts in the shared context and Devices LiveView. Every task also depends on lifecycle `spec-reconcile`.
 
 ## Rollout and Migration
 
@@ -314,45 +279,3 @@ None blocking implementation.
 
 Dynamic groups, nested groups, per-group RBAC, public API exposure, and durable database-backed audit history remain out
 of scope. Revisit them only through a separately designed feature.
-
-## Planning Record
-
-### Questions Asked and Answers
-
-- Removal lifecycle: archive by default, with explicit permanent deletion for empty archived groups.
-- Scoped visibility: show a group only when it has at least one viewable device; counts include only viewable devices.
-- Name uniqueness: case-insensitive uniqueness across active and archived groups.
-- Scoped metadata management: only unscoped device managers control group metadata; scoped managers may mutate
-  authorized memberships.
-
-### Assumptions
-
-- Existing `operator_context` subject identifies the actor; local development uses an explicit local actor marker.
-- The existing Logger and PubSub audit pattern satisfies the first increment's traceability requirement.
-- Group metadata is global server state rather than account-scoped state because no account tenancy boundary exists.
-
-### Design Changes During Planning
-
-The migrated roadmap's ambiguous archive/delete wording was resolved into a reversible archive lifecycle and a narrow
-permanent-delete rule. Scoped visibility, count semantics, global name uniqueness, and scoped-manager capabilities were
-made explicit before task creation.
-
-Independent architecture, simplicity, documentation, and execution reviews then clarified context-owned authorization,
-trusted actor propagation, separate audit and refresh events, rollback safety, idempotent membership semantics,
-standalone operator documentation, and eight bounded implementation slices.
-
-### Source Material
-
-- `website/docs/planned-features.md`, Dashboard device groups section
-- `website/docs/architecture.md`
-- `website/docs/modules/server-devices.md`
-- `website/docs/features/device-detail-page/index.md`
-- `website/docs/features/dashboard-home/index.md`
-- `packages/server/lib/nixstasis/devices.ex`
-- `packages/server/lib/nixstasis/devices/device.ex`
-- `packages/server/lib/nixstasis/domain.ex`
-- `packages/server/lib/nixstasis_web/live/device_live/index.ex`
-- `packages/server/lib/nixstasis_web/live/device_live/index.html.heex`
-- `packages/server/lib/nixstasis_web/operator_context.ex`
-- `packages/server/lib/nixstasis_web/permissions.ex`
-- Existing server device, permission, and LiveView tests

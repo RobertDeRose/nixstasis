@@ -1,7 +1,8 @@
-// Package logging configures the global slog logger.
+// Package logging creates structured loggers for the client and its tools.
 package logging
 
 import (
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -9,20 +10,16 @@ import (
 
 // Setup configures the default logger with the specified level and format.
 func Setup(level, format string) {
-	var handler slog.Handler
-	opts := &slog.HandlerOptions{
-		Level: parseLevel(level),
-	}
+	slog.SetDefault(New(os.Stdout, level, format))
+}
 
-	switch strings.ToLower(format) {
-	case "json":
-		handler = slog.NewJSONHandler(os.Stdout, opts)
-	default:
-		handler = slog.NewTextHandler(os.Stdout, opts)
+// New creates a logger for out without changing the process default.
+func New(out io.Writer, level, format string) *slog.Logger {
+	opts := &slog.HandlerOptions{Level: parseLevel(level)}
+	if strings.EqualFold(format, "json") {
+		return slog.New(slog.NewJSONHandler(out, opts))
 	}
-
-	logger := slog.New(handler)
-	slog.SetDefault(logger)
+	return slog.New(slog.NewTextHandler(out, opts))
 }
 
 func parseLevel(level string) slog.Level {

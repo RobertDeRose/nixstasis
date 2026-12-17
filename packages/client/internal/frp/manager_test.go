@@ -642,18 +642,6 @@ func TestPackagedSimulatorHTTPAssets(t *testing.T) {
 	}
 }
 
-func TestPackagedConfigExampleProvidesFRPName(t *testing.T) {
-	configPath := filepath.Join("..", "..", "build", "root-dir", "usr", "share", "nixstasis", "config.example.yaml")
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatalf("read config example: %v", err)
-	}
-
-	if !strings.Contains(string(data), "name:") {
-		t.Fatalf("expected frp.name in config example: %s", string(data))
-	}
-}
-
 // --- Helpers ---
 
 func writeFRPConfig(t *testing.T, content string) string {

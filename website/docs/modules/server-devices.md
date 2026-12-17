@@ -13,6 +13,9 @@ each device, and remote access. The rules for remote-access leases are described
 - Remote-access leases, FRPS device credentials (`frps_token.ex`), SSH host keys, and ephemeral terminal keys
   (`ssh_key_manager.ex`).
 
+The supervised `Devices.RemoteAccessLeases` process restores leases, tracks expiry timers and monitors session
+owners. `Devices.RemoteAccess` selects the applicable lease from the database. The public API stays in `Devices`.
+
 ## Entry points
 
 - **Registration:** `register_runtime_device/1`, called by both the `/api/v1` and generated registration routes.
@@ -23,10 +26,13 @@ each device, and remote access. The rules for remote-access leases are described
 - **Authentication:** `authenticate_device/2` checks the runtime token sent as `Authorization: Bearer`.
 - **Fleet queries:** `list_devices/1` applies search, `authorized_device_ids`, `group_id`, sorting, and `limit` in SQL.
   Search covers product name, MAC address, account number, and IPv4 address, and `:select` limits the loaded fields.
-- **Commands:** `queue_command/2`, `queue_command_policy_assignment/2`, and `queue_terminal_revoke/2` enqueue work;
-  `pop_pending_commands/1` hands it to a heartbeat; `acknowledge_command_results/2` records results; and
-  `get_command_payload/2` serves large payloads by reference.
-- **Remote access:** `open_remote_access_lease/2`, `close_remote_access_lease/2`, `set_remote_access/2`, and
+- **Commands:** `queue_command/2` and `queue_terminal_revoke/2` enqueue work. `CommandAllowlists.AssignmentPreview`
+  resolves the policies and source snapshots for the selected devices. `CommandAllowlists.confirm_assignment/2`
+  rechecks that selection and queues only the policies the operator confirmed. Policy retries go through
+  `CommandAllowlists.retry_assignment/2`, which reloads the latest revision under the device lock.
+  `pop_pending_commands/1` claims work for a heartbeat and `get_command_payload/2` serves large payloads by
+  reference. `acknowledge_command_results/2` commits each result with its script or policy updates.
+- **Remote access:** `open_remote_access_lease/2`, `close_remote_access_lease/1`, `set_remote_access/2`, and
   `set_remote_access_profile/2`.
 - **Groups:** `create_device_group/2` and the related update, archive, restore, and membership functions.
 
@@ -42,7 +48,12 @@ each device, and remote access. The rules for remote-access leases are described
     or proxy ([Gateway FRP](gateway-frp.md)).
   - `set_remote_access(device, false)` withdraws every lease for the device; session and delivery cleanup close only
     their own lease. Changing the profile saves a preference for future leases without altering an open one.
-  - On restart the supervisor restores the original leases and timers; it never synthesizes leases from device flags.
+  - On restart, `RemoteAccess.restore/0` locks each affected device, revokes inactive leases in one update and
+    rebuilds the device's access state. The lease manager restores timers from the original deadlines.
+    An application-owned ETS table lets it reconnect session monitors to the original processes after a manager
+    restart. A process exit closes its sessions.
+  - A full application restart clears those process bindings, so recovery revokes orphaned sessions. Direct leases
+    and provisioning leases remain eligible until their original expiry or revocation.
   - Lease updates run under the device row lock, so a concurrent heartbeat or profile change cannot overwrite them.
 - **Terminal sessions:** the session reference is created before `ssh_authorize` is queued, and the browser token
   activates only after the device reports that command succeeded. On close, expiry, or failure the server queues an

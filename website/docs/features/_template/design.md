@@ -5,8 +5,6 @@
 - Feature slug: `{{ feature_slug }}`
 - Design path: `website/docs/features/{{ feature_slug }}/design.md`
 - Implemented record: `website/docs/features/{{ feature_slug }}/index.md`
-- Base branch: `{{ base_branch }}`
-- Status: draft
 
 ## Feature Summary
 
@@ -59,15 +57,15 @@ applicable.
 Name exact pages, not only sections. Mark whether each page exists or must be created. Every new durable page must be
 registered in `website/sidebars.ts`.
 
-| Documentation concern      | Exact page                                          | Create or update                   | Planned change                      | Owning Beads task |
-|----------------------------|-----------------------------------------------------|------------------------------------|-------------------------------------|-------------------|
-| Introduction               |                                                     |                                    |                                     |                   |
-| Architecture               |                                                     |                                    |                                     |                   |
-| Usage / Operations         |                                                     |                                    |                                     |                   |
-| Development                |                                                     |                                    |                                     |                   |
-| Reference                  |                                                     |                                    |                                     |                   |
-| Navigation                 | `website/sidebars.ts`                               | Update if pages are added or moved |                                     |                   |
-| Implemented Feature Record | `website/docs/features/{{ feature_slug }}/index.md` | Create during close-out            | Preserve delivery and audit history |                   |
+| Documentation concern      | Exact page                                          | Create or update                   | Planned change                                                |
+|----------------------------|-----------------------------------------------------|------------------------------------|---------------------------------------------------------------|
+| Introduction               |                                                     |                                    |                                                               |
+| Architecture               |                                                     |                                    |                                                               |
+| Usage / Operations         |                                                     |                                    |                                                               |
+| Development                |                                                     |                                    |                                                               |
+| Reference                  |                                                     |                                    |                                                               |
+| Navigation                 | `website/sidebars.ts`                               | Update if pages are added or moved |                                                               |
+| Implemented Feature Record | `website/docs/features/{{ feature_slug }}/index.md` | Create                             | Describe delivered behavior and differences from this design. |
 
 Remove non-applicable rows or mark them `Not applicable` with a brief reason.
 

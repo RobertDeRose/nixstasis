@@ -872,7 +872,7 @@ defmodule NixstasisWeb.LiveDashboard.E2EPage do
   defp load_log(path) do
     with {:ok, expanded} <- LogStore.expand_log_path(path),
          {:ok, content} <- LogStore.read_log(expanded) do
-      {:ok, E2ELogPresenter.parse_entries(maybe_truncate_log(content)), log_hint(expanded)}
+      {:ok, E2ELogPresenter.parse_preview(content, @log_preview_bytes), log_hint(expanded)}
     else
       {:error, :log_unavailable} ->
         {:error, "Log is unavailable (possibly pruned or deleted)."}
@@ -889,12 +889,6 @@ defmodule NixstasisWeb.LiveDashboard.E2EPage do
       _ ->
         {:error, "Log file is not accessible."}
     end
-  end
-
-  defp maybe_truncate_log(content) when byte_size(content) <= @log_preview_bytes, do: content
-
-  defp maybe_truncate_log(content) do
-    binary_part(content, 0, @log_preview_bytes)
   end
 
   defp log_hint(path) do

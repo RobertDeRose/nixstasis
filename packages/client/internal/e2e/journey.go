@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/commands"
 )
 
 type journeySpec struct {
@@ -28,6 +30,7 @@ func (s journeyStep) effectiveStepID() string {
 }
 
 type journeyState struct {
+	batch                commands.BatchProcessor
 	DeviceID             string
 	DeviceToken          string
 	RegistrationToken    string

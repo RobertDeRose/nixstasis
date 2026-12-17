@@ -11,15 +11,17 @@ exception, no redirects, and capped response sizes.
 
 ## Entry points
 
-| Method                                                     | Route                                                                                              |
-|------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
-| `RegisterDeviceCredentials`                                | `POST /api/v1/devices/register`                                                                    |
-| `PollWithInventoryAndHostKey`, `PollWithInventory`, `Poll` | `POST /api/v1/devices/{id}/heartbeat`                                                              |
-| `SendCommandResults`                                       | `POST /api/v1/devices/{id}/command_results`                                                        |
-| `FetchCommandPayload`                                      | `GET /api/v1/devices/{id}/command_payloads/{ref}`; `ValidatePayloadRef` checks the reference first |
+| Method                      | Route                                                                                              |
+|-----------------------------|----------------------------------------------------------------------------------------------------|
+| `RegisterDeviceCredentials` | `POST /api/v1/devices/register`                                                                    |
+| `Poll`                      | `POST /api/v1/devices/{id}/heartbeat`                                                              |
+| `SendCommandResults`        | `POST /api/v1/devices/{id}/command_results`                                                        |
+| `FetchCommandPayload`       | `GET /api/v1/devices/{id}/command_payloads/{ref}`; `ValidatePayloadRef` checks the reference first |
 
-`SetAPIKey` installs the runtime token, sent as `Authorization: Bearer`. The poll loop uses
-`PollWithInventoryAndHostKey`, the only variant that sends command inventory and the device's SSH host key. Request and
+`SetAPIKey` installs the runtime token, sent as `Authorization: Bearer`. The poll loop sends a single
+`PollRequest` containing telemetry, connection status and optional inventory and SSH host key evidence.
+It sets `pause_commands` while retrying a result batch.
+The client bounds telemetry before sending it. Inventory and the host key have separate limits. Request and
 response shapes are in the Device API under [OpenAPI Contracts](../reference/openapi/index.md).
 
 ## Boundaries

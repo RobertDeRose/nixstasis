@@ -370,33 +370,10 @@ configuration rather than bypassing OpenSSH with direct shell access.
 
 ## Documentation Impact
 
-Each reader-facing page has one explicit purpose. Pages marked **verify** are
-checked for stale claims but are not changed when their boundary is unaffected.
-
-| Page                                                           | Purpose                                                                 | Ownership                               |
-|----------------------------------------------------------------|-------------------------------------------------------------------------|-----------------------------------------|
-| `website/docs/client-server-interface.md`                      | Wire shape, acknowledgement, and failure behavior for terminal commands | Update                                  |
-| `website/docs/data-flow.md`                                    | Browser-to-device sequence, IPC lookup, and revoke flow                 | Update                                  |
-| `website/docs/runtime-boundaries.md`                           | Server/client/OpenSSH/FRP authority boundaries                          | Update                                  |
-| `website/docs/modules/client-command-handler.md`               | Client command types and dynamic SSH handling                           | Update                                  |
-| `website/docs/modules/client-transport.md`                     | Heartbeat command fields and result transport                           | Verify                                  |
-| `website/docs/modules/client-frp-manager.md`                   | Confirm FRP lifecycle is unchanged                                      | Verify                                  |
-| `website/docs/modules/gateway-frp.md`                          | Confirm TCP mux transport is unchanged                                  | Verify                                  |
-| `website/docs/modules/server-devices.md`                       | Session sequencing, target user, and cleanup                            | Update                                  |
-| `website/docs/modules/deployment-compose.md`                   | Container accounts, socket, and smoke prerequisites                     | Update                                  |
-| `website/docs/reference/contracts.md`                          | Standalone SSH terminal authorization contract                          | Update                                  |
-| `website/docs/reference/openapi/device-api.yaml`               | `ssh_authorize`/`ssh_revoke` command schema                             | Update                                  |
-| `website/docs/features/index.md`                               | Delivered-feature discoverability                                       | Update at close-out                     |
-| `website/docs/features/in-memory-ssh-authorized-keys/index.md` | Implementation evidence and audit history                               | Create at close-out                     |
-| `website/docs/SUMMARY.md`                                      | mdBook navigation for design and delivered record                       | Update at close-out                     |
-| `packages/client/README.md`                                    | Native client installation and support-account behavior                 | Update                                  |
-| `deploy/compose/README.md`                                     | Compose SSH account and operator flow                                   | Update                                  |
-| `packages/server/README.md`                                    | Confirm no feature-specific server contract is documented there         | Verify                                  |
-| `website/docs/planned-features.md`                             | Roadmap status and scope                                                | Update as implementation status changes |
-
-Product documentation must stand alone; readers must not need to open the
-feature design to obtain the command JSON, helper argv, IPC request/response,
-socket permissions, account rules, or fail-closed behavior.
+- `website/docs/runtime-boundaries.md` and `website/docs/client-server-interface.md` describe session ownership and commands.
+- `website/docs/operations/client-installation.md` and `packages/client/README.md` describe the service accounts and packaging.
+- `website/docs/operations/deployment.md` and `deploy/compose/README.md` describe the Compose environment.
+- `website/docs/features/in-memory-ssh-authorized-keys/index.md` records the delivered contract.
 
 ## Validation Plan
 
@@ -433,24 +410,8 @@ socket permissions, account rules, or fail-closed behavior.
   the session, and verifies later expiry/revocation denial. The wrapper must not
   claim host real-sshd coverage as Compose/browser coverage; unavailable lab
   prerequisites are recorded explicitly by validation.
-- Documentation validation for all changed mdBook pages and OpenAPI schema
+- Documentation validation for all changed Docusaurus pages and OpenAPI schema
   checks for the device command contract.
-
-## Reconciliation Bookends
-
-- Before implementation, read package-level agent instructions for client/server
-  changes.
-- Before implementation, reconcile that this feature spec was seeded from a
-  planned feature entry that may not exist on the selected base branch; add or
-  update the `website/docs/planned-features.md` entry before marking implementation
-  complete.
-- During implementation, keep server command payloads, client command handling,
-  packaging, OpenAPI, and docs aligned in the same unit of work.
-- Before completion, search code and docs for stale file-based
-  browser-terminal-key guidance and reconcile it with the dynamic auth rollout
-  story.
-- Before completion, verify new-install defaults no longer configure any
-  browser-terminal persistent `authorized_keys` path as the normal path.
 
 ## Metadata
 
@@ -496,7 +457,7 @@ owns login enforcement; FRP only transports the connection. No boundary grants a
 Packaging must install the helper, authority user, socket permissions, sshd drop-in, support privileges, and safe reload
 behavior. Missing client or IPC state denies access rather than falling back to files.
 
-## Specification Review Reconciliation
+## Session Invariants
 
 The initial implementation evidence exposed clear contract gaps without changing the
 product intent. The authoritative design therefore retains these decisions:
@@ -526,34 +487,6 @@ product intent. The authoritative design therefore retains these decisions:
 Run focused client store, helper, IPC, command-handler, real-sshd, server payload,
 terminal lifecycle, packaging-contract, Compose/browser, and documentation checks
 listed in the validation plan above.
-
-## Implementation Decomposition
-
-The imported implementation history remains beneath `nixstasis-bdv.7` as
-provenance. The corrective work is divided into the following bounded slices:
-
-- `.7.74`: terminal acknowledgement gate and command/session binding.
-- `.7.75`: exception-safe terminal key cleanup and revoke lifecycle.
-- `.7.76`: native SSH authority packaging and installer verification.
-- `.7.77`: dynamic SSH payload, key, TTL, and helper invariants.
-- `.7.78`: fixed trusted client/helper IPC socket configuration.
-- `.7.79`: reader-facing SSH command contracts, OpenAPI, and documentation.
-- `.7.80`: actual Compose/browser terminal smoke acceptance.
-- `.7.65-.7.67` and `.7.70-.7.71`: focused validation and stale-reference
-  checks, gated on the relevant corrective children.
-
-Each corrective child depended on `.6` and owned its implementation, tests, and
-bounded commit.
-
-## Dependencies and Parallelism
-
-`.7.74`, `.7.75`, `.7.76`, `.7.77`, and `.7.78` proceeded independently after
-spec-reconcile, with server, client, and packaging ownership kept separate.
-`.7.79` followed the stale-reference search `.7.71`; documentation validation
-`.7.70` followed `.7.79`. Focused client tests `.7.65` followed `.7.77-.78`,
-server tests `.7.66` followed `.7.74-.75-.77`, package verification `.7.67`
-followed `.7.76`, and Compose/browser smoke `.7.80` followed the terminal,
-packaging, client-contract, and socket corrections.
 
 ## Risks and Tradeoffs
 

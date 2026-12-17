@@ -11,15 +11,15 @@ defmodule Nixstasis.Devices.SshClientIntegrationTest do
   @device_id "11111111-2222-3333-4444-555555555555"
   @required_executables ["ssh", "ssh-keygen", "nc", "env"]
 
+  @missing Enum.reject(@required_executables, &System.find_executable/1)
+  if @missing != [], do: @moduletag(skip: "requires #{Enum.join(@missing, ", ")}")
+
   setup_all do
     # Mix prunes OTP applications that are not dependencies from the code path.
     Mix.ensure_application!(:ssh)
     {:ok, _apps} = Application.ensure_all_started(:ssh)
 
-    case Enum.reject(@required_executables, &System.find_executable/1) do
-      [] -> :ok
-      missing -> {:skip, "requires #{Enum.join(missing, ", ")}"}
-    end
+    :ok
   end
 
   setup do

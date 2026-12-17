@@ -37,6 +37,11 @@ defmodule Nixstasis.Devices.RemoteAccess do
 
   def for_kind(kind), do: Repo.all(from l in Lease, where: l.owner_kind == ^kind and is_nil(l.revoked_at))
 
+  @doc "Checks ownership and current lease validity in one database query."
+  def active_for_owner?(kind, id) do
+    Repo.exists?(from l in active_query(), where: l.owner_kind == ^kind and l.owner_id == ^id)
+  end
+
   def active?(id) do
     with {:ok, id} <- Ecto.UUID.cast(id) do
       Repo.exists?(from l in active_query(), where: l.id == ^id)
@@ -123,32 +128,50 @@ defmodule Nixstasis.Devices.RemoteAccess do
     end)
   end
 
+  @doc """
+  Revokes inactive leases, rebuilds each affected device's access state and returns
+  the surviving leases so the manager can restore timers and owner monitors.
+  """
   def restore do
-    # Old device-level flags cannot recreate authorization without a lease.
-    leases = Repo.all(from l in Lease, where: is_nil(l.revoked_at))
+    leased = from l in Lease, where: is_nil(l.revoked_at), select: l.device_id
 
-    Enum.each(leases, fn lease ->
-      unless active?(lease.id), do: close(lease.id)
+    # Include stale device flags even when no lease remains.
+    Repo.all(from d in Device, where: d.remote_access_requested or d.id in subquery(leased), select: d.id)
+    |> Enum.flat_map(fn id ->
+      {:ok, leases} = Repo.transaction(fn -> restore_device(lock_device(id)) end)
+      leases
     end)
+  end
 
-    ids = Repo.all(from d in Device, where: d.remote_access_requested == true, select: d.id)
+  defp restore_device(nil), do: []
 
-    Enum.each(Enum.uniq(ids ++ Enum.map(leases, & &1.device_id)), fn id ->
-      {:ok, _} =
-        Repo.transaction(fn ->
-          if device = lock_device(id), do: project(device)
-        end)
-    end)
+  defp restore_device(device) do
+    active = Repo.all(from l in active_query(), where: l.device_id == ^device.id)
+    ids = Enum.map(active, & &1.id)
+    revoke(from l in Lease, where: l.device_id == ^device.id and l.id not in ^ids)
+    project(device)
+    active
+  end
 
-    Enum.filter(leases, &active?(&1.id))
+  @doc "Finds delivery owners still awaiting withdrawal, even if recovery stopped after revocation."
+  def revoked_delivery_ids do
+    Repo.all(
+      from [l, d] in leases_with_delivery(),
+        where: not is_nil(l.revoked_at) and not is_nil(d.id) and is_nil(d.lease_withdrawn_at),
+        select: d.id
+    )
+  end
+
+  defp leases_with_delivery do
+    from l in Lease,
+      left_join: delivery in Delivery,
+      on: l.owner_kind == "provisioning" and l.owner_id == delivery.id and l.device_id == delivery.device_id
   end
 
   defp active_query do
     now = DateTime.utc_now()
 
-    from l in Lease,
-      left_join: delivery in Delivery,
-      on: l.owner_kind == "provisioning" and l.owner_id == delivery.id and l.device_id == delivery.device_id,
+    from [l, delivery] in leases_with_delivery(),
       where: is_nil(l.revoked_at) and l.expires_at > ^now,
       where:
         l.owner_kind != "provisioning" or

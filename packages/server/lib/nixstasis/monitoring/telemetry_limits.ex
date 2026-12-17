@@ -27,6 +27,16 @@ defmodule Nixstasis.Monitoring.TelemetryLimits do
     }
   end
 
+  @doc "Bounds the input before normalizing NULs and checks the final document before storage."
+  def prepare(payload) do
+    with :ok <- validate(payload) do
+      case Nixstasis.StorageJSON.replace_nuls(payload) do
+        ^payload -> {:ok, payload}
+        normalized -> with :ok <- validate(normalized), do: {:ok, normalized}
+      end
+    end
+  end
+
   @doc "Validates one normalized telemetry payload against all persistence limits."
   def validate(payload) when is_map(payload) do
     with {:ok, _key_count} <- walk(payload, 0, 0),

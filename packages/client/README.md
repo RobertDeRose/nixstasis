@@ -191,25 +191,15 @@ trust stores and restarts registration; Caddy's private CA keys are not shared. 
 GoReleaser is the supported client release path for archive, `.deb`, and `.rpm` outputs. Release CI also builds
 self-extracting `.run` installers for systemd Linux hosts that do not use deb or rpm packages.
 
-1. Review the shared production version pins:
+Native releases read the FRP version and both Linux archive digests from `../../prod.env`.
+Compose passes the three pins to the simulator build. Both paths verify the selected archive
+before extracting `frpc`.
+
+Build and verify a snapshot from `packages/client`.
 
 ```bash
-grep -E '^(FRP_VERSION|FRP_LINUX_(AMD64|ARM64)_SHA256|CADDY_VERSION|POSTGRES_VERSION)=' ../../prod.env
-```
-
-Treat `FRP_VERSION` and both `FRP_LINUX_*_SHA256` values as one pin set. Native release packaging and the Compose
-client simulator both use `build/bin/fetch_frpc.sh`, which verifies the selected archive before extraction.
-
-1. Build snapshot artifacts from `packages/client`:
-
-```bash
-goreleaser release --snapshot --clean
-```
-
-1. Verify deliverables and release naming:
-
-```bash
-./build/bin/verify_artifacts.sh
+mise run release:snapshot
+VERIFY_INSTALLERS=true mise run release:verify
 ```
 
 The generated archive and native packages install these client assets:
@@ -224,9 +214,11 @@ from the example template if the host does not already have one. It also ensures
 the `nixstasis` system user has `/var/lib/nixstasis` as its home and owns the
 managed script directory `/var/lib/nixstasis/scripts`. Packaged scripts under
 `/usr/libexec/nixstasis/scripts` remain root-owned and are discovered as
-read-only system scripts. Upgrades migrate the exact former packaged default
-`/usr/libexec/nixstasis/scripts` to the writable state directory. Remote SSH
-access uses a separate `nixstasis-support` account with `/bin/bash` as its
+read-only system scripts. The installer preserves an existing `scripts.dir`.
+If it points to the packaged directory, set it to `/var/lib/nixstasis/scripts`
+in `/etc/nixstasis/config.yaml` so the service can install scripts.
+
+Remote SSH access uses a separate `nixstasis-support` account with `/bin/bash` as its
 login shell, in-memory SSH keys handled via an OpenSSH `AuthorizedKeysCommand`
 helper backed by the client runtime over local IPC, and passwordless sudo for
 diagnostics and repair work.
@@ -250,7 +242,10 @@ sudo sh nixstasis-<version>-linux-<arch>.run
 The installer overwrites binaries, systemd units, and the client-owned FRP
 template at `/usr/share/nixstasis/frpc.toml`. It preserves existing
 `/etc/nixstasis/config.yaml` and seeds it from the example template on fresh
-installs.
+installs. On a running systemd host, the shared post-install hook reloads
+systemd, then enables and starts `nixstasis-registration.service` and
+`nixstasis-poll.path`. If `systemctl daemon-reload` fails, installation stops
+before the hook enables either unit.
 
 To inspect the installer without running it:
 
@@ -261,12 +256,7 @@ sh ./dist/makeself/nixstasis-installer/linux<arch>/nixstasis-<version>-linux-<ar
 Do not use `bash -n` or `sh -n` as an installer integrity check. A makeself
 installer is a shell stub with appended archive bytes, so shell syntax checkers
 can report false heredoc errors after the script payload boundary. Use
-`mise release:verify` to extract and validate the payload.
-
-The `.run` installer removes GoReleaser's makeself support files
-(`postinstall.sh` and `package.lsm`) after a normal install. They can still
-appear when inspecting with `--noexec` because makeself disables cleanup in that
-mode.
+`VERIFY_INSTALLERS=true mise run release:verify` to extract and validate the payload.
 
 The bundled FRP client uses
 `serverAddr = "{{ .Envs.FRPS_SERVER_ADDR }}"`; the packaged client injects that
@@ -278,13 +268,10 @@ owned by the client configuration; arbitrary FRPC TOML, plugin options, and
 non-loopback local targets are rejected. Plain HTTP routes may use only a
 validated localhost or loopback-IP Host rewrite; the client-owned
 `device-bootstrap` profile uses `localhost` for its loopback provisioning
-route. This profile was named `atomixos-bootstrap` in earlier releases; rename
-any customized copy in `/etc/nixstasis/config.yaml` when upgrading, because the
-client otherwise falls back to the built-in `127.0.0.1:8080` target. A token-only legacy response selects
-`default`, and `frp.auth_token` is not the normal remote-access token source.
-Device subdomains are requested under
-`atom-<normalized-device-id>.<base-domain>` unless `frp.name` is explicitly set
-as an override.
+route. A remote access token must arrive with a supported profile reference.
+The poller rejects a missing or unknown profile and stops any active tunnel.
+Device subdomains use the registered device UUID. The
+[FRP manager guide](../../website/docs/modules/client-frp-manager.md) describes how the client builds each name.
 
 The container image also carries a disabled-by-default
 `nixstasis-simulator-http.service`. Compose dev-lab enables it with
@@ -306,17 +293,3 @@ The flake package installs `nixstasis` under `$out/bin`, links bundled `frpc` at
 the Nix store. Unlike the native packages and `.run` installer, the flake
 package does not seed `/etc/nixstasis/config.yaml` or install systemd units;
 manage those with NixOS, Home Manager, or deployment tooling.
-
-For local-only packaging experiments, you can still override the bundled binary:
-
-```bash
-export FRPC_SOURCE_BINARY=/absolute/path/to/frpc
-export FRPC_SOURCE_SHA256=<sha256>
-goreleaser release --snapshot --clean
-```
-
-## Rewrite Status
-
-From `website/docs/features/go-client-rewrite/tasks.md`, the Go rewrite is largely complete. Remaining items:
-
-- T027: FRP lifecycle hooks for connection metadata

@@ -33,13 +33,13 @@ defmodule Nixstasis.Monitoring.Telemetry do
 
     create :create do
       accept [:device_id, :payload, :timestamp]
-      validate {Nixstasis.Monitoring.Validations.TelemetryPayload, []}
+      change {Nixstasis.Monitoring.Changes.PrepareTelemetry, []}
     end
 
     update :update do
       require_atomic? false
       accept [:payload, :timestamp]
-      validate {Nixstasis.Monitoring.Validations.TelemetryPayload, []}, where: changing(:payload)
+      change {Nixstasis.Monitoring.Changes.PrepareTelemetry, []}, where: changing(:payload)
     end
   end
 

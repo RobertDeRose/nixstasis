@@ -33,25 +33,40 @@ defmodule Nixstasis.Provisioning.HTTPClient do
 
   @doc "Checks route/device reachability without reading or mutating the response body."
   def probe(url, opts \\ []) do
-    response =
-      Req.head(url,
-        receive_timeout: Keyword.get(opts, :request_timeout_ms, @default_timeout),
-        retry: false,
-        redirect: false
-      )
+    within_timeout(opts, fn timeout ->
+      case Req.head(url, receive_timeout: timeout, retry: false, redirect: false) do
+        {:ok, %{status: status}} -> {:ok, status}
+        {:error, reason} -> {:error, {:transport, reason}}
+      end
+    end)
+  end
 
-    case response do
-      {:ok, %{status: status}} -> {:ok, status}
-      {:error, reason} -> {:error, {:transport, reason}}
+  @doc "Fetches one job, including connection and body transfer in the caller's time budget."
+  def get_job(url, opts \\ []) do
+    within_timeout(opts, &fetch_job(url, opts, &1))
+  end
+
+  # A receive timeout restarts with every chunk. Cancel the whole request at the deadline.
+  defp within_timeout(opts, request) do
+    timeout = Keyword.get(opts, :request_timeout_ms, @default_timeout)
+    task = Task.async(fn -> request.(timeout) end)
+
+    case Task.yield(task, timeout) do
+      {:ok, result} ->
+        result
+
+      nil ->
+        Task.shutdown(task, :brutal_kill)
+        {:error, {:transport, :timeout}}
     end
   end
 
-  def get_job(url, opts \\ []) do
+  defp fetch_job(url, opts, timeout) do
     response =
       Req.get(
         url,
         [
-          receive_timeout: Keyword.get(opts, :request_timeout_ms, @default_timeout),
+          receive_timeout: timeout,
           retry: false,
           redirect: false
         ] ++ bounded_response_options(opts)

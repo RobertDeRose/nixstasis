@@ -11,6 +11,7 @@ class PagesHandler(http.server.SimpleHTTPRequestHandler):
     """Resolve extensionless paths to .html files and answer missing paths with the root 404.html."""
 
     def send_head(self):
+        """Resolve the preview URL and return its file, or serve the site's 404 page."""
         path = pathlib.Path(self.translate_path(self.path))
         if not path.exists() and path.with_suffix(".html").is_file():
             self.path = self.path.split("?", 1)[0] + ".html"
@@ -28,6 +29,7 @@ class PagesHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def main() -> None:
+    """Serve the assembled site on the requested loopback port until interrupted."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", help="directory that contains the <repo>/ site folder")
     parser.add_argument("--port", type=int, default=3000)

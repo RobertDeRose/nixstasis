@@ -127,25 +127,7 @@ in `website/docs/modules/gateway-frp.md`, and deployment configuration is descri
 Write behavior tests for artifact validation, authorization ordering, route
 selection, accepted response normalization, terminal job states, 409 retry,
 ambiguous transport, polling deadlines, lease expiry, idempotency, and
-withdrawal. Run focused tests during implementation, then Ash code generation
-checks, server precommit, documentation checks, and repository diff checks.
-
-## Implementation Decomposition
-
-1. Add the bounded artifact value object and durable delivery resource/migration.
-2. Add the provisioning orchestration, Req adapter, lease lifecycle, polling,
-   idempotency, and audit events.
-3. Register the domain resource, supervisor, and operator controller routes.
-4. Add controller/resource tests and reconcile the operator, FRP, deployment,
-   and OpenAPI documentation.
-
-## Dependencies and Parallelism
-
-This work depends on `nixstasis-255` for named/versioned profile selection and
-`nixstasis-fss` for the fixed local Host rewrite. The server implementation,
-resource migration, controller contract, and documentation are coupled and
-should land together. No independent parallel implementation is safe because
-all steps share the lease and duplicate-submission boundary.
+withdrawal. Include a late response and a withdrawal during polling of an unrelated device.
 
 ## Risks and Tradeoffs
 
@@ -160,19 +142,10 @@ all steps share the lease and duplicate-submission boundary.
 - Lease expiry is treated as unknown after an accepted upload and as a failed
   pre-upload action, preserving fail-closed behavior in both cases.
 
-## Open Questions
-
-- Human observation of the broader 90-second operator usability target is not
-  available and remains deferred.
-- Post-provision re-apply is intentionally outside this initial-boot
-  contract and requires a separate approved API design.
-
 ## Existing Context
 
-The FRP route-profile contract is implemented by `nixstasis-255` and the
-`nixstasis-fss` follow-up. Device authorization, online status, lease ownership,
-heartbeat profile references, Caddy wildcard authorization, and Logger/PubSub
-audit conventions already exist.
+The route uses the named and versioned FRP profile and the fixed loopback Host rewrite.
+Device authorization, lease ownership, heartbeat references and wildcard routing apply to each attempt.
 
 Relevant paths:
 

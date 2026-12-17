@@ -11,7 +11,9 @@ and exports static reports.
   `DataPolicy`, `LogStore`, `Run`, `RunResult`, `RetentionWorker`, and `Metrics`.
 - The `mix e2e.export_static` task, which renders runs into static report pages.
 - The shared log viewer in `packages/shared/e2e_log_viewer/` (`viewer.js` and `viewer.css`). The static export embeds
-  it in report pages, and the LiveDashboard E2E page loads the same viewer.
+  it in report pages, and the LiveDashboard E2E page loads the same viewer. Dashboard previews use the first
+  50,000 raw bytes of the log. Malformed bytes count toward the limit and are replaced for display. The preview
+  omits a final character only when the limit splits a valid UTF-8 sequence.
 
 ## Entry points
 

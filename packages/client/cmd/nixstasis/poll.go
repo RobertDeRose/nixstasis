@@ -9,7 +9,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
@@ -104,10 +103,10 @@ func runPoll(cfg *config.Config) error {
 
 	var consecutiveFailures int
 	interval := pollInterval(cfg)
-	pollState := &remoteAccessPollState{}
+	state := &pollState{}
 
 	// Run immediately once
-	if err := pollOnce(ctx, cfg, client, &runtimeCfg, frpManager, cmdHandler, uuid, mac, startTime, pollState); err != nil {
+	if err := pollOnce(ctx, cfg, client, &runtimeCfg, frpManager, cmdHandler, uuid, mac, startTime, state); err != nil {
 		slog.Error("Initial poll failed", "error", err)
 		consecutiveFailures++
 	}
@@ -121,7 +120,7 @@ func runPoll(cfg *config.Config) error {
 			slog.Info("Shutting down polling service", "reason", ctx.Err())
 			return nil
 		case <-timer.C:
-			if err := pollOnce(ctx, cfg, client, &runtimeCfg, frpManager, cmdHandler, uuid, mac, startTime, pollState); err != nil {
+			if err := pollOnce(ctx, cfg, client, &runtimeCfg, frpManager, cmdHandler, uuid, mac, startTime, state); err != nil {
 				consecutiveFailures++
 				slog.Error("Poll failed", "error", err, "consecutive_failures", consecutiveFailures)
 			} else {
@@ -222,9 +221,8 @@ func backoffDelay(failures int, base time.Duration) time.Duration {
 }
 
 type pollClient interface {
-	Poll(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus) (*transport.PollResponse, error)
-	SendCommandResults(ctx context.Context, uuid string, results []transport.CommandResult) error
-	FetchCommandPayload(ctx context.Context, uuid, ref string) (*transport.CommandPayload, error)
+	Poll(ctx context.Context, uuid string, request transport.PollRequest) (*transport.PollResponse, error)
+	commands.BatchClient
 }
 
 type scriptRunner interface {
@@ -237,7 +235,8 @@ type frpController interface {
 	GetStatus() frp.ConnectionStatus
 }
 
-type remoteAccessPollState struct {
+type pollState struct {
+	batch                 commands.BatchProcessor
 	tokenHash             string
 	profileKey            string
 	expiresAtMS           int64
@@ -245,31 +244,11 @@ type remoteAccessPollState struct {
 	commandInventoryProbe *transport.CommandInventoryProbe
 }
 
-type inventoryPollClient interface {
-	PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error)
-}
-
-// secureHeartbeatPollClient is implemented by the real transport client. The
-// optional interface keeps lightweight test and E2E poll clients compatible.
-type secureHeartbeatPollClient interface {
-	PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error)
-}
-
-func collectCommandInventory(ctx context.Context, state *remoteAccessPollState) *transport.CommandInventoryEvidence {
-	if state == nil || state.commandInventoryProbe == nil {
+func collectCommandInventory(ctx context.Context, state *pollState) *transport.CommandInventoryEvidence {
+	if state.commandInventoryProbe == nil {
 		return nil
 	}
 	return inventory.Collect(ctx, state.commandInventoryProbe)
-}
-
-func sendHeartbeat(ctx context.Context, client pollClient, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, commandInventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error) {
-	if secure, ok := client.(secureHeartbeatPollClient); ok {
-		return secure.PollWithInventoryAndHostKey(ctx, uuid, payload, frpStatus, commandInventory, sshHostKey)
-	}
-	if extended, ok := client.(inventoryPollClient); ok {
-		return extended.PollWithInventory(ctx, uuid, payload, frpStatus, commandInventory)
-	}
-	return client.Poll(ctx, uuid, payload, frpStatus)
 }
 
 // resolvePollMAC returns the identity MAC for heartbeats. Without a configured
@@ -293,7 +272,7 @@ func resolvePollMAC(ctx context.Context, cfg *config.Config, store *identity.Sto
 // commands, and reconciles remote access with the heartbeat response.
 //
 //nolint:gocyclo // Poll orchestration intentionally keeps telemetry, commands, and FRP decisions in one cycle.
-func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtimeCfg *script.RuntimeConfig, frpManager frpController, cmdHandler commandExecutor, uuid, mac string, startTime time.Time, state *remoteAccessPollState) error {
+func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtimeCfg *script.RuntimeConfig, frpManager frpController, cmdHandler commands.Executor, uuid, mac string, startTime time.Time, state *pollState) error {
 	pollStart := time.Now()
 
 	// Re-detect dynamic identity details (IP might change)
@@ -315,10 +294,8 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 	executor := script.NewExecutor(*runtimeCfg)
 	scriptReports, scriptErrors := runScripts(ctx, executor, scripts)
 
-	// Get FRP Status
 	frpStatus := frpManager.GetStatus()
 
-	// Construct Payload
 	payload := telemetry.Payload{
 		Device: telemetry.DeviceStatus{
 			Identity: id,
@@ -339,15 +316,15 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 	}
 
 	slog.Debug("Sending telemetry", "scripts", len(payload.Scripts), "uptime", payload.Device.Uptime)
-	resp, err := sendHeartbeat(ctx, client, uuid, payload, frpStatus, commandInventory, sshHostKey)
+	resp, err := client.Poll(ctx, uuid, transport.PollRequest{
+		Telemetry: payload, ConnectionStatus: frpStatus, CommandInventory: commandInventory, SSHHostKey: sshHostKey,
+		PauseCommands: state.batch.HasPendingResults(uuid),
+	})
 	if err != nil {
 		return err
 	}
-	if state != nil {
-		state.commandInventoryProbe = resp.CommandInventoryProbe
-	}
-
-	if err := handleCommandResponses(ctx, client, client, cmdHandler, uuid, resp.Commands); err != nil {
+	state.commandInventoryProbe = resp.CommandInventoryProbe
+	if err := state.batch.ProcessBatch(ctx, client, cmdHandler, uuid, resp.Commands); err != nil {
 		slog.Error("Failed to handle command responses", "error", err)
 	}
 
@@ -377,7 +354,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 		switch {
 		case !currentFRPStatus.Active:
 			startFRP(frpManager, cfg, uuid, resp.RemoteAccessToken, resp.RemoteAccessProfile, remoteAccessTokenHash, profileKey, state)
-		case state != nil && ((state.profileKey != "" && state.profileKey != profileKey) || state.leaseID != resp.RemoteAccessLeaseID || credentialNeedsRefresh(state.expiresAtMS, resp.RemoteAccessExpiresAtMS)):
+		case (state.profileKey != "" && state.profileKey != profileKey) || state.leaseID != resp.RemoteAccessLeaseID || credentialNeedsRefresh(state.expiresAtMS, resp.RemoteAccessExpiresAtMS):
 			slog.Info("Server remote access profile or credential validity changed, restarting FRP")
 			if err := frpManager.Stop(); err != nil {
 				slog.Error("Failed to stop FRP before restart", "error", err)
@@ -385,7 +362,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 				clearRemoteAccessState(state)
 				startFRP(frpManager, cfg, uuid, resp.RemoteAccessToken, resp.RemoteAccessProfile, remoteAccessTokenHash, profileKey, state)
 			}
-		case state != nil && (state.tokenHash == "" || state.profileKey == ""):
+		case state.tokenHash == "" || state.profileKey == "":
 			slog.Info("Server remote access state unknown, restarting FRP")
 			if err := frpManager.Stop(); err != nil {
 				slog.Error("Failed to stop FRP before restart", "error", err)
@@ -393,7 +370,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 				startFRP(frpManager, cfg, uuid, resp.RemoteAccessToken, resp.RemoteAccessProfile, remoteAccessTokenHash, profileKey, state)
 			}
 		}
-		if state != nil && state.tokenHash == remoteAccessTokenHash {
+		if state.tokenHash == remoteAccessTokenHash {
 			state.expiresAtMS = resp.RemoteAccessExpiresAtMS
 			state.leaseID = resp.RemoteAccessLeaseID
 		}
@@ -415,7 +392,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 	return nil
 }
 
-func startFRP(frpManager frpController, cfg *config.Config, uuid, authToken string, selection *config.RouteProfileSelection, authTokenHash, profileKey string, state *remoteAccessPollState) {
+func startFRP(frpManager frpController, cfg *config.Config, uuid, authToken string, selection *config.RouteProfileSelection, authTokenHash, profileKey string, state *pollState) {
 	slog.Info("Server requested remote access, starting FRP", "profile", profileKey)
 	configPath := config.FRPCConfigPath()
 	frpConfig := runtimeFRPConfig(cfg.FRP, uuid)
@@ -428,10 +405,8 @@ func startFRP(frpManager frpController, cfg *config.Config, uuid, authToken stri
 		slog.Error("Failed to start FRP", "error", err)
 		return
 	}
-	if state != nil {
-		state.tokenHash = authTokenHash
-		state.profileKey = profileKey
-	}
+	state.tokenHash = authTokenHash
+	state.profileKey = profileKey
 }
 
 func remoteAccessProfileKey(frpConfig config.FRPConfig, selection *config.RouteProfileSelection) (string, error) {
@@ -454,13 +429,11 @@ func credentialNeedsRefresh(storedExpiry, nextExpiry int64) bool {
 		(storedExpiry <= time.Now().Add(30*time.Second).UnixMilli() && nextExpiry > storedExpiry)
 }
 
-func clearRemoteAccessState(state *remoteAccessPollState) {
-	if state != nil {
-		state.tokenHash = ""
-		state.profileKey = ""
-		state.expiresAtMS = 0
-		state.leaseID = ""
-	}
+func clearRemoteAccessState(state *pollState) {
+	state.tokenHash = ""
+	state.profileKey = ""
+	state.expiresAtMS = 0
+	state.leaseID = ""
 }
 
 func reportFRPError(frpManager frpController, err error) {
@@ -513,114 +486,6 @@ func runScripts(ctx context.Context, executor scriptRunner, scripts []script.Scr
 	}
 
 	return scriptReports, scriptErrors
-}
-
-type commandExecutor interface {
-	ExecuteBatch(ctx context.Context, commands []transport.CommandRequest) []transport.CommandResult
-}
-
-type commandResultsClient interface {
-	SendCommandResults(ctx context.Context, uuid string, results []transport.CommandResult) error
-}
-
-type commandPayloadFetcher interface {
-	FetchCommandPayload(ctx context.Context, uuid, ref string) (*transport.CommandPayload, error)
-}
-
-func handleCommandResponses(ctx context.Context, client commandResultsClient, fetcher commandPayloadFetcher, handler commandExecutor, uuid string, cmds []transport.CommandRequest) error {
-	if len(cmds) == 0 {
-		return nil
-	}
-	if len(cmds) > commands.MaxCommandsPerPoll {
-		cmds = cmds[:commands.MaxCommandsPerPoll]
-	}
-
-	ready, preResults := hydrateCommandPayloads(ctx, fetcher, uuid, cmds)
-	results := handler.ExecuteBatch(ctx, ready)
-	results = append(results, preResults...)
-
-	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	return client.SendCommandResults(sendCtx, uuid, results)
-}
-
-func hydrateCommandPayloads(ctx context.Context, fetcher commandPayloadFetcher, uuid string, cmds []transport.CommandRequest) ([]transport.CommandRequest, []transport.CommandResult) {
-	if fetcher == nil {
-		return cmds, nil
-	}
-
-	type payloadHydrationResult struct {
-		index   int
-		cmd     transport.CommandRequest
-		failure *transport.CommandResult
-	}
-
-	const maxConcurrentPayloadFetches = 8
-
-	results := make([]payloadHydrationResult, len(cmds))
-	jobs := make(chan int, len(cmds))
-	workerCount := min(maxConcurrentPayloadFetches, len(cmds))
-	var wg sync.WaitGroup
-
-	for range workerCount {
-		wg.Go(func() {
-			for idx := range jobs {
-				cmd := cmds[idx]
-				result := payloadHydrationResult{index: idx, cmd: cmd}
-
-				if cmd.PayloadRef == "" || cmd.Payload != nil {
-					results[idx] = result
-					continue
-				}
-
-				if err := transport.ValidatePayloadRef(cmd.PayloadRef); err != nil {
-					result.failure = &transport.CommandResult{
-						CommandID: cmd.CommandID,
-						Status:    transport.CommandStatusFailed,
-						Error:     "invalid_payload_ref: " + err.Error(),
-					}
-					results[idx] = result
-					continue
-				}
-
-				fetchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				payload, err := fetcher.FetchCommandPayload(fetchCtx, uuid, cmd.PayloadRef)
-				cancel()
-				if err != nil {
-					result.failure = &transport.CommandResult{
-						CommandID: cmd.CommandID,
-						Status:    transport.CommandStatusFailed,
-						Error:     "payload_fetch_failed: " + err.Error(),
-					}
-					results[idx] = result
-					continue
-				}
-
-				cmd.Payload = payload
-				result.cmd = cmd
-				results[idx] = result
-			}
-		})
-	}
-
-	for idx := range cmds {
-		jobs <- idx
-	}
-	close(jobs)
-	wg.Wait()
-
-	ready := make([]transport.CommandRequest, 0, len(cmds))
-	failures := make([]transport.CommandResult, 0)
-	for _, result := range results {
-		if result.failure != nil {
-			failures = append(failures, *result.failure)
-			continue
-		}
-		ready = append(ready, result.cmd)
-	}
-
-	return ready, failures
 }
 
 func uptimeSeconds(startTime time.Time) int64 {

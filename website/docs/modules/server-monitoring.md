@@ -15,19 +15,20 @@ here.
 
 - `heartbeat/2`, called by the heartbeat controller and the generated heartbeat action. It validates the telemetry,
   then updates `last_seen_at`, records SSH host keys and command inventory, persists telemetry, evaluates alert rules,
-  and returns queued commands from [Server Devices](server-devices.md). The sequence is drawn in
-  [Data Flow](../data-flow.md).
+  and claims queued commands from [Server Devices](server-devices.md) unless the device sets `pause_commands`.
+  The rest of the [heartbeat flow](../data-flow.md) runs in either case.
 - `evaluate_telemetry/2` and `RuleEvaluator`, which turn telemetry into alerts.
 - `check_offline_devices/1`, run periodically by `OfflineChecker` using the offline window from settings.
-- Alert rule management: `list_rules/0`, `create_rule/1`, `update_rule/2`, `delete_rule/1`, and
-  `list_rules_for_product/1`, used by the `/alerts/rules` LiveView.
+- The `/alerts/rules` LiveView pages through `AlertRule` with Ash queries and submits changes through Ash forms.
+  Monitoring owns evaluation and alert delivery. Its rule helpers also serve callers outside the UI.
 
 ## Boundaries
 
 - **Telemetry limits:** persisted telemetry is capped at 65,536 encoded bytes, nesting depth 8, 512 total keys, 128 keys
   per object, 128 bytes per key, 256 items per array, and 16,384 bytes per string, and must contain only JSON values.
-  The `Telemetry` resource enforces the same limits on every write. A heartbeat with rejected telemetry changes
-  nothing: the device is not marked as seen, and no host key, inventory, alert, or command is processed.
+  The heartbeat and direct `Telemetry` writes check the input and the [normalized JSON](../client-server-interface.md#heartbeat)
+  before persistence. Alert rules see the stored values. A rejected heartbeat leaves the last-seen time, host key,
+  inventory, alerts and command queue unchanged.
 - **Host keys during heartbeat:** a concurrent host-key change or persistence failure is logged and retried on the next
   heartbeat; it never blocks telemetry or commands.
 - **Alert visibility:** active alerts are read with the operator's device scope, so scoped viewers see only alerts for

@@ -1,6 +1,6 @@
 defmodule Nixstasis.Monitoring do
   @moduledoc """
-  The Monitoring context.
+  Validates device heartbeats, stores telemetry and evaluates alert rules.
   """
 
   import Ecto.Query, only: [from: 2, where: 3]
@@ -21,25 +21,29 @@ defmodule Nixstasis.Monitoring do
   alias Nixstasis.Notifications.Webhook
   alias Nixstasis.Settings
 
-  def heartbeat(%Device{} = device, payload \\ %{}) do
-    telemetry_payload = normalize_telemetry_payload(payload)
+  @doc """
+  Validates telemetry before refreshing last seen and claiming pending commands.
 
-    with :ok <- validate_telemetry_payload(telemetry_payload),
+  A client retrying results can pause command claims while the rest of the heartbeat
+  proceeds. Oversized telemetry rejects the entire heartbeat before any commands are claimed.
+  """
+  def heartbeat(%Device{} = device, payload \\ %{}) do
+    with {:ok, telemetry_payload} <- prepare_telemetry_payload(payload),
          {:ok, device} <- Devices.update_last_seen(device),
          {:ok, device} <- record_heartbeat_ssh_host_key(device, payload),
          {:ok, _event} <- persist_telemetry_event(device, telemetry_payload),
          {:ok, _inventory} <- persist_command_inventory(device, payload) do
       resolve_offline_alerts(device)
 
-      # Evaluate telemetry against rules
       evaluate_telemetry(device, telemetry_payload)
 
-      # Fetch pending commands
-      commands = Devices.pop_pending_commands(device)
-
-      {:ok, device, commands}
+      {:ok, device, heartbeat_commands(device, payload)}
     end
   end
+
+  defp heartbeat_commands(_device, %{"pause_commands" => true}), do: []
+  defp heartbeat_commands(_device, %{pause_commands: true}), do: []
+  defp heartbeat_commands(device, _payload), do: Devices.pop_pending_commands(device)
 
   @doc """
   Builds the device-runtime heartbeat response shared by generated and legacy transports.
@@ -341,9 +345,9 @@ defmodule Nixstasis.Monitoring do
     end)
   end
 
-  defp validate_telemetry_payload(payload) do
-    case TelemetryLimits.validate(payload) do
-      :ok -> :ok
+  defp prepare_telemetry_payload(payload) do
+    case TelemetryLimits.prepare(normalize_telemetry_payload(payload)) do
+      {:ok, telemetry} -> {:ok, telemetry}
       {:error, message} -> {:error, {:telemetry_limits, message}}
     end
   end
@@ -396,6 +400,8 @@ defmodule Nixstasis.Monitoring do
       |> Map.drop([
         "device_id",
         :device_id,
+        "pause_commands",
+        :pause_commands,
         "command_inventory",
         :command_inventory,
         "ssh_host_key",

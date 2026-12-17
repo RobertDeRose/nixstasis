@@ -8,11 +8,6 @@ headers Phoenix may trust, maps provider-specific OIDC groups to normalized
 Nixstasis roles in Caddy/AuthCrunch, and implements the smallest server-side role
 handling needed to keep LiveView authorization aligned with the edge policy.
 
-## Source Of Intent
-
-This feature is seeded from `website/docs/planned-features.md` entry
-`authcrunch-role-contract`.
-
 ## Goals
 
 - Inventory AuthCrunch-related Caddy configuration, Phoenix request handling,
@@ -138,7 +133,7 @@ Prefer a small Phoenix authorization boundary over scattered LiveView conditiona
   using the production AuthCrunch claim path and docs mark the behavior as local
   development only.
 
-## Docs And Pages Likely Affected
+## Documentation Impact
 
 - `deploy/compose/caddy/Caddyfile`
 - `deploy/compose/.env.example`
@@ -146,7 +141,7 @@ Prefer a small Phoenix authorization boundary over scattered LiveView conditiona
 - `deploy/compose/scripts/check_proxy_claims.py`
 - `deploy/compose/scripts/validate_stack.sh`
 - `website/docs/architecture.md`
-- `website/docs/modules/deployment-compose.md`
+- `website/docs/operations/deployment.md`
 - `website/docs/modules/gateway-caddy.md`
 - `website/docs/modules/server-web.md`
 - `website/docs/client-server-interface.md`
@@ -154,7 +149,6 @@ Prefer a small Phoenix authorization boundary over scattered LiveView conditiona
 - `website/docs/runtime-boundaries.md`
 - `website/docs/operations/secret-rotation.md`
 - `website/docs/operations/health-checks.md`
-- `website/docs/planned-features.md`
 
 ## Code Areas Likely Affected
 
@@ -180,22 +174,8 @@ Prefer a small Phoenix authorization boundary over scattered LiveView conditiona
   Compose validation changes and Docker is available; otherwise document why it is
   not runnable.
 - Run `mix precommit` from `packages/server` after server changes.
-- Run `mdbook build docs` after docs updates.
-- Run `hk check -a` before feature close-out.
-
-## Reconciliation Bookends
-
-- Before implementation, inventory AuthCrunch headers and current permission
-  consumers before deciding final role names or claim parser behavior.
-- If repository evidence is insufficient to identify AuthCrunch claim headers,
-  consult AuthCrunch/Caddy security documentation and record the resulting source
-  of truth in the feature docs.
-- Update Caddy/deployment docs and Phoenix authorization behavior in the same
-  implementation unit when the final contract is known.
-- Before completion, search for `AUTHORIZED_ROLES`, `AUTHORIZED_GROUPS`,
-  `AuthCrunch`, `device_permissions`, and `report_permissions` across docs and
-  server code to ensure the final contract is described consistently.
-- Keep production authorization docs separate from local development shortcuts.
+- Run `mise run docs:build` after docs updates.
+- Run `mise run check` to validate the repository.
 
 ## Risks And Tradeoffs
 

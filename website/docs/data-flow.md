@@ -81,8 +81,13 @@ sequenceDiagram
         Monitoring-->>Phoenix: remote_access_token, commands, inventory probe
         Phoenix-->>Client: Poll response
         Client->>Client: Cache command_inventory_probe for next heartbeat
-        Client->>Commands: Hydrate payloads and execute commands
-        Commands-->>Phoenix: POST command_results
+        alt Waiting for acknowledgement
+            Client->>Commands: Retry saved results
+            Commands-->>Phoenix: POST command_results
+        else New commands
+            Client->>Commands: Hydrate payloads and execute commands
+            Commands-->>Phoenix: POST command_results
+        end
         Client->>FRP: Start/stop/restart from remote_access_token
     end
 ```
@@ -93,7 +98,8 @@ client, script runner, FRP manager, and command handler, and runs one poll strai
 Each poll:
 
 1. Re-detects the IP address. The MAC is the one saved at registration.
-2. Runs the latest version of each script in the script directory and collects their reports and errors.
+2. Runs the newest version of each script name it [discovers](modules/client-starlark-runtime.md#installation-and-heartbeat-limits)
+   and collects reports and errors.
 3. Reads the current FRP tunnel status.
 4. If the server asked for it on the previous heartbeat, gathers a small inventory of installed packages and commands.
 5. Sends `POST /api/v1/devices/:uuid/heartbeat` with `Authorization: Bearer <device-token>`. The body carries
@@ -106,12 +112,12 @@ then:
 - checks the SSH host key against the one on record, or records it the first time. A changed key is held for review
   and blocks browser terminals until an operator trusts it;
 - saves the telemetry and inventory, and evaluates alert rules;
-- picks up any queued commands.
+- claims queued commands unless the device has set `pause_commands` for this heartbeat.
 
 The response can carry a `remote_access_token`, a list of commands, and a `command_inventory_probe` saying which
-packages and commands to report next time. The client keeps the probe for the next heartbeat, runs the commands and
-posts their results, and starts, stops, or restarts `frpc` to match the token. Reported inventory is only evidence; it
-never authorizes a command on the device.
+packages and commands to report next time. The client keeps the probe for the next heartbeat. It posts results
+for new commands or retries the saved batch while command delivery is paused. It also starts, stops, or restarts
+`frpc` to match the token. Reported inventory never authorizes a command on the device.
 
 ## Command Policy Catalog Resolution
 

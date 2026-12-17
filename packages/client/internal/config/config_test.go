@@ -92,6 +92,7 @@ func TestGetDefaultConfigDeclaresBoundedFRPProfiles(t *testing.T) {
 func TestLoadReadsClientOwnedFRPProfiles(t *testing.T) {
 	configFile := filepath.Join(t.TempDir(), "client.yaml")
 	contents := `frp:
+  name: "ignored"
   server_addr: "frps.example"
   profiles:
     device-bootstrap:
@@ -110,6 +111,9 @@ func TestLoadReadsClientOwnedFRPProfiles(t *testing.T) {
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.FRP.Name != "" {
+		t.Fatal("the runtime device name must come from the registered UUID")
 	}
 	profile, ok := cfg.FRP.Profiles["device-bootstrap"]
 	if !ok || len(profile.Routes) != 1 || profile.Routes[0].LocalAddr != "127.0.0.1:8080" ||

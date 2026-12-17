@@ -14,11 +14,6 @@ install Nixstasis with one command and no manual file placement. Operators
 should invoke downloaded installers with `sh nixstasis-<version>-linux-<arch>.run`
 because GitHub Release downloads do not preserve the executable bit.
 
-## Source Of Intent
-
-- `website/docs/planned-features.md`, feature `self-extracting-installer`
-- Prior review findings M6 and Q3 from `nistasis.issues_resolved.md`
-
 ## Users
 
 - Operators running systemd Linux distros without native deb/rpm support.
@@ -206,9 +201,8 @@ In `release_client.yml`, after `verify_artifacts.sh`:
 ## Affected Docs
 
 - `packages/client/README.md` (document `.run` installer usage)
-- `website/docs/planned-features.md` (keep feature status and delivered behavior
-  reconciled as the feature moves from `in-spec` to `in-progress` and
-  `completed`)
+- `website/docs/operations/client-installation.md` (operator instructions)
+- `website/docs/features/self-extracting-installer/index.md` (delivered behavior and design differences)
 
 ## Suggested Validation
 

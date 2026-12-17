@@ -18,6 +18,7 @@ described in [Deployment](../operations/deployment.md).
 | `NIXSTASIS_FORCE_SSL`                                                    | Enforces HTTPS with HSTS, honoring `X-Forwarded-Proto` from Caddy; defaults to `true`.                                                                                                |
 | `CHECK_ORIGIN_EXTRA`                                                     | Extra allowed WebSocket origins; defaults to `localhost,127.0.0.1`.                                                                                                                   |
 | `NIXSTASIS_PROXY_AUTH_TOKEN`                                             | Secret of at least 32 bytes shared only by Caddy and Phoenix. Caddy sets `X-Nixstasis-Proxy-Token` on every proxied request, and Phoenix trusts operator claims only when it matches. |
+| `NIXSTASIS_PROVISIONING_BASE_URL`                                        | Optional bootstrap service URL. When unset, Phoenix derives the per-device provisioning host from `BASE_DOMAIN`.                                                                      |
 | `NIXSTASIS_SSH_FRP_HOST`                                                 | Host Phoenix uses for SSH terminal connections through the FRPS TCP mux; Compose uses the internal `frps` service.                                                                    |
 | `NIXSTASIS_E2E_ENABLED`                                                  | Enables the `/e2e` API; disabled by default.                                                                                                                                          |
 | `NIXSTASIS_E2E_RUNNER_ID`, `NIXSTASIS_E2E_RUNNER_TOKEN`                  | The E2E runner identity and its token of at least 32 bytes; required when E2E is enabled.                                                                                             |
@@ -40,13 +41,14 @@ described in [Deployment](../operations/deployment.md).
 
 ## FRPS
 
-| Variable                                                                | Purpose                                                             |
-|-------------------------------------------------------------------------|---------------------------------------------------------------------|
-| `FRP_VERSION`                                                           | Pinned FRP release used by the FRPS image and the client simulator. |
-| `FRPS_BIND_PORT`                                                        | Published port that device `frpc` connects to.                      |
-| `FRPS_HTTP_PORT`                                                        | Internal HTTP vhost port that Caddy forwards device hosts to.       |
-| `FRPS_TCPMUX_PORT`                                                      | Internal TCP mux port that Phoenix uses for SSH and PCP.            |
-| `FRPS_DASHBOARD_PORT`, `FRPS_DASHBOARD_USER`, `FRPS_DASHBOARD_PASSWORD` | The FRPS dashboard, reached through `frp-admin.<base-domain>`.      |
+| Variable                                                                | Purpose                                                                                                       |
+|-------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------|
+| `FRP_VERSION`                                                           | Pinned FRP release used by the FRPS image and the client simulator.                                           |
+| `FRP_LINUX_AMD64_SHA256`, `FRP_LINUX_ARM64_SHA256`                      | SHA-256 checksums of the Linux archives for `FRP_VERSION`. Keep both build arguments in sync with `prod.env`. |
+| `FRPS_BIND_PORT`                                                        | Published port that device `frpc` connects to.                                                                |
+| `FRPS_HTTP_PORT`                                                        | Internal HTTP vhost port that Caddy forwards device hosts to.                                                 |
+| `FRPS_TCPMUX_PORT`                                                      | Internal TCP mux port that Phoenix uses for SSH and PCP.                                                      |
+| `FRPS_DASHBOARD_PORT`, `FRPS_DASHBOARD_USER`, `FRPS_DASHBOARD_PASSWORD` | The FRPS dashboard, reached through `frp-admin.<base-domain>`.                                                |
 
 FRPS has no deployment-wide device secret: Phoenix authorizes each Login and NewProxy using short-lived, signed device
 credentials.

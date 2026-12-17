@@ -27,8 +27,9 @@ leak is in [Secret Rotation](../../operations/secret-rotation.md#frps-device-cre
 - **Tighter identity.** FRP route names are built from the device UUID the server assigned, credentials are signed per
   device, and Phoenix authorizes every FRPS `Login` and `NewProxy`.
 - **Leases.** Each lease records its own identity, owner, fixed profile, expiry, and revocation. The remote-access
-  fields on a device only mirror the current lease; they never grant access themselves. A provisioning delivery uses
-  its own UUID to pick up the same lease after a restart, and can never renew or close another operator's access.
+  fields on a device only mirror the current lease. A manager restart preserves live session owners. A full application
+  restart closes sessions that lost their owners. A provisioning delivery uses its own UUID to pick up the same lease
+  after a restart and can never renew or close another operator's access.
 - **Which lease wins.** A provisioning lease wins over browser and direct leases; otherwise the newest wins. The winning
   lease sets both the profile and how long access lasts. FRPS checks that exact lease, so another open lease cannot
   make a revoked credential valid again.

@@ -1,9 +1,7 @@
 defmodule NixstasisWeb.DeviceCommandController do
   use NixstasisWeb, :controller
 
-  alias Nixstasis.CommandAllowlists
   alias Nixstasis.Devices
-  alias Nixstasis.Scripts
   alias NixstasisWeb.DeviceAuthentication
   alias NixstasisWeb.Plugs.RateLimiter
 
@@ -11,17 +9,14 @@ defmodule NixstasisWeb.DeviceCommandController do
     with {:ok, device} <- fetch_device(device_id),
          :ok <- authenticate(conn, device),
          :ok <- RateLimiter.check_authenticated_device(device, :command_results) do
-      Scripts.ingest_command_results(device, results)
-      CommandAllowlists.ingest_command_results(device, results)
-
       case Devices.acknowledge_command_results(device, results) do
         {:ok, count} ->
           conn
           |> put_status(:accepted)
           |> json(%{data: %{acknowledged_count: count}})
 
-        {:error, _message} ->
-          error(conn, :unprocessable_entity, "invalid_results", "results must be a list")
+        {:error, :acknowledgement_failed} ->
+          error(conn, :service_unavailable, "acknowledgement_failed", "could not record command results")
       end
     else
       {:error, :not_found} -> error(conn, :not_found, "device_not_found", "Device not found")

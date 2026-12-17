@@ -575,10 +575,23 @@ dd {
 .connection {
 	font-weight: 500;
 }
+#actions,
 #ssh {
 	border-top: 1px solid var(--line);
 	padding: 20px 30px 24px;
 	font-size: 14px;
+}
+#run-action {
+	flex-wrap: wrap;
+	margin-top: 12px;
+}
+#action-choice {
+	flex: 1 1 14rem;
+	max-width: 100%;
+}
+#action-status:not(:empty) {
+	margin-top: 10px;
+	overflow-wrap: anywhere;
 }
 #ssh .between,
 #ssh .flex {
@@ -874,6 +887,7 @@ dialog input {
 	.access .web {
 		gap: 4px;
 	}
+	#actions,
 	#ssh {
 		padding: 16px;
 	}

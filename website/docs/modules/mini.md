@@ -15,6 +15,10 @@ The Worker decides who can connect. The agent controls which local service the t
   In `migrations/0001_mini.sql`, `devices` holds credential hashes, scope, capabilities, labels, hostnames,
   network digests and reported and pinned SSH keys. `leases` tracks reservations and cleanup progress.
   `presses` records button events, `lights` reserves indicators and `audit` records changes.
+- `src/actions.ts` validates device registrations and handles scoped requests. `migrations/0002_actions.sql`
+  adds the catalog and the latest request per device. `dashboard/actions.js` binds the menu to the current
+  device and revision. The client's `internal/mini/actions.go` runs the selected file through the
+  [shared Stary runtime](client-starlark-runtime.md) independently of connector and light timers.
 - Keep `src/operator.ts` dependency-free. It defines the [operator API](../reference/mini.md#operator-api)
   shared by the dashboard and Worker. Keep `src/constants.ts` and `src/keys.ts` usable in the browser,
   Worker and Node tests without runtime-specific imports.
@@ -28,7 +32,7 @@ The Worker decides who can connect. The agent controls which local service the t
 ## Entry points
 
 - [Client CLI](client-cli.md) uses `nixstasis register` for enrollment. `nixstasis pairing-code` reads the
-  pending proof locally. With `mini.enabled`, `nixstasis poll` enters `mini.Run` before script discovery or
+  pending proof locally. With `mini.enabled`, `nixstasis poll` enters `mini.Run` before periodic script discovery or
   command handling. A local button handler invokes `nixstasis button-pressed`.
 - [Client Transport](client-transport.md) sends registration, heartbeat and button requests to
   `/api/v1/devices/`. Heartbeats advertise `cloudflare-web-v1` and optionally `identify-v1` and `cloudflare-ssh-v1`.

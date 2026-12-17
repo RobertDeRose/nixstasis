@@ -269,3 +269,19 @@ func TestMiniSSHHeartbeat(t *testing.T) {
 		}
 	}
 }
+
+func TestMiniActionWireContract(t *testing.T) {
+	for _, extra := range []string{"", `,"script":"anything"`, `,"args":[]`} {
+		client := miniTestClient(func(req *http.Request) string {
+			b, err := io.ReadAll(req.Body)
+			if err != nil || !strings.Contains(string(b), `"actions-v1"`) || !strings.Contains(string(b), `"action_result":{"id":"prior","success":false}`) {
+				t.Fatalf("missing catalog or result: %s", b)
+			}
+			return `{"data":{"commands":[],"action":{"id":"job","revision":"test","action":"run","expires_at_ms":123` + extra + `}}}`
+		})
+		resp, err := client.MiniHeartbeat(t.Context(), "device", MiniReport{Actions: &ActionCatalog{Revision: "test"}, Result: &ActionResult{ID: "prior"}})
+		if err != nil || (resp.Action != nil) != (extra == "") {
+			t.Fatalf("action with extra %q: %+v %v", extra, resp.Action, err)
+		}
+	}
+}

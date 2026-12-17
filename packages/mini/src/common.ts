@@ -29,6 +29,7 @@ export type Device = {
 	/** Capability flags from the latest heartbeat, encoded as 0 or 1. */
 	web: number;
 	identify: number;
+	action_catalog: string | null;
 	label: string | null;
 	host: string | null;
 	/** Daily digest of the device's public egress address. */

@@ -2,8 +2,8 @@
 
 Mini connects the [Linux client](../client/README.md) to a Cloudflare Worker with a static dashboard and D1.
 The default Nixstasis installation still uses Phoenix and FRP. Mini provides enrollment, identification
-and time-limited web or native SSH access. Stary execution, provisioning and the Full command queue are
-outside this mode.
+and time-limited web or native SSH access. The same client runs [registered Stary actions](../../website/docs/operations/mini.md#register-local-actions)
+in Mini mode. Provisioning, periodic script discovery and the Full command queue remain Full features.
 
 ## Local checks
 

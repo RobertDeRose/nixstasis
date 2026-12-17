@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -200,6 +201,8 @@ func TestMiniOptIn(t *testing.T) {
 	const settings = `mini:
   enabled: true
   ssh_enabled: true
+  actions:
+    - {id: test, label: Run test, script: /opt/test.stary}
   label: Front panel
   host: box.local
   team_name: example
@@ -217,10 +220,11 @@ func TestMiniOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := MiniConfig{
+		Actions: []MiniAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary"}},
 		Enabled: true, SSHEnabled: true, TeamName: "example", Zone: "example.test", Origin: "http://127.0.0.1:80",
 		CloudflaredPath: "/opt/cloudflared", IdentifyPath: "/opt/identify", Label: "Front panel", Host: "box.local",
 	}
-	if cfg.Mini != want {
+	if !reflect.DeepEqual(cfg.Mini, want) {
 		t.Errorf("Mini config = %+v", cfg.Mini)
 	}
 }

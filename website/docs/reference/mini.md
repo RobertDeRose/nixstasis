@@ -71,6 +71,10 @@ also apply to explicitly configured intervals.
 - `mini.label` and `mini.host` are optional display values. The Go client accepts them and the Worker ignores
   malformed values. Both start with an ASCII letter or digit. Labels allow up to 48 characters including
   letters, digits, spaces, underscores, dots and hyphens. Hosts allow up to 127 letters, digits, dots and hyphens.
+- `mini.actions` defaults to an empty list. Register up to 12 local files with an absolute `.stary`
+  path in `script`, a unique `id` matching `^[a-z][a-z0-9-]{0,31}$` and a unique `label` following
+  the same rules as `mini.label`. Invalid or duplicate entries, unreadable scripts, invalid front
+  matter and invalid schemas prevent the configured poller from starting.
 - `mini.identify_path` enables the [light helper](#identification-hooks) when set to an absolute path.
 
 ## Device API
@@ -98,7 +102,7 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
 
 `{id}/heartbeat` accepts the following fields.
 
-- `capabilities` lists `cloudflare-web-v1` and optionally `identify-v1` and `cloudflare-ssh-v1`.
+- `capabilities` lists `cloudflare-web-v1` and optionally `identify-v1`, `cloudflare-ssh-v1` and `actions-v1`.
 - `connection_status` contains boolean `active` and optional string `error`. Report the current
   `remote_access_lease_id` with connector status.
 - `ssh_host_key` reports the device key for SSH. `ssh_authorized_key` confirms the temporary key on an
@@ -106,7 +110,15 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
 - `label` and `host` provide optional display values. An optional `identify` acknowledgment contains
   `id` and `state` (`flashing`, `stopped` or `failed`).
 
-HTTP 200 returns `commands: []`. Mini rejects nonempty command lists. The Worker can independently include
+With `actions-v1`, `actions` carries a `revision` (26 uppercase base32 characters) and `items`, each
+containing only `id` and `label`. The revision changes on startup and after each execution. A missing
+or malformed catalog withdraws the choices. A matching `action_result` contains a request UUID in `id`
+and a boolean `success`. No output or diagnostics are returned.
+
+HTTP 200 returns `commands: []`. Mini rejects nonempty command lists. An optional `action` supplies
+a request UUID in `id`, the chosen ID in `action`, the device revision and `expires_at_ms`. The
+client rejects additional fields and runs only the configured script under its local runtime policy,
+with a five-second ceiling. Polling continues during execution. The Worker can independently include
 an `identify` object with `id`, `expires_at_ms` and boolean `stop`. A route grant adds the following fields
 directly to `data`. Omitting the grant withdraws access.
 
@@ -143,6 +155,8 @@ Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `lastSeen`
 `identify`, `pressedAt` and `sharedIp`. The last field compares daily digests of public client IPs. The
 following fields can be null.
 
+- `actions` contains the public registration or null. `run` contains the last action label and state
+  or null. The states are `queued`, `sent`, `succeeded`, `failed`, `cancelled`, `expired` and `unconfirmed`.
 - `flash` contains `id`, `state` and `expires`. See [identification hooks](#identification-hooks).
 - `ssh` contains `fingerprint`, `pinned` and `changed` when a host key is available to an administrator or SSH operator.
 - `session` contains `id`, `kind`, `expires`, `state`, `url` and `sshConnection`. Only the owner and scoped
@@ -162,6 +176,7 @@ scope or enrollment state has changed. A rejection with pairing fields cannot re
 |-----------|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
 | `approve` | `code`, `scope`            | Administrator matches the pending device's pairing code and assigns the displayed scope.                                                |
 | `reject`  | `code`, `scope` if pending | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
+| `run`     | `action`, `revision`       | Request one advertised ID on an online device in scope. Only one request can be pending per device.                                     |
 | `flash`   | None                       | Request the scope's light slot for an online device advertising identification.                                                         |
 | `stop`    | `flash`                    | Cancel the matching light request by UUID.                                                                                              |
 | `open`    | None                       | Reserve web access on an online device advertising web support.                                                                         |
@@ -169,10 +184,16 @@ scope or enrollment state has changed. A rejection with pairing fields cannot re
 | `ssh`     | `publicKey`                | SSH operator supplies a temporary Ed25519 key distinct from the online device's verified, pinned key.                                   |
 | `close`   | `lease`                    | Owner or scoped administrator stops the matching lease by UUID.                                                                         |
 
+A request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
+A changed catalog, device revocation or lost scope cancels pending work. The Worker marks a selection
+sent before returning it once, with a 30-second execution deadline. If no result arrives within 90
+seconds of dispatch the outcome is unconfirmed. A new operator request is required to try again.
+See [Register local actions](../operations/mini.md#register-local-actions) for a working example.
+
 ## Polling and leases
 
 - A device is online if seen within six minutes. Idle poll intervals range from one second to five minutes, capped at
-  30 seconds with identification enabled. An active lease or reported failure caps the delay at ten seconds.
+  30 seconds with identification or local actions enabled. An active lease or reported failure caps the delay at ten seconds.
   While the light is active the client polls every second.
 - One web or SSH lease reserves a device for up to ten minutes from the request. Hostnames are
   `web-<lease>.<zone>` and `ssh-<lease>.<zone>`. D1 records `creating` during setup, `waiting` while the
@@ -216,10 +237,12 @@ authenticated [button event](#button) and never retries.
 ## Audit events
 
 D1 `audit` rows contain `id`, `at`, `device_id`, `actor` (Access subject or `system`), `action` and
-`lease_id`. The last field holds the lease UUID for access, the flash UUID for identification or null
-for enrollment and pinning.
+`lease_id`. The last field holds the lease UUID for access, the corresponding request UUID for a flash or
+custom action, or null for enrollment and pinning.
 
 - Enrollment and pinning record `approved`, `rejected` (including revocation) and `ssh-host-pinned`.
+- Custom actions record `action:<id>`, then `action-sent` or `action-cancelled` on a delivery decision
+  and `action-succeeded` or `action-failed` for an accepted result.
 - Identification records `identify-requested` and `identify-stop`.
 - Access records `requested` or `ssh-requested`, `provisioned`, `failed`, `stopped`, `withdrawn` and `closed`.
   `stopped` records an operator's request. `closed` records completed cleanup.

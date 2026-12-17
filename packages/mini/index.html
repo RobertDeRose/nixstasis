@@ -156,6 +156,14 @@
 							<dd>Shared public IP</dd>
 						</div>
 					</dl>
+					<section id="actions" aria-labelledby="actions-title" hidden>
+						<h2 id="actions-title">Actions</h2>
+						<form id="run-action" class="flex">
+							<select aria-label="Device action" id="action-choice" required></select>
+							<button type="submit" class="primary" id="run-selected">Run action</button>
+						</form>
+						<p id="action-status" role="status"></p>
+					</section>
 					<section id="ssh" aria-labelledby="ssh-title" hidden>
 						<div class="between">
 							<h2 id="ssh-title">SSH</h2>

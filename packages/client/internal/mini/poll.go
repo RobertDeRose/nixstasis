@@ -1,5 +1,5 @@
 // Package mini handles pairing, heartbeats, Cloudflare tunnels, optional
-// native SSH authorization and the identification light.
+// native SSH authorization, local Stary actions and the identification light.
 package mini
 
 import (
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/sshauth"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
@@ -44,9 +45,10 @@ type lease struct {
 func (l lease) ssh() bool { return l.authorization.SessionRef != "" }
 
 type session struct {
-	light indicator
-	cfg   config.MiniConfig
-	start func(context.Context, config.MiniConfig, transport.CloudflareGrant) (*connector, error)
+	actions actionRunner
+	light   indicator
+	cfg     config.MiniConfig
+	start   func(context.Context, config.MiniConfig, transport.CloudflareGrant) (*connector, error)
 
 	active   lease
 	last     lease // Retain retry limits independently of the reportable lease.
@@ -62,11 +64,15 @@ type session struct {
 // Run polls the Mini API until ctx is done. Only invalid local configuration
 // returns an error. If SSH IPC startup fails, Run logs a warning and continues
 // without SSH. Connector deadlines remain independent of heartbeat requests.
-func Run(ctx context.Context, cfg config.MiniConfig, idle time.Duration, client *transport.Client, id string) error {
+func Run(ctx context.Context, cfg config.MiniConfig, idle time.Duration, client *transport.Client, id string, runtime script.RuntimeConfig) error {
 	if err := validateLocal(cfg); err != nil {
 		return err
 	}
-	s := session{cfg: cfg, start: startConnector, light: indicator{run: identifyHelper(cfg.IdentifyPath)}}
+	jobs, err := loadActions(cfg.Actions, runtime)
+	if err != nil {
+		return err
+	}
+	s := session{actions: jobs, cfg: cfg, start: startConnector, light: indicator{run: identifyHelper(cfg.IdentifyPath)}}
 	if cfg.SSHEnabled {
 		ipcCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -100,6 +106,8 @@ func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeat
 		select {
 		case <-ctx.Done():
 			return
+		case result := <-s.actions.done:
+			s.actions.finish(result)
 		case err := <-s.light.done:
 			s.light.finish(err)
 		case <-time.After(s.delay(idle)):
@@ -112,8 +120,8 @@ func (s *session) delay(idle time.Duration) time.Duration {
 		return time.Second
 	}
 	delay := min(max(idle, time.Second), maxIdleInterval)
-	// Identification requests expire after 90 seconds. Leave time for retries.
-	if s.light.enabled() {
+	// Allow multiple polls within the 90-second light and action pickup windows.
+	if s.light.enabled() || s.actions.catalog != nil {
 		delay = min(delay, maxIdentifyInterval)
 	}
 	if s.active.leaseID != "" || s.failure != "" {
@@ -131,6 +139,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		s.fail("SSH host key changed or unavailable")
 	}
 	report := transport.MiniReport{
+		Actions: s.actions.catalog, Result: s.actions.result,
 		Status: s.status(ctx), LeaseID: s.active.leaseID, Label: s.cfg.Label, Host: s.cfg.Host,
 		IdentifyCapable: s.light.enabled(), Identify: s.light.report(ctx), SSHHostKey: s.access.hostKey,
 		SSHAuthorizedKey: s.active.authorization.PublicKey,
@@ -161,6 +170,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 	}
 	s.apply(ctx, response.MiniGrant, requested)
 	s.light.receive(ctx, response.Identify, requested)
+	s.actions.receive(ctx, response.Action)
 }
 
 func (s *session) apply(ctx context.Context, grant transport.MiniGrant, requested time.Time) {

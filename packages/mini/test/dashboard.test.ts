@@ -20,6 +20,7 @@ import {
 	canFlash,
 	canOpen,
 	canRevoke,
+	canRun,
 	canStop,
 	confirmLabel,
 	connectionLine,
@@ -59,6 +60,8 @@ const device: Device = {
 	pending: false,
 	identify: true,
 	failed: false,
+	actions: null,
+	run: null,
 	flash: null,
 	web: true,
 	session: null,
@@ -364,8 +367,15 @@ describe("SSH", () => {
 	});
 });
 
-describe("SSH panel handlers", () => {
+describe("device panel handlers", () => {
 	class Control {
+		dataset: Record<string, string> = {};
+		disabled = false;
+		add = vi.fn();
+		replaceChildren() {
+			this.value = "";
+		}
+		declare onchange: () => void;
 		hidden = false;
 		value = "";
 		textContent = "";
@@ -389,7 +399,14 @@ describe("SSH panel handlers", () => {
 	const writeText = vi.fn<(line: string) => Promise<void>>();
 	let panel: typeof import("../dashboard/ssh.js");
 	beforeAll(async () => {
-		for (const type of ["HTMLElement", "HTMLTextAreaElement", "HTMLButtonElement"])
+		for (const type of [
+			"HTMLElement",
+			"HTMLTextAreaElement",
+			"HTMLButtonElement",
+			"HTMLFormElement",
+			"HTMLSelectElement",
+			"Option",
+		])
 			vi.stubGlobal(type, Control);
 		vi.stubGlobal("document", page);
 		vi.stubGlobal("navigator", { clipboard: { writeText } });
@@ -414,6 +431,47 @@ describe("SSH panel handlers", () => {
 		panel.updateSsh(view);
 		return { view, change };
 	}
+	it("keeps an action only for the same device, visit and current registration", async () => {
+		const { bindActions, updateActions } = await import("../dashboard/actions.js");
+		const actions = { revision: "A".repeat(26), items: [{ id: "test", label: "Run test" }] };
+		const selected = { ...device, actions };
+		const { view, change } = setup(selected);
+		const menu = control("#action-choice");
+		const submit = () => control("#run-action").onsubmit({ preventDefault: vi.fn() });
+		bindActions(() => view, change);
+		updateActions(view);
+		expect(control("#actions").hidden).toBe(false);
+		expect(canRun({ ...selected, online: false })).toBe(false);
+		expect(canRun({ ...selected, run: { state: "sent", label: "Run test" } })).toBe(false);
+		expect(validSnapshot({ ...operator, devices: [selected] })).toBe(true);
+		expect(
+			validSnapshot({
+				...operator,
+				devices: [{ ...selected, actions: { ...actions, items: [{ id: "../", label: "Bad" }] } }],
+			}),
+		).toBe(false);
+		menu.value = "test";
+		menu.onchange();
+		view.selected = { ...selected, id: "b" };
+		submit();
+		expect(change).not.toHaveBeenCalled();
+		view.selected = selected;
+		updateActions(view);
+		menu.value = "test";
+		view.selected = { ...selected, actions: { ...actions, revision: "B".repeat(26) } };
+		submit();
+		expect(change).not.toHaveBeenCalled();
+		menu.value = "test";
+		menu.onchange();
+		updateActions(view);
+		submit();
+		expect(change).toHaveBeenCalledWith(view.selected, "run", {
+			action: "test",
+			revision: "B".repeat(26),
+		});
+		updateActions(null);
+		expect(control("#actions").hidden).toBe(true);
+	});
 	it("checks the visible line, current pin and deadlines even before the next redraw", async () => {
 		const selected = { ...device, session: ssh };
 		const { view } = setup(selected);

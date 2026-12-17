@@ -13,6 +13,63 @@ export const SESSION_STATES = [
 	"closing",
 	"busy",
 ] as const;
+
+/** Public local choices for this generation of the device process. */
+export type Catalog = { revision: string; items: { id: string; label: string }[] };
+
+/** Outcomes that may appear in the device detail view. */
+export const RUN_STATES = [
+	"queued",
+	"sent",
+	"succeeded",
+	"failed",
+	"cancelled",
+	"unconfirmed",
+	"expired",
+] as const;
+/** Public status without script content, output or actor identity. */
+export type ActionRun = { label: string; state: (typeof RUN_STATES)[number] };
+
+/** Validate registrations in both the Worker and browser. Reject paths and extra fields. */
+export function validCatalog(value: unknown): value is Catalog {
+	if (
+		!value ||
+		typeof value !== "object" ||
+		Object.keys(value).length !== 2 ||
+		!("revision" in value) ||
+		!("items" in value)
+	)
+		return false;
+	const { revision, items } = value;
+	if (
+		typeof revision !== "string" ||
+		!/^[A-Z2-7]{26}$/.test(revision) ||
+		!Array.isArray(items) ||
+		!items.length ||
+		items.length > 12
+	)
+		return false;
+	const ids = new Set<string>(),
+		labels = new Set<string>();
+	for (const item of items) {
+		if (
+			!item ||
+			typeof item !== "object" ||
+			Object.keys(item).length !== 2 ||
+			typeof item.id !== "string" ||
+			typeof item.label !== "string" ||
+			!/^[a-z][a-z0-9-]{0,31}$/.test(item.id) ||
+			!/^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,47}$/.test(item.label) ||
+			ids.has(item.id) ||
+			labels.has(item.label)
+		)
+			return false;
+		ids.add(item.id);
+		labels.add(item.label);
+	}
+	return true;
+}
+
 /** Actions accepted by the operator API. */
 export const ACTIONS = [
 	"approve",
@@ -21,6 +78,7 @@ export const ACTIONS = [
 	"close",
 	"flash",
 	"stop",
+	"run",
 	"pin-ssh",
 	"ssh",
 ] as const;
@@ -52,6 +110,8 @@ export type Device = {
 	pending: boolean;
 	online: boolean;
 	sharedIp: boolean;
+	actions: Catalog | null;
+	run: ActionRun | null;
 	identify: boolean;
 	web: boolean;
 	failed: boolean;

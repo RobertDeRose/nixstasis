@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
@@ -122,7 +123,7 @@ func TestMiniRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.SetAPIKey("test-token")
-	err = Run(ctx, localConfig(), 50*time.Millisecond, client, "device")
+	err = Run(ctx, localConfig(), 50*time.Millisecond, client, "device", script.RuntimeConfig{})
 	server.Close()
 	if err != nil || n != 3 {
 		t.Fatalf("Run returned %v after %d requests", err, n)

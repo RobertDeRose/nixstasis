@@ -4,80 +4,110 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width,initial-scale=1" />
 		<meta name="referrer" content="same-origin" />
+		<meta name="color-scheme" content="light dark" />
+		<link rel="icon" href="../server/priv/static/images/logo.svg" />
+		<link rel="license" href="../server/priv/static/fonts/noto-sans/OFL.txt" />
 		<title>Devices · Nixstasis Mini</title>
 		<link rel="stylesheet" href="./dashboard.css" />
 		<script type="module" src="./dashboard.js"></script>
 	</head>
 	<body>
-		<header>
-			<div class="shell">
-				<div class="top between">
-					<a class="brand flex" href="#devices"
-						><img id="brand" alt="" width="32" height="34" />Nixstasis <span>Mini</span></a
-					>
-					<div class="account flex">
-						<span id="operator"></span><span id="avatar" aria-hidden="true"></span>
-					</div>
-				</div>
-				<nav class="between" aria-label="Dashboard">
-					<a href="#devices" class="tab" aria-current="page">Devices</a>
-					<div class="flex">
-						<span id="scope"></span>
-						<button
-							id="filter-toggle"
-							class="link"
-							aria-expanded="false"
-							aria-controls="filters"
-							hidden
-						>
-							<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-								<circle cx="10" cy="10" r="7" />
-								<path d="m15 15 6 6" /></svg
-							>Filter
-						</button>
-						<button id="refresh" class="link" aria-label="Refresh devices" title="Refresh devices">
-							<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-								<path d="M21 6v5h-5M3 18v-5h5M5 8a8 8 0 0 1 14-1l2 4M3 13l2 4a8 8 0 0 0 14-1" />
-							</svg>
-						</button>
-					</div>
-				</nav>
+		<header class="sidebar">
+			<a class="brand flex" href="#devices">
+				<img src="../server/priv/static/images/logo.svg" alt="" width="40" height="42" />
+				<span>Nixstasis <small>Mini</small></span>
+			</a>
+			<nav aria-label="Dashboard">
+				<a href="#devices" aria-current="page"
+					><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+						<path
+							d="M4 4h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 8a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2M6 8h3m-3 8h3m8 0h.01M17 8h.01"
+						/></svg
+					>Devices</a
+				>
+				<a href="#review"
+					><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+						<path
+							d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8 14l3 3 5-6"
+						/></svg
+					>Review visit<span id="confirmed" hidden></span
+				></a>
+			</nav>
+			<div class="themes flex" role="group" aria-label="Appearance">
+				<button
+					type="button"
+					aria-label="Use system theme"
+					title="Use system theme"
+					data-theme="system"
+					aria-pressed="true"
+				>
+					<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M4 4h16a2 2 0 0 1 2 2v10H2V6a2 2 0 0 1 2-2ZM9 20h6m-3-4v4" />
+					</svg>
+				</button>
+				<button
+					type="button"
+					aria-label="Use light theme"
+					title="Use light theme"
+					data-theme="light"
+					aria-pressed="false"
+				>
+					<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+						<path
+							d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"
+						/>
+					</svg>
+				</button>
+				<button
+					type="button"
+					aria-label="Use dark theme"
+					title="Use dark theme"
+					data-theme="dark"
+					aria-pressed="false"
+				>
+					<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M21 14a9.5 9.5 0 0 1-11-11A9.5 9.5 0 1 0 21 14Z" />
+					</svg>
+				</button>
+			</div>
+			<div class="account flex">
+				<span id="avatar" aria-hidden="true"></span>
+				<div><strong id="scope"></strong><small id="operator"></small></div>
+				<button id="refresh" class="link" aria-label="Refresh devices" title="Refresh devices">
+					<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M21 6v5h-5M3 18v-5h5M5 8a8 8 0 0 1 14-1l2 4M3 13l2 4a8 8 0 0 0 14-1" />
+					</svg>
+				</button>
 			</div>
 		</header>
 		<main class="shell">
 			<p role="alert" id="error" hidden></p>
 			<p id="loading" role="status">Checking your access…</p>
 			<section id="finder" hidden>
-				<a class="back" href="#devices" hidden>← Back to devices</a>
-				<div class="heading between">
-					<div>
-						<h1 tabindex="-1">Find a device</h1>
-						<p></p>
-					</div>
-					<div class="tools flex">
-						<button class="link" id="check">
-							<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-								<path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M7 8v8m3-8v8m4-8v8m3-8v8" /></svg
-							>Check label
-						</button>
-						<a href="#review" id="review" class="button" hidden></a>
-					</div>
+				<div class="heading">
+					<h1 tabindex="-1">Devices</h1>
+					<p></p>
+					<button id="check">
+						<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+							<path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M7 8v8m3-8v8m4-8v8m3-8v8" /></svg
+						>Check label
+					</button>
+					<form id="filters" role="search" class="flex">
+						<input
+							type="search"
+							id="search"
+							aria-label="Find a device"
+							placeholder="Search devices"
+						/>
+						<select id="filter" aria-label="Device status">
+							<option value="all">All devices</option>
+							<option value="online">Online</option>
+							<option value="pending">Pending</option>
+							<option value="sessions">Sessions</option>
+						</select>
+						<button type="reset" class="link">Clear</button>
+					</form>
 				</div>
-				<form id="filters" role="search" class="flex" hidden>
-					<input
-						type="search"
-						id="search"
-						aria-label="Find a device"
-						placeholder="Name, host, label or MAC"
-					/>
-					<select id="filter" aria-label="Device status">
-						<option value="all">All devices</option>
-						<option value="online">Online</option>
-						<option value="pending">Pending</option>
-						<option value="sessions">Sessions</option>
-					</select>
-					<button type="reset" class="link">Clear</button>
-				</form>
 				<div class="card">
 					<div class="list-head between">
 						<strong id="count"></strong><small id="light-info"></small>
@@ -107,10 +137,7 @@
 				</details>
 			</section>
 			<section id="detail" hidden>
-				<div class="between">
-					<a class="back" href="#devices">← Back to devices</a
-					><a href="#review" class="review" hidden>Review visit</a>
-				</div>
+				<a class="back" href="#devices">← Back to devices</a>
 				<article class="card">
 					<div class="web-top between">
 						<strong class="flex"
@@ -226,7 +253,7 @@
 						<div class="state"></div>
 					</div>
 				</div>
-				<div class="matches"><span></span><small></small></div>
+				<div class="matches"><span class="status"></span><small></small></div>
 				<div class="actions flex"></div>
 			</li>
 		</template>

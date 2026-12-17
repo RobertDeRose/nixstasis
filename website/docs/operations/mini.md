@@ -140,6 +140,10 @@ Omit `label` and `host` if unnecessary. On devices with a light, install the
 
 ## Identify a device and open its web UI
 
+Open **Devices** in the sidebar or the phone's bottom navigation. **Review visit** shows the devices
+you have confirmed in this tab. The appearance controls follow the system by default. Choose light or
+dark to override it for this dashboard in the current browser.
+
 Search by full label, the four digits after AP or the MAC. A debounced button press can move the device
 to the top of the list. A shared public IP is only a hint, especially on VPNs or mobile networks.
 Choose **Flash light** where available and check the physical device. **Found it** and **Undo** change

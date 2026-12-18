@@ -154,9 +154,9 @@ Choose **Add to visit** on the same device row as soon as you identify it. The c
 The control is also available in device details. Flashing LEDs and pressing a device button leave
 the selection up to you.
 
-To select several devices, choose **Add to visit** on **Devices** or **Review visit**. Check or
-uncheck rows to update the visit immediately. Search and filters keep your selections. Choose
-**Done** to return to the list. You can also choose **Remove from visit** in details or review.
+To select several devices, open **Review visit** and choose **Edit visit**. Check or uncheck
+rows to update the visit immediately. Search and filters keep your selections. Choose **Done**
+to return to **Review visit**. You can also choose **Remove from visit** in details or review.
 
 In **Review visit**, choose **Clear visit** to remove all devices from this tab's list at once.
 **Undo** restores the list until you change the selection or reload the page. Clearing the visit

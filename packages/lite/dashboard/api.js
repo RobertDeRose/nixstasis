@@ -50,6 +50,7 @@ function validDevice(d) {
 				SESSION_KINDS.includes(session.kind) &&
 				SESSION_STATES.includes(session.state) &&
 				nullableText(session.url) &&
+				(session.native === undefined || typeof session.native === "boolean") &&
 				(session.terminalUrl === undefined || typeof session.terminalUrl === "string") &&
 				nullableText(session.sshConnection)))
 	);

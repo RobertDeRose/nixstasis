@@ -105,6 +105,7 @@ export type Session = {
 	url: string | null;
 	sshConnection: string | null;
 	terminalUrl?: string;
+	native?: boolean;
 };
 /** Dashboard device projection. Times are server epoch milliseconds. */
 export type Device = {

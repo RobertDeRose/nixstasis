@@ -167,12 +167,11 @@ export function visitList(hash) {
 
 /**
  * @param {boolean} confirmed Already added to this visit.
- * @param {boolean} recent Current button press.
  * @param {"devices"|"review"|"detail"} page Current dashboard page.
- * @return {string} Visit action, or an empty string for routine device rows.
+ * @return {string} Stable visit control independent of press and action timing.
  */
-export function visitAction(confirmed, recent, page) {
-	if (page === "devices" && (!recent || confirmed)) return "";
+export function visitAction(confirmed, page) {
+	if (page === "devices" && confirmed) return "In visit";
 	return confirmed ? "Remove from visit" : "Add to visit";
 }
 
@@ -346,6 +345,8 @@ export function sshNotes(model, d, now, line, busy) {
 	} else if (!model.ssh) notes.push("Your account cannot request SSH access.");
 	else if (d.session?.kind === "web") notes.push("End web access before requesting SSH.");
 	else if (!d.session && !d.online) notes.push("SSH requires an online device.");
+	else if (d.session?.native && freshSession(d, now))
+		notes.push("Native SSH is ready. Return to your terminal.");
 	else if (freshSession(d, now) && !line && !d.session?.terminalUrl && !busy)
 		notes.push("SSH connection line unavailable.");
 	return notes.join(" ");

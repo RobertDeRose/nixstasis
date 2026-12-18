@@ -46,7 +46,9 @@ The Worker decides who can connect. The agent controls which local service the t
   `cloudflare-ssh-v1` and `browser-ssh-v1`.
 - The dashboard reads the [device list](../reference/lite.md#device-list) and posts [actions](../reference/lite.md#actions).
   The browser obtains a short-lived [ticket](../reference/lite.md#browser-terminal) from the Worker.
-  For native SSH the technician runs `packages/lite/bin/nixstasis-lite-ssh` locally to generate a temporary key.
+  For native SSH, `dashboard/native.js` requests a short-lived launch from `src/native.ts`.
+  `packages/lite/bin/nixstasis-lite-native` handles the local key and Access sign-in for OpenSSH.
+  `packages/lite/bin/nixstasis-lite-ssh` supports the manual key exchange.
 - The scheduled Worker calls `sweep` to withdraw expired or unauthorized leases and retry unfinished cleanup.
 
 ## Boundaries

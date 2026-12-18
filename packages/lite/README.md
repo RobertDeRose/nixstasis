@@ -5,6 +5,9 @@ The default Nixstasis installation still uses Phoenix and FRP. Lite provides enr
 and time-limited web, browser SSH or native SSH access. The same client runs [registered Stary actions](../../website/docs/operations/lite.md#register-local-actions)
 in Lite mode. Provisioning, periodic script discovery and the Full command queue remain Full features.
 
+For automatic native SSH, [install the technician helper](../../website/docs/operations/lite.md#set-up-automatic-native-ssh)
+on the computer that opens the link. Browser SSH uses the built-in terminal.
+
 ## Local checks
 
 From the repository root, run `mise run lite:check` to install locked dependencies, check the code, run the tests

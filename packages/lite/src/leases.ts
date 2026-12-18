@@ -35,7 +35,7 @@ function authorizes(role: Role | null, scope: string | null, kind: Lease["kind"]
 	return role?.scope === scope && (kind === "web" || role.ssh);
 }
 
-type LeaseFields = Pick<Lease, "phase" | "hostname" | "expires" | "kind" | "ssh_key">;
+type LeaseFields = Pick<Lease, "phase" | "hostname" | "expires" | "kind" | "ssh_key" | "native">;
 /** Nullable projection from the device list's LEFT JOIN, including its owner match. */
 export type LeaseViewRow = Pick<
 	Device,
@@ -79,6 +79,7 @@ export async function leaseView(
 		expires: d.expires,
 		state,
 		kind: d.kind,
+		...(owner && ssh && d.native ? { native: true } : {}),
 		...(state === "ready" && terminal && d.ssh_key && d.ssh_pin && d.ssh_host === d.ssh_pin
 			? { terminalUrl: "https://" + d.hostname + "/" }
 			: {}),
@@ -201,7 +202,8 @@ async function confirmAccess(env: Env, row: Lease, path: string) {
 /**
  * Reserves a device and checkpoints each remote resource before publishing access.
  *
- * @param input Temporary operator public key for SSH sessions.
+ * @param options Temporary key and optional native launch pin, or a browser terminal request.
+ * @return Reservation ID after successful provisioning.
  * @throws Problem if access is unavailable or provisioning fails. A failed attempt reserves the route until cleanup.
  */
 export async function open(
@@ -209,12 +211,12 @@ export async function open(
 	user: Operator,
 	device: string,
 	kind: Lease["kind"],
-	input?: unknown,
-	browser = false,
+	options: { publicKey?: unknown; browser?: boolean; pin?: string } = {},
 ) {
 	if (kind === "web") check(webPath(env.WEB_PATHS, device), 503, "Invalid device web path");
+	const { browser = false, pin = null } = options;
 	check(!browser || kind === "ssh", 400, "Invalid browser session");
-	const key = kind === "ssh" && !browser ? publicKey(input) : null;
+	const key = kind === "ssh" && !browser ? publicKey(options.publicKey) : null;
 	if (kind === "ssh") {
 		check(authorizes(user, user.scope, kind), 403, "SSH permission required");
 		check(browser || key, 400, "Use the temporary Ed25519 public key from nixstasis-lite-ssh");
@@ -233,9 +235,9 @@ export async function open(
 	// device capabilities inside the reservation to cover concurrent heartbeats.
 	const [result] = await db.batch([
 		db
-			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck,kind,ssh_key)
-      SELECT ?1,id,?2,?3,?4,'creating',?5,?6,1,?7,CASE WHEN ?12=1 THEN terminal_key ELSE ?8 END FROM devices WHERE id=?9 AND scope=?10 AND status='approved'
-      AND last_seen>=?11 AND ((?7='web' AND web=1) OR (?7='ssh' AND ssh_host=ssh_pin AND ((?12=1 AND terminal_key IS NOT NULL AND terminal_key!=ssh_host) OR (?12=0 AND ssh_host!=?8 AND ?8 IS NOT terminal_key))))
+			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck,kind,ssh_key,native)
+      SELECT ?1,id,?2,?3,?4,'creating',?5,?6,1,?7,CASE WHEN ?12=1 THEN terminal_key ELSE ?8 END,?13 IS NOT NULL FROM devices WHERE id=?9 AND scope=?10 AND status='approved'
+      AND (?13 IS NULL OR ssh_pin=?13) AND last_seen>=?11 AND ((?7='web' AND web=1) OR (?7='ssh' AND ssh_host=ssh_pin AND ((?12=1 AND terminal_key IS NOT NULL AND terminal_key!=ssh_host) OR (?12=0 AND ssh_host!=?8 AND ?8 IS NOT terminal_key))))
       ON CONFLICT(device_id) DO NOTHING`)
 			.bind(
 				id,
@@ -250,6 +252,7 @@ export async function open(
 				user.scope,
 				now - onlineWindow,
 				Number(browser),
+				pin,
 			),
 		audit(
 			db,
@@ -278,6 +281,7 @@ export async function open(
 			audit(db, device, user.subject, "provisioned", id),
 		]);
 		check(updated.meta.changes === 1, 409, "Session cancelled");
+		return id;
 	} catch {
 		await db.batch([
 			db

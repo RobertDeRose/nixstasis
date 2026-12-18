@@ -167,6 +167,7 @@ following fields can be null.
 - `session` contains `id`, `kind`, `expires`, `state`, `url` and `sshConnection`. Only the owner and scoped
   administrators see the ID. Only a ready owner receives a web `url`, a browser `terminalUrl` or a native
   `sshConnection` of the form `<hostname> <pinned OpenSSH host key> <temporary key SHA256 fingerprint>`.
+  An owner sees `native: true` for a helper-managed native session.
   Both SSH variants require SSH permission. The optional `terminalUrl` is absent for other sessions.
 
 ### Actions
@@ -193,6 +194,22 @@ A changed catalog, device revocation or lost scope cancels pending work. The Wor
 sent before returning it once, with a 30-second execution deadline. If no result arrives within 90
 seconds of dispatch the outcome is unconfirmed. A new operator request is required to try again.
 See [Register local actions](../operations/lite.md#register-local-actions) for a working example.
+
+### Native launch
+
+Both requests require the same operator headers as other [actions](#actions) and explicit SSH permission.
+
+- `POST /api/operator/devices/{device}/native` accepts `{}`. It checks scope, approval, host pin,
+  current availability and online status. It returns a random `id` and `lifetime` of 120000 milliseconds.
+  Issuing a new link for the same device and subject replaces the old one. No tunnel is provisioned.
+- `POST /api/operator/devices/{launch}/connect` accepts `publicKey`, a temporary Ed25519 public key.
+  The Worker consumes the launch once for the same Access subject, email and scope. It rechecks
+  the original pin and device availability while reserving SSH. The response contains `device` and
+  `lease` UUIDs. The helper waits for the matching ready `sshConnection` and closes only that lease.
+
+The scheduled Worker prunes expired launches. The link contains only a local alias with a lookup ID.
+The technician's [local profile](../operations/lite.md#set-up-automatic-native-ssh) fixes the dashboard
+and zone. The helper verifies the host key and temporary key fingerprints before opening the proxy.
 
 ### Browser terminal
 

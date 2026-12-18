@@ -513,6 +513,22 @@ li.pressed {
 .actions {
 	flex-wrap: wrap;
 }
+li .confirm {
+	min-width: 7rem;
+}
+li .confirm::before {
+	content: "+";
+	font-size: 1rem;
+}
+li .confirm[aria-pressed="true"] {
+	background: var(--selected);
+}
+li .confirm[aria-pressed="true"]::before {
+	content: "✓";
+}
+li .confirm:not([aria-pressed])::before {
+	content: none;
+}
 .quick {
 	max-width: 100%;
 	white-space: normal;
@@ -902,11 +918,19 @@ dialog input {
 		align-content: center;
 		max-width: none;
 	}
+	li .actions .quick,
+	li .actions .web :is(button:not(.link), .button, .connection) {
+		flex-basis: 40%;
+	}
 	li .web .link {
 		flex: none;
+		order: 2;
 	}
 	li .actions .confirm {
-		flex-basis: 100%;
+		order: 1;
+		flex: 1 0 52%;
+		justify-content: flex-start;
+		padding-inline: 0.5rem;
 	}
 	.back {
 		margin-bottom: 0.5rem;
@@ -960,6 +984,17 @@ dialog input {
 		width: 0.875rem;
 	}
 }
+#native-launch,
+#manual-toggle {
+	margin-top: 0.75rem;
+}
+#launch-result {
+	display: block;
+	overflow-wrap: anywhere;
+}
+#launch-result:not(:empty) {
+	margin-top: 0.5rem;
+}
 #terminal-options,
 #terminal-link,
 #ssh-ready,
@@ -972,6 +1007,7 @@ dialog input {
 	margin-top: 0.5rem;
 	overflow-wrap: anywhere;
 }
+#launch-options .flex > *,
 #terminal-options button,
 #native-open,
 #native-copy {

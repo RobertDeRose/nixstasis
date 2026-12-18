@@ -58,6 +58,8 @@ export type Lease = {
 	device_id: string;
 	kind: Session["kind"];
 	ssh_key: string | null;
+	/** The local helper manages this SSH lease and its temporary key. */
+	native: number;
 	email: string;
 	subject: string;
 	hostname: string;

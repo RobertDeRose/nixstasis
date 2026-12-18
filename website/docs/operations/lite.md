@@ -149,8 +149,10 @@ Search by full label, the four digits after AP or the MAC. A debounced button pr
 to the top of the list. A shared public IP is only a hint, especially on VPNs or mobile networks.
 If the device offers **Flash LEDs**, press it once and look for the pattern.
 
-In device details, choose **Add to visit** to include the device immediately. The same shortcut
-appears on the device row for one minute after a physical button press.
+Choose **Add to visit** on the same device row as soon as you identify it. The control changes to
+**In visit** and the review count updates without leaving the list. Tap **In visit** to undo the selection.
+The control is also available in device details. Flashing LEDs and pressing a device button leave
+the selection up to you.
 
 To select several devices, choose **Add to visit** on **Devices** or **Review visit**. Check or
 uncheck rows to update the visit immediately. Search and filters keep your selections. Choose
@@ -285,10 +287,38 @@ configured server origin must match the URL technicians use to reach the dashboa
 
 ### Connect from a technician machine
 
+#### Set up automatic native SSH
+
+Install OpenSSH, Python 3.9 or newer and [client-side cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/use-cases/ssh/ssh-cloudflared-authentication/)
+on macOS or Linux. From the repository root run the installer with the dashboard hostname and
+the tunnel zone. Use bare names without paths or URL schemes.
+
+```sh
+packages/lite/bin/nixstasis-lite-native --install console.example.com example.com
+```
+
+For **Open in Terminal**, put `Include ~/.ssh/nixstasis-lite/openssh.conf` at the top of
+`~/.ssh/config` once. Use a registered `ssh://` handler that honors OpenSSH configuration.
+The helper's profile matches only `*.lite-ssh.invalid`. The installer leaves your main configuration
+untouched. **Copy SSH command** selects the same profile with `ssh -F` and works without the Include.
+Keep the installed Python and Cloudflare executables available. Repeat the installer if their paths change.
+
+#### Start a native session
+
+1. Choose **Native SSH** on the device. This prepares a one-use link for two minutes without reserving the board.
+2. Choose **Open in Terminal** and accept the browser's prompt, or choose **Copy SSH command** and
+   run it in a local terminal. Both choices use the same link. Sign in with the same operator account.
+3. Wait for the helper to request access and verify the pinned host. It generates a fresh Ed25519 key
+   on the computer and registers the public key automatically.
+4. Exit the shell normally. The helper removes the temporary files and requests closure of this lease.
+   If interrupted, check the device and use **Stop access** if needed. Get a new link for a new shell.
+
+#### Connect with a manually supplied key
+
 1. Install OpenSSH and [client-side cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/use-cases/ssh/ssh-cloudflared-authentication/)
    on macOS or Linux. From the repository root run `packages/lite/bin/nixstasis-lite-ssh example.com`
    with your bare zone. The helper also accepts `NIXSTASIS_LITE_ZONE` or prompts for the zone.
-2. Leave the helper running. Choose **Native SSH** if offered. Paste only the temporary **public**
+2. Leave the helper running. Choose **Use a public key manually**. Paste only the temporary **public**
    key into the device detail page and choose **Request SSH**.
 3. Once the device and Access are ready, choose **Copy connection**. Paste the line into the waiting
    helper. It checks the zone and temporary key fingerprint, pins the approved host key and starts
@@ -297,7 +327,7 @@ configured server origin must match the URL technicians use to reach the dashboa
 4. Choose **Stop access** after disconnecting. The helper removes temporary key files on normal exit.
    The lease stays open until stopped, withdrawn or expired. Use a fresh key for each request.
 
-#### Open in Terminal and Copy SSH command
+#### Optional links for the manual exchange
 
 Run `packages/lite/bin/nixstasis-lite-ssh --links example.com` for the same exchange. After Access
 sign-in the helper waits with a temporary OpenSSH profile for this lease. Keep it open while connecting.

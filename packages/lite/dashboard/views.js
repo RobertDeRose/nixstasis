@@ -15,7 +15,7 @@ import {
 	lockKey,
 	quickAction,
 	canRevoke,
-	confirmLabel,
+	visitAction,
 	deviceHash,
 	deviceHint,
 	deviceStatus,
@@ -72,9 +72,10 @@ function updateAccess(root, d, view) {
  * @param {HTMLElement} root Device row or detail.
  * @param {Device} d Listed device.
  * @param {View} view Current dashboard state.
+ * @param {"devices"|"review"|"detail"} page Current dashboard page.
  * @return {void}
  */
-function updateUnit(root, d, view) {
+function updateUnit(root, d, view, page) {
 	const { model, found, pending, now } = view;
 	root.dataset.id = d.id;
 	const fresh = pressed(d, now);
@@ -90,10 +91,10 @@ function updateUnit(root, d, view) {
 	quick.dataset.choice = choice?.id ?? "";
 	quick.dataset.revision = d.actions?.revision ?? "";
 	text(quick, choice?.label ?? "");
-	const confirmed = found.has(d.id);
 	const confirm = child(root, ".confirm");
-	text(confirm, confirmLabel(confirmed, fresh));
-	confirm.classList.toggle("found", confirmed);
+	const label = visitAction(found.has(d.id), fresh, page);
+	confirm.hidden = !label;
+	text(confirm, label);
 	for (const action of ["approve", "reject"]) {
 		const button = child(root, '[data-action="' + action + '"]', HTMLButtonElement);
 		button.hidden = !d.pending || !model.admin;
@@ -126,12 +127,12 @@ setupUnit(detail);
  */
 function showDetail(d, view) {
 	const { model, found, pending, now } = view;
-	updateUnit(detail, d, view);
+	updateUnit(detail, d, view, "detail");
 	const ssh = accessKind(d, pending.get(accessLock(d.id))) === "ssh";
 	text(el("detail-title"), ssh || d.ssh ? "Device access" : "Device web UI");
 	text(el("access-label"), ssh ? "SSH access" : "Web access");
 	text(child(detail, "h1"), name(d));
-	text(child(detail, ".hint"), deviceHint(d, now));
+	text(child(detail, ".hint"), deviceHint(d, now, found.has(d.id)));
 	text(child(detail, ".status"), deviceStatus(d));
 	text(child(detail, ".seen"), age(d.lastSeen, now));
 	text(child(detail, ".mac"), d.mac);
@@ -148,9 +149,10 @@ function showDetail(d, view) {
 /**
  * @param {Device} d Listed device.
  * @param {View} view Current dashboard state.
+ * @param {boolean} review Whether this is the visit review.
  * @return {HTMLElement} Stable list item.
  */
-function row(d, view) {
+function row(d, view, review) {
 	const { now } = view;
 	let item = rows.get(d.id);
 	if (!item) {
@@ -160,7 +162,7 @@ function row(d, view) {
 		setupUnit(item);
 		rows.set(d.id, item);
 	}
-	updateUnit(item, d, view);
+	updateUnit(item, d, view, review ? "review" : "devices");
 	const link = child(item, ".name", HTMLAnchorElement);
 	link.href = deviceHash(d);
 	text(link, name(d));
@@ -189,6 +191,7 @@ function showList(view, review) {
 			: `Press the device button to move it to the top of the list.`,
 	);
 	el("help").hidden = review;
+	el("add-to-visit").hidden = !review;
 	el("filters", HTMLFormElement).hidden = review;
 
 	const query = el("search", HTMLInputElement).value;
@@ -212,7 +215,7 @@ function showList(view, review) {
 		}
 	}
 	devices.forEach((d, index) => {
-		const item = row(d, view);
+		const item = row(d, view, review);
 		if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
 	});
 	message("empty", devices.length ? "" : emptyMessage(review, model.devices.length));

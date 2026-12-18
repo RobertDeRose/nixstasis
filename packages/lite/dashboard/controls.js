@@ -98,7 +98,7 @@ export function bindControls(getView, mark, change, render) {
 		}
 	});
 
-	el("check").onclick = () => {
+	el("add-to-visit").onclick = () => {
 		const view = getView();
 		if (view) ask("label", undefined, view.model.scope);
 	};

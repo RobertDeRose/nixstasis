@@ -1,10 +1,13 @@
 package script
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -152,6 +155,40 @@ def main():
 	}
 }
 
+func TestMQTTWaitStopsAtScriptDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err := awaitToken(ctx, pendingToken{}, "subscribe", 3*time.Second)
+		if !errors.Is(err, ErrTimeout) || time.Since(start) != time.Second {
+			t.Fatalf("wait returned %v after %v", err, time.Since(start))
+		}
+	})
+}
+
+func TestPubAndGetCancellationBeforePublish(t *testing.T) {
+	for _, cancelOnSubscribe := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(t.Context())
+		client := &fakeMQTTClient{reply: []byte("ok")}
+		if cancelOnSubscribe {
+			client.onSubscribe = cancel
+		}
+		r := NewRuntime(RuntimeConfig{Timeout: time.Second, MQTTPublishTopics: []string{"req"}, MQTTSubscribeTopics: []string{"resp"}})
+		r.mqttClient = client
+		_, err := r.Execute(ctx, "test.stary", `def main():
+    return {"reply": pub_and_get("req", "hi", "resp")}
+`)
+		cancel()
+		if !slices.Equal(client.unsubscribedTopics(), []string{"resp"}) {
+			t.Fatal("subscription was not cleaned up")
+		}
+		if (err != nil) != cancelOnSubscribe || client.published == cancelOnSubscribe {
+			t.Fatalf("cancel=%t published=%t err=%v", cancelOnSubscribe, client.published, err)
+		}
+	}
+}
+
 // fakeMQTTClient delivers a fixed reply to the subscribed handler on publish.
 // Unimplemented mqtt.Client methods panic through the nil embedded interface.
 type fakeMQTTClient struct {
@@ -160,6 +197,8 @@ type fakeMQTTClient struct {
 	reply []byte
 	// subscribeToken, when set, replaces the completed token Subscribe returns.
 	subscribeToken mqtt.Token
+	onSubscribe    func()
+	published      bool
 
 	mu           sync.Mutex
 	handler      mqtt.MessageHandler
@@ -177,6 +216,9 @@ func (c *fakeMQTTClient) Subscribe(_ string, _ byte, callback mqtt.MessageHandle
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.handler = callback
+	if c.onSubscribe != nil {
+		c.onSubscribe()
+	}
 	if c.subscribeToken != nil {
 		return c.subscribeToken
 	}
@@ -187,6 +229,7 @@ func (c *fakeMQTTClient) Subscribe(_ string, _ byte, callback mqtt.MessageHandle
 // by Subscribe, which must run first, and completes immediately.
 func (c *fakeMQTTClient) Publish(string, byte, bool, any) mqtt.Token {
 	c.mu.Lock()
+	c.published = true
 	handler := c.handler
 	c.mu.Unlock()
 	handler(c, fakeMQTTMessage{payload: c.reply})

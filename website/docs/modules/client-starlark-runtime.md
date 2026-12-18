@@ -68,6 +68,8 @@ See [Server Monitoring](server-monitoring.md#boundaries) for nesting and collect
   shipped command map has no generic `cat`.
 - **`pub_and_get`** publishes to MQTT and waits for a reply. Allowlist entries may use `+` and `#`, but scripts must
   name concrete topics, and wildcard entries never match `$`-prefixed system topics. Replies over 1 MiB fail the call.
+  The script deadline bounds connect, subscribe, publish and reply waits. Cancellation prevents the
+  next operation. It cannot retract a message already submitted to the broker.
 - **`json`** encodes and decodes JSON.
 
 ### Command policy

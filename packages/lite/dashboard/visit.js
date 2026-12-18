@@ -2,7 +2,8 @@
 
 /** @import {Snapshot} from "../src/operator.ts" */
 /** @import {View} from "./state.js" */
-/** @typedef {Pick<View,"found"|"visitKey">} Visit */
+/** @typedef {Pick<View,"found"|"visitKey"|"cleared">} Visit */
+/** @typedef {"clear"|"undo"|{id:string, add:boolean}} VisitEdit */
 
 /**
  * Reuse the current visit or restore selections from this tab's storage.
@@ -21,6 +22,26 @@ export function loadVisit(data, previous) {
 		// Storage can be unavailable in private browsing. Keep this visit in memory.
 	}
 	return { found, visitKey: key };
+}
+
+/**
+ * Keep one undo in memory for this operator until the next selection or reload.
+ * @param {Visit} visit Current tab's visit.
+ * @param {VisitEdit} edit Edit one device, clear the list or undo the clear.
+ * @return {void}
+ */
+export function editVisit(visit, edit) {
+	if (edit === "clear") {
+		if (!visit.found.size) return;
+		visit.cleared = visit.found;
+		visit.found = new Set();
+		return;
+	}
+	if (edit === "undo") {
+		if (visit.cleared) visit.found = visit.cleared;
+	} else if (edit.add) visit.found.add(edit.id);
+	else visit.found.delete(edit.id);
+	delete visit.cleared;
 }
 
 /**

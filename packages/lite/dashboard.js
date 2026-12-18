@@ -8,7 +8,7 @@ import { bindDialog, closeDialog, revalidateDecision } from "./dashboard/dialog.
 import { bindSsh, updateSsh } from "./dashboard/ssh.js";
 import { announce, el, message } from "./dashboard/dom.js";
 import { deviceHash, lockKey, name, nextExpiry } from "./dashboard/state.js";
-import { loadVisit, saveVisit } from "./dashboard/visit.js";
+import { editVisit, loadVisit, saveVisit } from "./dashboard/visit.js";
 import { render, showOperator, unavailable, updateTimes } from "./dashboard/views.js";
 
 /** @import {Action, Device, Snapshot} from "./src/operator.ts" */
@@ -16,7 +16,7 @@ import { render, showOperator, unavailable, updateTimes } from "./dashboard/view
 /** @typedef {typeof change} Change */
 /** @typedef {typeof mark} Mark */
 /** @import {Pending, View} from "./dashboard/state.js" */
-/** @import {Visit} from "./dashboard/visit.js" */
+/** @import {Visit, VisitEdit} from "./dashboard/visit.js" */
 
 const POLL_MS = 5000;
 const TICK_MS = 1000;
@@ -79,13 +79,23 @@ function redraw() {
  * @return {void}
  */
 function mark(d, add) {
-	const view = getView();
-	if (!view) return;
-	const { found } = view;
-	if (add) found.add(d.id);
-	else found.delete(d.id);
-	const saved = saveVisit(view);
-	announce(name(d) + (add ? " added to this visit." : " removed from this visit."));
+	updateVisit(
+		{ id: d.id, add },
+		name(d) + (add ? " added to this visit." : " removed from this visit."),
+	);
+}
+
+/**
+ * Apply one local edit, announce it and refresh all visit controls.
+ * @param {VisitEdit} edit Selection change.
+ * @param {string} status Screen reader announcement.
+ * @return {void}
+ */
+function updateVisit(edit, status) {
+	if (!model || !visit) return;
+	editVisit(visit, edit);
+	const saved = saveVisit(visit);
+	announce(status);
 	redraw();
 	if (!saved) message("error", "This visit is only available until you reload the page.");
 }
@@ -166,6 +176,10 @@ bindDialog(getView, change);
 bindSsh(getView, change);
 bindActions(getView, change);
 bindControls(getView, mark, change, redraw);
+el("clear-visit").onclick = () => {
+	if (visit?.cleared) updateVisit("undo", "Visit restored.");
+	else updateVisit("clear", "Visit cleared. Undo is available.");
+};
 el("refresh").onclick = () => {
 	message("error");
 	void refresh();

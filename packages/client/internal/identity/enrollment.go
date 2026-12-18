@@ -16,6 +16,9 @@ type Enrollment struct {
 	UUID             string `json:"uuid,omitempty"`
 	Token            string `json:"token"`
 	ReplacementToken string `json:"replacement_token,omitempty"`
+	// Reenrolling marks an approved token reused as the proposal. A shared
+	// identity file must still serve that credential during a retry.
+	Reenrolling bool `json:"reenrolling,omitempty"`
 	// MACAddress is fixed before the first registration request so retries and
 	// restarts never present the proof with a different MAC.
 	MACAddress string `json:"mac_address,omitempty"`
@@ -28,7 +31,7 @@ func NewToken() string {
 	return base64.RawURLEncoding.EncodeToString(token[:])
 }
 
-// LoadEnrollment also accepts the former UUID/token registration recovery file.
+// LoadEnrollment reads a prepared pair or an existing runtime identity.
 func (s *Store) LoadEnrollment() (Enrollment, error) {
 	data, err := os.ReadFile(s.path) // #nosec G304 -- path is provided by application configuration.
 	if errors.Is(err, os.ErrNotExist) {

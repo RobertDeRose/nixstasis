@@ -81,8 +81,8 @@ func loadLiteIcons(cfg config.IdentityConfig) transport.LiteIcons {
 	return icons
 }
 
-// runPoll loads the device credentials and resolves a stable MAC, then runs
-// heartbeats with failure backoff until a shutdown signal arrives.
+// runPoll loads credentials and starts the selected heartbeat loop. Full
+// resolves the identity MAC and backs off on failure. Lite manages its own cadence.
 func runPoll(cfg *config.Config) error {
 	startTime := time.Now()
 	slog.Info("Starting polling service")

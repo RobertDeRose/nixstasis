@@ -67,11 +67,16 @@ func (s *Store) Load() (Credentials, error) {
 		return Credentials{}, errors.New("identity file is empty")
 	}
 
-	var credentials Credentials
+	var credentials Enrollment
 	if err := json.Unmarshal([]byte(trimmed), &credentials); err != nil {
 		return Credentials{}, fmt.Errorf("identity file is not valid JSON: %w", err)
 	}
-	return normalizeCredentials(credentials)
+	if credentials.Reenrolling {
+		credentials.Token = credentials.ReplacementToken
+	}
+	return normalizeCredentials(Credentials{
+		UUID: credentials.UUID, Token: credentials.Token, MACAddress: credentials.MACAddress,
+	})
 }
 
 // Remove deletes the stored credentials if present.

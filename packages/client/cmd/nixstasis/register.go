@@ -216,6 +216,7 @@ func prepareLiteProposal(enrollment *identity.Enrollment, mac string) error {
 		return errors.New("use the original device MAC address to retry Lite enrollment")
 	}
 	if enrollment.UUID != "" && enrollment.ReplacementToken == "" {
+		enrollment.Reenrolling = true
 		enrollment.ReplacementToken = enrollment.Token
 		enrollment.Token = identity.NewToken()
 	}

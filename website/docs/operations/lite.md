@@ -125,6 +125,23 @@ within 212 characters. A mismatch causes the device to reject the grant. Choose 
 of your web application. For HTTPS use a trusted certificate valid for that IP. Keep the application's
 own authentication and check its host, origin, redirect and WebSocket rules.
 
+If the UI uses a separate listener for a WebSocket, add the exact path under `lite.web_routes`.
+For example, a Cockpit page on port 9090 can use an authenticated MQTT WebSocket served by a local
+HTTPS proxy on port 443. Replace the certificate name with the one served by your proxy.
+
+```yaml
+lite:
+  origin: http://127.0.0.1:9090
+  web_routes:
+    - path: /mqtt_private
+      origin: https://127.0.0.1:443
+      server_name: device.example.com
+```
+
+Keep the existing `lite` settings when adding the route. Restart the poller when the device is idle.
+Open a fresh web session and check for HTTP 101 on the WebSocket request. Keep the proxy's own
+authentication and rate limits in place.
+
 Omit `label` and `host` if unnecessary. See [device configuration](../reference/lite.md#device-configuration)
 for defaults and [register local actions](#register-local-actions) to add device-specific controls.
 

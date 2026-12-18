@@ -18,9 +18,10 @@ The Worker decides who can connect. The agent controls which local service the t
   light reservations and identification flag without changing enrolled identities.
 - `src/profile.ts` resolves display labels from Access for an authenticated operator. The dashboard
   loads them once per account and scope. All decisions still use the verified identity and scope ID.
-- `src/icons.ts` stores one image per device in `device_icons`. It applies changes with the authenticated
-  heartbeat and checks the approved scope again when serving the image. The device list includes only
-  a digest so polling never downloads image bytes. The dashboard loads icons as rows come into view.
+- `src/icons.ts` stores a default PNG and optional dark override in one `device_icons` row. It replaces
+  the pair in the authenticated heartbeat transaction and checks the approved scope when serving either
+  image. The device list includes only digests. The dashboard requests the current theme's image as
+  rows come into view and switches images when the dashboard or system theme changes.
 - `src/actions.ts` validates device registrations and handles scoped requests. `migrations/0002_actions.sql`
   adds the catalog and the latest request per device. `dashboard/actions.js` binds the menu to the current
   device and revision. The client's `internal/lite/actions.go` runs the selected file through the

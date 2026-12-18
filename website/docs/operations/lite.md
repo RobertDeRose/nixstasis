@@ -159,22 +159,25 @@ for defaults and [register local actions](#register-local-actions) to add device
 
 ### Set a device icon
 
-Use a **128 × 128 pixel PNG**. A transparent background works on light and dark dashboards. Install
-the image on the device, then set its absolute path in `/etc/nixstasis/config.yaml`.
+Install a **128 × 128 pixel PNG** on the device. Set its absolute path in `/etc/nixstasis/config.yaml`.
+By default the dashboard uses this image in both themes. If the device blends into dark backgrounds,
+add a second PNG with brighter edges and the same framing.
 
 ```yaml
 identity:
   icon_path: /etc/nixstasis/reader.png
+  dark_icon_path: /etc/nixstasis/reader-dark.png  # optional
 ```
 
-The source file can be up to 128 KiB. The client strips metadata and re-encodes the pixels as a PNG
-of up to 16 KiB. Use flat colors and simple shapes so the icon stays small and legible in the list.
-The same image appears in device details and **Review visit**.
+Each source file can be up to 128 KiB. The client strips metadata and re-encodes each PNG within
+a 16 KiB limit. The device list, details and **Review visit** follow the dashboard theme.
+In **System** mode, they switch automatically when the operating system changes appearance.
 
 After updating the file or path, restart `nixstasis-poll.service` when the device has no active
-session. The first successful check-in publishes the change. To restore the default illustration,
-remove `icon_path` and restart the poller. Unreadable or invalid files produce a warning and use the
-default illustration without stopping polling.
+session. The first successful check-in publishes both images together. Remove `dark_icon_path` to
+use one image again. Remove `icon_path` to restore the built-in illustration in both themes.
+If the poller cannot load the dark image, it logs a warning and uses the main image. If it cannot
+load the main image, it logs a warning and restores the built-in illustration.
 
 ### Enroll and approve
 

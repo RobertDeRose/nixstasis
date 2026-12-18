@@ -63,6 +63,23 @@ func enrolledClient(cfg *config.Config, store *identity.Store) (*transport.Clien
 	return client, credentials, nil
 }
 
+// loadLiteIcons keeps a bad dark override from displacing a usable default.
+func loadLiteIcons(cfg config.IdentityConfig) transport.LiteIcons {
+	icon, err := identity.LoadIcon(cfg.IconPath)
+	if err != nil {
+		slog.Warn("Using the default device illustration", "error", err)
+		return transport.LiteIcons{Default: []byte{}}
+	}
+	icons := transport.LiteIcons{Default: icon}
+	if len(icon) > 0 && cfg.DarkIconPath != "" {
+		icons.Dark, err = identity.LoadIcon(cfg.DarkIconPath)
+		if err != nil {
+			slog.Warn("Using the same device icon in both themes", "error", err)
+		}
+	}
+	return icons
+}
+
 // runPoll loads the device credentials and resolves a stable MAC, then runs
 // heartbeats with failure backoff until a shutdown signal arrives.
 func runPoll(cfg *config.Config) error {
@@ -81,12 +98,7 @@ func runPoll(cfg *config.Config) error {
 	uuid := credentials.UUID
 	slog.Info("Device identity loaded", "uuid", uuid)
 	if cfg.Lite.Enabled {
-		icon, err := identity.LoadIcon(cfg.Identity.IconPath)
-		if err != nil {
-			slog.Warn("Using the default device icon", "error", err)
-			icon = []byte{}
-		}
-		return lite.Run(ctx, cfg.Lite, pollInterval(cfg), client, uuid, localRuntime(cfg), icon)
+		return lite.Run(ctx, cfg.Lite, pollInterval(cfg), client, uuid, localRuntime(cfg), loadLiteIcons(cfg.Identity))
 	}
 
 	// 2. Resolve the identity MAC once so heartbeats keep reporting the registered MAC.

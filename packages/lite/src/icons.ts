@@ -37,6 +37,11 @@ function decodeIcon(value: unknown) {
 	return offset === bytes.length - 12 ? bytes : null;
 }
 
+/** Derive the opaque URL component from the exact PNG bytes being stored. */
+async function digest(bytes: Uint8Array<ArrayBuffer>) {
+	return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
+}
+
 type HeartbeatRow = { scope: string; active_id: string | null };
 
 /**
@@ -45,7 +50,8 @@ type HeartbeatRow = { scope: string; active_id: string | null };
  * before it. Omitted or malformed images leave the previous icon alone.
  * @param report Authenticated heartbeat UPDATE with a RETURNING clause.
  * @param id Enrollment targeted by that same statement.
- * @param value An empty string clears the stored image.
+ * @param value Default PNG. An empty string clears both images.
+ * @param darkValue Optional dark PNG, replaced together with the default.
  * @return The updated enrollment, or null when authorization failed.
  */
 export async function reportWithIcon(
@@ -53,16 +59,20 @@ export async function reportWithIcon(
 	report: D1PreparedStatement,
 	id: string,
 	value: unknown,
+	darkValue: unknown,
 ) {
 	const bytes = decodeIcon(value);
 	if (!bytes && value !== "") return report.first<HeartbeatRow>();
+	const dark = decodeIcon(darkValue);
+	if (bytes && darkValue !== undefined && !dark) return report.first<HeartbeatRow>();
 	const change = bytes
 		? db
-				.prepare(`INSERT INTO device_icons(device_id,digest,png)
- SELECT ?,?,? WHERE changes()=1
- ON CONFLICT(device_id) DO UPDATE SET digest=excluded.digest,png=excluded.png
- WHERE digest!=excluded.digest`)
-				.bind(id, new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex(), bytes)
+				.prepare(`INSERT INTO device_icons(device_id,digest,png,dark_digest,dark_png)
+ SELECT ?,?,?,?,? WHERE changes()=1
+ ON CONFLICT(device_id) DO UPDATE SET digest=excluded.digest,png=excluded.png,
+   dark_digest=excluded.dark_digest,dark_png=excluded.dark_png
+ WHERE digest!=excluded.digest OR dark_digest IS NOT excluded.dark_digest`)
+				.bind(id, await digest(bytes), bytes, dark ? await digest(dark) : null, dark)
 		: db.prepare("DELETE FROM device_icons WHERE device_id=? AND changes()=1").bind(id);
 	const [result] = await db.batch<HeartbeatRow>([report, change]);
 	return result.results[0] ?? null;
@@ -71,8 +81,9 @@ export async function reportWithIcon(
 /** Serve only the current image of an approved device within the operator's scope. */
 export async function deviceIcon(env: Env, user: Operator, id: string, digest: string) {
 	const bytes =
-		await env.DB.prepare(`SELECT i.png FROM device_icons i JOIN devices d ON i.device_id=d.id
- WHERE d.id=? AND d.status='approved' AND d.scope=? AND i.digest=?`)
+		await env.DB.prepare(`SELECT CASE WHEN i.digest=?3 THEN i.png ELSE i.dark_png END AS png
+ FROM device_icons i JOIN devices d ON i.device_id=d.id
+ WHERE d.id=?1 AND d.status='approved' AND d.scope=?2 AND ?3 IN (i.digest,i.dark_digest)`)
 			.bind(id, user.scope, digest)
 			.first<ArrayBuffer>("png");
 	check(bytes, 404, "Device icon unavailable");

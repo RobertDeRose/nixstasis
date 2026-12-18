@@ -126,6 +126,7 @@ export type Device = {
 	label: string | null;
 	displayName: string | null;
 	iconHash: string | null;
+	darkIconHash: string | null;
 	host: string | null;
 	lastSeen: number;
 	pressedAt: number | null;

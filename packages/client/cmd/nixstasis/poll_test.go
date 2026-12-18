@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -23,6 +26,32 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 	"github.com/RobertDeRose/nixstasis/packages/client/scripts/mock_api/api"
 )
+
+func TestLoadLiteIcons(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "icon.png")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, image.NewNRGBA(image.Rect(0, 0, 128, 128))); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.IdentityConfig{IconPath: path, DarkIconPath: path}
+	if icons := loadLiteIcons(cfg); len(icons.Default) == 0 || len(icons.Dark) == 0 {
+		t.Fatal("missing configured icons")
+	}
+	cfg.DarkIconPath = path + ".missing"
+	if icons := loadLiteIcons(cfg); len(icons.Default) == 0 || icons.Dark != nil {
+		t.Fatal("a missing dark override should retain the default")
+	}
+	cfg.IconPath, cfg.DarkIconPath = "", path
+	if icons := loadLiteIcons(cfg); icons.Default == nil || len(icons.Default) != 0 || icons.Dark != nil {
+		t.Fatal("removing the default should clear both variants")
+	}
+}
 
 // defaultRemoteAccessProfile is the profile reference the server sends with every remote access token.
 func defaultRemoteAccessProfile() *config.RouteProfileSelection {

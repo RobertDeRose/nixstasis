@@ -116,16 +116,16 @@ type Body = Record<string, unknown>;
  * Reads one bounded JSON object, including requests without a Content-Length.
  *
  * @param req Incoming request. Consumes its stream and cancels oversized bodies.
+ * @param max Maximum encoded body size in bytes.
  * @return A JSON object for endpoint-specific validation.
  * @throws Problem with status 400, 413 or 415 for an invalid request.
  */
-export async function body(req: Request): Promise<Body> {
+export async function body(req: Request, max = 32 * 1024): Promise<Body> {
 	check(
 		req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === "application/json",
 		415,
 		"Expected JSON",
 	);
-	const max = 32768;
 	const declared = Number(req.headers.get("content-length"));
 	const reader = req.body?.getReader();
 	check(reader, 400, "Missing body");

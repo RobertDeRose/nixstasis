@@ -90,7 +90,8 @@ export async function register(req: Request, env: Env) {
  */
 export async function heartbeat(req: Request, env: Env, id: string, ctx: ExecutionContext) {
 	const token = await credentialHash(req);
-	const data = await body(req);
+	// Two base64-encoded 16 KiB images plus the action catalog and connection status.
+	const data = await body(req, 64 * 1024);
 	const features = Array.isArray(data.capabilities) ? data.capabilities : [];
 	const web = features.includes("cloudflare-web-v1");
 	const sshHost = features.includes("cloudflare-ssh-v1") ? publicKey(data.ssh_host_key) : null;
@@ -137,7 +138,7 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 		terminal === sshHost ? null : terminal,
 		typeof lease === "string" && lease ? lease : null,
 	);
-	const device = await reportWithIcon(env.DB, report, id, data.icon_png);
+	const device = await reportWithIcon(env.DB, report, id, data.icon_png, data.dark_icon_png);
 	check(device, 403, "Device is not approved");
 	const used = connection?.in_use === true ? device.active_id : null;
 	const grant = await grantFor(env, id, device.scope, ctx, used);
@@ -239,6 +240,7 @@ export async function rename(
 type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash"> & {
 	pressed_at: number | null;
 	icon_digest: string | null;
+	dark_digest: string | null;
 } & LeaseViewRow &
 	ActionRow;
 
@@ -254,7 +256,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 
 	const { results } =
 		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
-    d.action_catalog,i.digest AS icon_digest,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
+    d.action_catalog,i.digest AS icon_digest,i.dark_digest,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
     l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,l.native,
     json_extract(l.resources,'$.access_path') AS access_path
@@ -290,6 +292,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 					label: d.label,
 					displayName: d.display_name,
 					iconHash: d.icon_digest,
+					darkIconHash: d.dark_digest,
 					host: d.host,
 					pressedAt: d.pressed_at,
 					sharedIp: !!net && net === d.network,

@@ -93,9 +93,12 @@ function updateUnit(root, d, view, page) {
 	quick.dataset.revision = d.actions?.revision ?? "";
 	text(quick, choice?.label ?? "");
 	const confirm = child(root, ".confirm");
-	const label = visitAction(found.has(d.id), fresh, page);
-	confirm.hidden = !label;
+	const added = found.has(d.id);
+	const label = visitAction(added, page);
 	text(confirm, label);
+	confirm.setAttribute("aria-label", label + " · " + name(d));
+	if (page === "devices") confirm.setAttribute("aria-pressed", String(added));
+	else confirm.removeAttribute("aria-pressed");
 	for (const action of ["approve", "reject"]) {
 		const button = child(root, '[data-action="' + action + '"]', HTMLButtonElement);
 		button.hidden = !d.pending || !model.admin;

@@ -5,6 +5,7 @@ import { ACTIONS } from "./operator.ts";
 import { uuid } from "./constants.ts";
 import { register, heartbeat, decide, listDevices } from "./devices.ts";
 import { button, prunePresses } from "./identify.ts";
+import { prepareNative, connectNative, pruneNative } from "./native.ts";
 import { pinHost } from "./ssh.ts";
 import { open, close, sweep, terminalTicket } from "./leases.ts";
 
@@ -29,6 +30,13 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		"Use the dashboard to change access",
 	);
 	const [, id, operation] = action;
+	if (operation === "native") {
+		await body(req);
+		return json(await prepareNative(env, user, id));
+	}
+	if (operation === "connect") {
+		return json(await connectNative(env, user, id, (await body(req)).publicKey));
+	}
 	if (operation === "ticket") {
 		await body(req);
 		return json(await terminalTicket(env, user, id));
@@ -51,10 +59,10 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 			await pinHost(env, user, id, input.fingerprint);
 			break;
 		case "terminal":
-			await open(env, user, id, "ssh", undefined, true);
+			await open(env, user, id, "ssh", { browser: true });
 			break;
 		case "ssh":
-			await open(env, user, id, "ssh", input.publicKey);
+			await open(env, user, id, "ssh", { publicKey: input.publicKey });
 			break;
 		case "close":
 			await close(env, user, id, input.lease);
@@ -73,6 +81,6 @@ export default {
 		}
 	},
 	async scheduled(_event, env) {
-		await Promise.all([sweep(env), prunePresses(env)]);
+		await Promise.all([sweep(env), prunePresses(env), pruneNative(env)]);
 	},
 } satisfies ExportedHandler<Env>;

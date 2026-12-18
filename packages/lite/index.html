@@ -136,8 +136,8 @@
 						temporary access. When the connection is ready, follow the web UI link.
 					</p>
 					<p>
-						Choose Add to visit to select devices, or add one directly from its details. Review
-						visit shows your selections in this tab only.
+						Choose Add to visit on a device, or use the top button to select several. Tap In visit
+						to remove a device. Review visit shows your selections in this tab only.
 					</p>
 				</details>
 			</section>
@@ -207,13 +207,36 @@
 							<button
 								id="native-toggle"
 								type="button"
-								aria-controls="ssh-form"
+								aria-controls="native-launch"
 								aria-expanded="false"
 							>
 								Native SSH
 							</button>
 						</div>
 						<a class="button primary" id="terminal-link" href="/" hidden>Connect to terminal ↗</a>
+						<div id="native-launch" hidden>
+							<div id="launch-options" hidden>
+								<div class="flex">
+									<a id="launch-open" class="button primary">Open in Terminal ↗</a>
+									<button id="launch-copy" type="button">Copy SSH command</button>
+								</div>
+								<p>
+									Use once within two minutes on a computer with the Lite SSH helper. Sign in with
+									the same account when prompted.
+								</p>
+							</div>
+							<output id="launch-result" role="status"></output>
+						</div>
+						<button
+							type="button"
+							id="manual-toggle"
+							class="link"
+							aria-controls="ssh-form"
+							aria-expanded="false"
+							hidden
+						>
+							Use a public key manually
+						</button>
 						<form id="ssh-form" hidden>
 							<p id="pin-guide">
 								Obtain the host fingerprint independently from the device or a trusted admin. Enter

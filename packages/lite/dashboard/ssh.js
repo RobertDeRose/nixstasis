@@ -1,5 +1,6 @@
 /** @fileoverview SSH host pinning, temporary key submission and owner-only clipboard access. */
 
+import { bindNative, clearNative, prepareNative } from "./native.js";
 import { el, message, text } from "./dom.js";
 import {
 	accessLock,
@@ -55,7 +56,7 @@ function formContext(view, d, action) {
  */
 function currentLine(view) {
 	const d = view?.selected;
-	return d && !document.hidden
+	return d && !d.session?.native && !document.hidden
 		? connectionLine(view.model, d, view.now, view.fresh, busy(view, d))
 		: "";
 }
@@ -99,13 +100,17 @@ export function updateSsh(view) {
 	if (sshContext !== context) {
 		sshContext = context;
 		nativeForm = false;
+		clearNative();
 		sshInput.value = "";
 		message("ssh-problem");
 	}
-	const available = action === "ssh" && !!d?.ssh?.terminal;
+	const available = action === "ssh";
 	el("terminal-options").hidden = !available;
+	openTerminal.hidden = !d?.ssh?.terminal;
 	el("ssh-form").hidden = !action || (available && !nativeForm);
-	nativeToggle.setAttribute("aria-expanded", String(nativeForm));
+	el("manual-toggle").hidden = !available;
+	el("manual-toggle").setAttribute("aria-expanded", String(nativeForm));
+	if (!view?.fresh || !d || !available || busy(view, d) || document.hidden) clearNative();
 	if (!view?.fresh || !d?.ssh || d.pending || (!view.model.admin && !view.model.ssh)) {
 		panel.hidden = true;
 		return;
@@ -144,7 +149,31 @@ export function updateSsh(view) {
  * @return {void}
  */
 export function bindSsh(getView, change) {
+	const eligible = () => {
+		const view = getView(),
+			d = view?.selected;
+		return !!(
+			view?.fresh &&
+			d &&
+			!document.hidden &&
+			!busy(view, d) &&
+			sshAction(view.model, d) === "ssh" &&
+			sshContext === formContext(view, d, "ssh")
+		);
+	};
+	bindNative(eligible);
 	nativeToggle.onclick = () => {
+		const d = getView()?.selected;
+		if (!d || !eligible()) return;
+		if (!el("native-launch").hidden) return clearNative();
+		nativeForm = false;
+		message("ssh-problem");
+		updateSsh(getView());
+		return prepareNative(d.id);
+	};
+	el("manual-toggle").onclick = () => {
+		if (!eligible()) return;
+		clearNative();
 		nativeForm = !nativeForm;
 		updateSsh(getView());
 		if (nativeForm) sshInput.focus();

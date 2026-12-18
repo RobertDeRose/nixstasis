@@ -51,7 +51,8 @@ retrying a script can repeat a physical operation.
 Use the authenticated button event to prioritize recently pressed devices within the [highlight window](../../reference/lite.md#button).
 Allow the client to mark one action as `quick` for direct access on the list and detail page. Put other
 actions in the detail menu. The same request and authorization rules apply to both. An LED helper owns
-its own cutoff. Only explicit technician confirmation adds a device to the visit.
+its own cutoff. Keep the visit toggle available on each device row regardless of the last action or
+button event. Only explicit technician confirmation adds a device to the visit.
 
 A lease has one operator, device, hostname and renewable expiry. Match both Access subject and email to
 identify the owner. Reserve the device atomically and save each Cloudflare resource ID. Verify the exact
@@ -63,7 +64,8 @@ The lifecycle must survive lost responses and partial creation. Remove DNS and d
 retiring the Access policy. Preserve an interrupted creation for a second reconciliation pass.
 
 Lite SSH uses a separate, opt-in operator permission, a dedicated loopback daemon and the existing
-in-memory key authority. The native helper creates a fresh key locally. For browser SSH the poller
+in-memory key authority. The native helper creates a fresh key locally, redeems a single-use launch as
+the same operator and closes its reservation on exit. For browser SSH the poller
 holds a disposable key in memory. The xterm.js page obtains a short-lived ticket from the Worker and
 connects over the Access-protected tunnel to a single shell on the dedicated daemon. An administrator pins the
 independently verified device host key. The device confirms the exact operator key before the Worker

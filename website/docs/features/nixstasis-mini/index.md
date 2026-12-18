@@ -7,15 +7,15 @@ The original plan is in the [design record](design.md).
 ## What changed for users
 
 - An administrator checks the MAC and the device's pairing code before admitting it to their scope.
-- A button press prioritizes a device in the list. Technicians can add devices individually or select several for a visit.
+- A button press prioritizes a device in the list. Technicians can toggle visit membership on any row,
+  including immediately after a quick action, or select several devices at once.
 - A device can advertise one [local Stary action](../../operations/lite.md#register-local-actions) as
   a quick button such as **Flash LEDs**. Other actions appear in the **Actions** dropdown.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after
   the device connects and the Access sign-in page is available. SSH also requires a pinned host key
   and confirmation of a temporary public key. The poller generates the key pair for xterm.js.
-  The local helper generates it for native SSH and supports SSH links and a copyable command.
-  Active tunnel traffic renews the
-  reservation without interrupting the connection.
+  The native helper registers a local key automatically from a one-use SSH link or copied command.
+  Active tunnel traffic renews the reservation without interrupting the connection.
 
 ## How it fits in
 
@@ -28,8 +28,8 @@ even if polling stalls.
 
 The implementation makes the following failure and access rules explicit.
 
-- The Worker checks the configured web path or SSH root before offering a connection. The SSH helper
-  signs in to Access at the explicit HTTPS root before launching OpenSSH. Browser sessions return to
+- The Worker checks the configured web path or SSH root before offering a connection. The native helper
+  signs in to Access at the explicit HTTPS root before proxying SSH. Browser sessions return to
   the dashboard after Access sign-in. Only the owner can obtain a one-use ticket to start a shell.
 - An SSH heartbeat timeout immediately stops the connector and withdraws the key. A non-network heartbeat
   error stops the connector immediately.

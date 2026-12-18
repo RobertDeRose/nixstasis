@@ -103,11 +103,9 @@ describe("identification", () => {
 		expect(rowStatus({ ...pending, pending: false }, 61_000)).toBe("Shared public IP");
 		expect(rowStatus({ ...pending, pending: false, online: false }, 61_000)).toBe("Offline");
 	});
-	it("only offers a visit shortcut on Devices after a new button press", () => {
-		expect(visitAction(false, false, "devices")).toBe("");
-		expect(visitAction(false, true, "devices")).toBe("Add to visit");
-		expect(visitAction(true, true, "devices")).toBe("");
-		expect(visitAction(true, false, "devices")).toBe("");
+	it("keeps the visit toggle beside quick actions without waiting for a button press", () => {
+		expect(visitAction(false, "devices")).toBe("Add to visit");
+		expect(visitAction(true, "devices")).toBe("In visit");
 	});
 	it.each(["#devices", "#review"])("opens the full picker from %s and returns there", (route) => {
 		const list = visitList(route);
@@ -118,9 +116,9 @@ describe("identification", () => {
 	it("offers direct addition and removal without prompting for an ID", () => {
 		expect(deviceHint(device, 61_000)).toBe("");
 		expect(deviceHint(device, 61_000, true)).toBe("Added to this visit.");
-		expect(visitAction(false, false, "detail")).toBe("Add to visit");
-		expect(visitAction(true, true, "detail")).toBe("Remove from visit");
-		expect(visitAction(true, false, "review")).toBe("Remove from visit");
+		expect(visitAction(false, "detail")).toBe("Add to visit");
+		expect(visitAction(true, "detail")).toBe("Remove from visit");
+		expect(visitAction(true, "review")).toBe("Remove from visit");
 	});
 	it("counts pending and offline devices separately from usable devices", () => {
 		const devices = [device, { ...device, pending: true }, { ...device, online: false }];
@@ -519,6 +517,7 @@ describe("device panel handlers", () => {
 	});
 	it("rejects a stale form and routes errors according to the current selection", () => {
 		const { view, change } = setup(device);
+		void control("#manual-toggle").onclick();
 		const submit = () => control("#ssh-form").onsubmit({ preventDefault: vi.fn() });
 		const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A".repeat(43);
 		control("#ssh-input").value = key;

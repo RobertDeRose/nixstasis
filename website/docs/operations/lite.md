@@ -281,9 +281,12 @@ configured server origin must match the URL technicians use to reach the dashboa
    the page during setup, use **Connect to terminal** on the device. Check the device name and account.
 3. On a phone, tap **Ctrl** then a letter to send a control character. The arrow, Esc and Tab keys
    are available above the on-screen keyboard.
-4. Choose **Stop access** when finished. Closing the tab ends the shell but leaves the reservation
-   available until stopped or expired. **Reconnect** starts a new shell. Only one tab can connect
-   at a time. After an abrupt disconnect, allow up to 75 seconds for the old connection to clear.
+4. Choose **Stop access** when finished. The button shows **Stopping…** until Lite confirms the
+   stop and returns you to the device. If confirmation fails, check the device page before retrying.
+
+Closing the tab ends the shell but leaves the reservation available until stopped or expired.
+**Reconnect** starts a new shell. Only one tab can connect at a time. After an abrupt disconnect,
+allow up to 75 seconds for the old connection to clear.
 
 ### Connect from a technician machine
 

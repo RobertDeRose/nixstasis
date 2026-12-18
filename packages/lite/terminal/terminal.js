@@ -45,16 +45,27 @@ const keys = {
 function size() {
 	return { cols: Math.min(500, terminal.cols), rows: Math.min(300, terminal.rows) };
 }
-/** @param {string} message Status visible to the operator. @param {boolean} [connected] Whether input is enabled. */
+/**
+ * Track socket changes during teardown without replacing the pending stop message.
+ * @param {string} message Status visible to the operator.
+ * @param {boolean} [connected] Whether the shell is accepting input.
+ */
 function state(message, connected = false) {
 	live = connected;
+	if (!stop.disabled) showStatus(message, connected);
+}
+/**
+ * @param {string} message Text for the terminal's live region.
+ * @param {boolean} [active] Whether to enable terminal input.
+ */
+function showStatus(message, active = false) {
 	text(status, message);
-	status.className = live ? "live" : retry.hidden ? "" : "offline";
-	for (const key of pad.querySelectorAll("button")) key.disabled = !live;
+	status.className = active ? "live" : retry.hidden || stop.disabled ? "" : "offline";
+	for (const key of pad.querySelectorAll("button")) key.disabled = !active;
 }
 /** @param {string} data Input from xterm or the touch controls. */
 function send(data) {
-	if (!live || socket.readyState !== WebSocket.OPEN) return;
+	if (stop.disabled || !live || socket.readyState !== WebSocket.OPEN) return;
 	if (ctrl && data.length === 1) {
 		data = String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31);
 		ctrl = false;
@@ -72,7 +83,7 @@ terminal.onData(send);
 pad.addEventListener("pointerdown", (event) => event.preventDefault());
 pad.onclick = (event) => {
 	const key = event.target.dataset.key;
-	if (!live || !key) return;
+	if (stop.disabled || !live || !key) return;
 	if (key === "Ctrl") {
 		ctrl = !ctrl;
 		control.setAttribute("aria-pressed", String(ctrl));
@@ -139,7 +150,7 @@ async function connect() {
 				clearTimeout(timeout);
 				state("Connected", true);
 				ws.send(JSON.stringify(size()));
-				terminal.focus();
+				if (!stop.disabled) terminal.focus();
 			} else if (event.data instanceof ArrayBuffer) terminal.write(new Uint8Array(event.data));
 		};
 		ws.onclose = (event) => {
@@ -159,15 +170,22 @@ async function connect() {
 		state(error instanceof Error ? error.message : "Terminal unavailable.");
 	}
 }
+/** @param {boolean} busy Whether the stop request is awaiting confirmation. */
+function setStopping(busy) {
+	stop.disabled = retry.disabled = busy;
+	stop.setAttribute("aria-busy", String(busy));
+	text(stop, busy ? "Stopping…" : "Stop access");
+}
 retry.onclick = connect;
 stop.onclick = async () => {
-	stop.disabled = true;
+	setStopping(true);
+	showStatus("Stopping access…");
 	try {
 		await postAction(device, "close", { lease });
 		socket?.close();
 		location.replace("/#device/" + device);
 	} catch {
-		stop.disabled = false;
+		setStopping(false);
 		state("Could not confirm stop. Check the device page.", live);
 	}
 };

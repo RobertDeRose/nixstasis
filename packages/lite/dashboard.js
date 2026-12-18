@@ -111,26 +111,26 @@ function updateVisit(edit, status) {
  * @param {Action} action Requested operation.
  * @param {Record<string,string>} input Operation-specific fields.
  * @param {(reason:string) => void} [report] Override the page error destination.
- * @return {Promise<boolean>} Whether the server accepted this write for the same visit.
+ * @return {Promise<Awaited<ReturnType<typeof postAction>>|undefined>} Acknowledgement for this visit.
  */
 async function change(d, action, input, report = (reason) => message("error", reason)) {
 	const key = lockKey(d.id, action);
-	if (pending.has(key)) return false;
+	if (pending.has(key)) return;
 	pending.set(key, action);
 	const owner = visit;
 
-	let failure;
+	let failure, ack;
 	message("error");
 	redraw();
 	try {
-		await postAction(d.id, action, input);
+		ack = await postAction(d.id, action, input);
 	} catch (error) {
 		failure = error instanceof Error ? error.message : "Device action failed.";
 	}
 	completed.add(key);
 	await refresh();
 	if (failure && visit === owner) report(failure);
-	return !failure && visit === owner;
+	return visit === owner ? ack : undefined;
 }
 
 /**

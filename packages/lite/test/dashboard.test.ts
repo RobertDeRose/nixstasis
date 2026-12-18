@@ -578,6 +578,40 @@ describe("device panel handlers", () => {
 		panel.updateSsh(view);
 		expect(control("#ssh-line").value).toBe("");
 	});
+	it("does not put a failed pin on a replacement fingerprint", () => {
+		const pin = { fingerprint: "SHA256:old", pinned: false, changed: false };
+		const { view, change } = setup({ ...device, ssh: pin });
+		view.model = { ...operator, admin: true };
+		panel.updateSsh(view);
+		control("#ssh-input").value = pin.fingerprint;
+		control("#ssh-form").onsubmit({ preventDefault: vi.fn() });
+		view.selected = { ...device, ssh: { ...pin, fingerprint: "SHA256:new" } };
+		panel.updateSsh(view);
+		change.mock.calls[0][3]?.("Old fingerprint");
+		expect(control("#ssh-problem").hidden).toBe(true);
+		expect(control("#error").textContent).toBe("Old fingerprint");
+	});
+	it.each([true, false])("follows only the acknowledged terminal (same lease %s)", async (same) => {
+		const selected = {
+			...device,
+			ssh: { fingerprint: "SHA256:verified", pinned: true, changed: false, terminal: true },
+		};
+		const { view, change } = setup(selected);
+		const lease = crypto.randomUUID();
+		const id = same ? lease : crypto.randomUUID();
+		const terminalUrl = "https://term-" + id + ".example.test/";
+		const assign = vi.fn();
+		vi.stubGlobal("location", { assign });
+		change.mockImplementationOnce(async () => {
+			view.selected = { ...selected, session: { ...ssh, id, terminalUrl, sshConnection: null } };
+			panel.updateSsh(view);
+			expect(assign).not.toHaveBeenCalled();
+			return { ok: true as const, lease };
+		});
+		await control("#terminal-open").onclick();
+		panel.updateSsh(view);
+		expect(assign.mock.calls).toEqual(same ? [[terminalUrl]] : []);
+	});
 	it("rejects a stale form and routes errors according to the current selection", () => {
 		const { view, change } = setup(device);
 		void control("#manual-toggle").onclick();
@@ -620,6 +654,7 @@ describe("operator responses", () => {
 			{ online: 1 },
 			{ pressedAt: "now" },
 			{ ssh: { ...device.ssh, pinned: null } },
+			{ ssh: { ...device.ssh, terminal: "false" } },
 			{ session: { ...web, kind: "other" } },
 			{ session: { ...web, state: "unknown" } },
 			{ session: { ...web, expires: null } },

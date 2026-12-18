@@ -52,7 +52,7 @@ Both use the same Go client.
 |------------------------------------------|--------------------------------------------------------------------------------|
 | `src/`                                   | Worker handlers, Cloudflare resource management and shared operator contracts. |
 | `dashboard.js`, `dashboard/`             | Browser entry point, requests, state, controls and views.                      |
-| `index.html`, `dashboard.css`, `public/` | Dashboard markup, styles and static response headers.                          |
+| `index.html`, `dashboard.css`, `public/` | Dashboard markup, styles, initial theme and static response headers.           |
 | `migrations/`                            | D1 schema for enrollment, access, button events, action requests and audit.    |
 | `examples/`                              | Stary scripts for device-registered actions.                                   |
 | `bin/`                                   | Technician SSH helper.                                                         |

@@ -35,8 +35,9 @@ The Worker decides who can connect. The agent controls which local service the t
   actions. `visit.js` keeps visit selections in this tab. `views.js`, `ssh.js` and `dialog.js` render the
   device views, SSH controls and dialogs using `dom.js`. `rename.js` keeps display name edits tied to
   the selected device and operator through dashboard refreshes.
-- The dashboard bundles Full's logo and Noto Sans font. `dashboard/theme.js` manages the browser's
-  appearance preference. `dashboard.css` follows Full's default Coherent Current colors in both modes.
+- The dashboard bundles Full's logo and Noto Sans font. `public/appearance.js` applies the saved theme
+  before the first paint on the dashboard and connection page. `dashboard/theme.js` handles changes
+  and keeps tabs in sync. `dashboard.css` follows Full's default Coherent Current colors in both modes.
   `test/theme.test.mjs` checks them against the server's `assets/css/app.css`.
 - In `packages/client/internal/lite`, `poll.go` coordinates grants, `grant.go` validates routes,
   `connector_linux.go` supervises `cloudflared` and `ssh.go` checks SSH readiness.
@@ -54,7 +55,8 @@ The Worker decides who can connect. The agent controls which local service the t
 - The dashboard reads the [device list](../reference/lite.md#device-list) and posts [actions](../reference/lite.md#actions).
   `dashboard/access-menu.js` offers the permitted browser destinations. `dashboard/launch.js` passes
   a single selection through the new tab's session storage. The `/connect/` page consumes it before
-  requesting access and follows only the matching reservation. Visiting that URL alone starts nothing.
+  requesting access. Both this page and the device detail panel follow only the acknowledged
+  reservation for the same operator and scope. Visiting the connection URL alone starts nothing.
   The browser obtains a short-lived [ticket](../reference/lite.md#browser-terminal) from the Worker.
   For native SSH, `dashboard/native.js` requests a short-lived launch from `src/native.ts`.
   `packages/lite/bin/nixstasis-lite-native` handles the local key and Access sign-in for OpenSSH.

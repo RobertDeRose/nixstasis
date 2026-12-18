@@ -1,15 +1,11 @@
 import type { Operator } from "./common.ts";
-import type { Profile } from "./operator.ts";
+import { type Profile, validLabel } from "./operator.ts";
 
 /** Keep identity text on one line, including in narrow account menus. */
 function label(value: unknown) {
 	if (typeof value !== "string") return null;
 	const text = value.trim();
-	return text.length <= 128 &&
-		/[^\s\p{Cf}]/u.test(text) &&
-		!/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(text)
-		? text
-		: null;
+	return validLabel(text, 128) ? text : null;
 }
 
 /**

@@ -272,7 +272,11 @@ function showList(view, mode, count) {
 	}
 	devices.forEach((d, index) => {
 		const item = row(d, view, mode);
-		if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
+		if (list.children[index] === item) return;
+		const focused = document.activeElement;
+		list.insertBefore(item, list.children[index] ?? null);
+		if (focused instanceof HTMLElement && item.contains(focused))
+			focused.focus({ preventScroll: true });
 	});
 	message(
 		"empty",
@@ -322,6 +326,8 @@ function clearLinks(root) {
  * @return {void}
  */
 export function unavailable(reason) {
+	for (const link of document.querySelectorAll(".sidebar nav a[aria-current]"))
+		link.removeAttribute("aria-current");
 	clearLinks(detail);
 	list.replaceChildren();
 	checkAccessMenu();

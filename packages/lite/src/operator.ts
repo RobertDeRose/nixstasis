@@ -109,13 +109,18 @@ export type Session = {
 	native?: boolean;
 };
 /** Accept a single line of display text without control or bidi override characters. */
-export function validDisplayName(value: unknown): value is string {
+export function validLabel(value: unknown, limit: number): value is string {
 	return (
 		typeof value === "string" &&
-		value.length <= 64 &&
+		value.length <= limit &&
 		/[^\s\p{Cf}]/u.test(value) &&
 		!/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(value)
 	);
+}
+
+/** Device aliases have a shorter limit than directory names. */
+export function validDisplayName(value: unknown): value is string {
+	return validLabel(value, 64);
 }
 
 /** Dashboard device projection. Times are server epoch milliseconds. */

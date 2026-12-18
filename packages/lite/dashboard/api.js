@@ -61,6 +61,7 @@ function validDevice(d) {
 		(ssh === null ||
 			(typeof ssh?.fingerprint === "string" &&
 				typeof ssh.changed === "boolean" &&
+				(ssh.terminal === undefined || typeof ssh.terminal === "boolean") &&
 				typeof ssh.pinned === "boolean")) &&
 		(session === null ||
 			(nullableText(session?.id) &&
@@ -151,7 +152,7 @@ export function networkMessage(error, write) {
  * @param {(data: unknown) => data is T} validate Expected response shape.
  * @return {Promise<T>} Validated data.
  */
-export async function request(path, options, validate) {
+async function request(path, options, validate) {
 	const write = options.method === "POST";
 	const timeout = AbortSignal.timeout(write ? WRITE_TIMEOUT : READ_TIMEOUT);
 	const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
@@ -207,7 +208,19 @@ export function fetchDevices(signal) {
  * @return {Promise<{ok:true, lease?:string}>} Acknowledgement and new browser reservation, if any.
  * @throws {Error} When the Worker rejects the request.
  */
-export async function postAction(id, action, input) {
+export function postAction(id, action, input) {
+	return postDevice(id, action, input, isAck);
+}
+
+/**
+ * @template T
+ * @param {string} id Device or lease ID.
+ * @param {Action|"native"|"ticket"} action Operator endpoint.
+ * @param {Record<string,string>} input Request fields.
+ * @param {(data: unknown) => data is T} validate Endpoint response contract.
+ * @return {Promise<T>} Validated response.
+ */
+export function postDevice(id, action, input, validate) {
 	return request(
 		"/devices/" + encodeURIComponent(id) + "/" + action,
 		{
@@ -215,6 +228,6 @@ export async function postAction(id, action, input) {
 			headers: { "Content-Type": "application/json", "X-Lite-Action": "1" },
 			body: JSON.stringify(input),
 		},
-		isAck,
+		validate,
 	);
 }

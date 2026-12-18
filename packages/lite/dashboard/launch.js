@@ -75,19 +75,29 @@ export function launchDevice(model, job, lease) {
 		const choice = launchChoice(model, d);
 		if (choice !== "choose" && choice !== job.action)
 			throw new Error("Access is no longer available. Check the device in the list.");
-	} else {
-		const s = d.session;
-		if (
-			!s ||
-			s.id !== lease ||
-			s.kind !== (job.action === "open" ? "web" : "ssh") ||
-			s.state === "busy" ||
-			s.state === "closing" ||
-			s.expires <= model.now
-		)
-			throw new Error("This session is no longer available. Check the device in the list.");
+	} else if (!matchesLease(d, lease, job.action, model.now)) {
+		throw new Error("This session is no longer available. Check the device in the list.");
 	}
 	return d;
+}
+
+/**
+ * @param {Device} d Current device.
+ * @param {string} lease Acknowledged reservation.
+ * @param {Route} action Original selection.
+ * @param {number} now Server time.
+ * @return {boolean} Whether this launch can still follow the reservation.
+ */
+export function matchesLease(d, lease, action, now) {
+	const s = d.session;
+	return (
+		!!s &&
+		s.id === lease &&
+		s.kind === (action === "open" ? "web" : "ssh") &&
+		s.state !== "busy" &&
+		s.state !== "closing" &&
+		s.expires > now
+	);
 }
 
 /**

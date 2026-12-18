@@ -1,5 +1,5 @@
 /** @fileoverview Prepare native OpenSSH links only for an explicit device selection. */
-import { request } from "./api.js";
+import { postDevice } from "./api.js";
 import { el, message } from "./dom.js";
 import { uuid, minute } from "../src/constants.ts";
 
@@ -51,15 +51,7 @@ export async function prepareNative(id) {
 	el("launch-options").hidden = true;
 	message("launch-result", "Preparing a one-time link…");
 	try {
-		const data = await request(
-			"/devices/" + encodeURIComponent(id) + "/native",
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json", "X-Lite-Action": "1" },
-				body: "{}",
-			},
-			valid,
-		);
+		const data = await postDevice(id, "native", {}, valid);
 		if (current !== generation) return;
 		const destination = "nixstasis-support@" + data.id + ".lite-ssh.invalid";
 		open.href = "ssh://" + destination;

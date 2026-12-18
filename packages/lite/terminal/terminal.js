@@ -2,7 +2,7 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { el, text } from "../dashboard/dom.js";
-import { postAction, request } from "../dashboard/api.js";
+import { postAction, postDevice } from "../dashboard/api.js";
 import { uuid, fqdn } from "../src/constants.ts";
 
 const lease = location.hash.slice(1);
@@ -118,15 +118,7 @@ async function connect() {
 	state("Connecting…");
 	try {
 		if (!uuid.test(lease)) throw new Error("Invalid terminal link.");
-		const join = await request(
-			"/devices/" + lease + "/ticket",
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json", "X-Lite-Action": "1" },
-				body: "{}",
-			},
-			valid,
-		);
+		const join = await postDevice(lease, "ticket", {}, valid);
 		device = join.device;
 		const back = "/#device/" + device;
 		el("device", HTMLAnchorElement).href = el("back", HTMLAnchorElement).href = back;

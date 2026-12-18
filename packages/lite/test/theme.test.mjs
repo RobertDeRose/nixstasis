@@ -19,18 +19,15 @@ test("Lite uses Full's default day and night colors", () => {
 			),
 		);
 	}
-	const pairs = new Map();
-	for (const [, token, light, dark] of lite.matchAll(
-		/(--color-[\w-]+):\s*light-dark\(\s*(#[\da-f]+),\s*(#[\da-f]+)\s*\)/gi,
-	)) {
-		pairs.set(token, [light, dark]);
-	}
+	const declarations = Array.from(lite.matchAll(/(--color-[\w-]+)\s*:\s*([^;}]+)/gi));
 	for (const token of new Set(
-		Array.from(lite.matchAll(/var\((--color-[\w-]+)/g), ([, name]) => name),
+		Array.from(lite.matchAll(/var\(\s*(--color-[\w-]+)/g), ([, name]) => name),
 	)) {
-		assert.ok(pairs.has(token), token);
+		const values = declarations.filter(([, name]) => name === token);
+		assert.equal(values.length, 1, token);
+		const pair = values[0][2].trim().match(/^light-dark\(\s*(#[\da-f]+),\s*(#[\da-f]+)\s*\)$/i);
 		assert.deepEqual(
-			pairs.get(token),
+			pair?.slice(1),
 			[themes.get("light")[token], themes.get("dark")[token]],
 			token,
 		);

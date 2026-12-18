@@ -4,7 +4,7 @@ import { child, el, text } from "../dashboard/dom.js";
 import { browserUrl, launchDevice, takeLaunch } from "../dashboard/launch.js";
 import { accessStatus, name } from "../dashboard/state.js";
 import { bindTheme } from "../dashboard/theme.js";
-import { minute, uuid } from "../src/constants.ts";
+import { onlineWindow, uuid } from "../src/constants.ts";
 
 const heading = child(document, "h1");
 const progress = el("progress");
@@ -24,7 +24,7 @@ async function connect() {
 	const { lease } = await postAction(job.id, job.action, {});
 	if (!lease || !uuid.test(lease))
 		throw new Error("Could not confirm the reservation. Check Devices.");
-	const until = performance.now() + 2 * minute;
+	const until = performance.now() + onlineWindow + 30_000;
 	while (performance.now() < until && !controller.signal.aborted) {
 		const sent = performance.now();
 		const model = await fetchDevices(controller.signal);
@@ -39,7 +39,9 @@ async function connect() {
 		text(progress, accessStatus(d, now, undefined, undefined, true));
 		await new Promise((resolve) => setTimeout(resolve, 2500));
 	}
-	throw new Error("Access is taking longer than expected. Check Devices before trying again.");
+	throw new Error(
+		"Access is taking longer than expected. Open the device to resume or stop the existing reservation.",
+	);
 }
 connect().catch((error) => {
 	text(heading, "Could not connect");

@@ -27,11 +27,7 @@ export function bindTheme(onChange) {
 	system.addEventListener("change", () => {
 		if (!document.documentElement.dataset.theme) onChange?.(system.matches);
 	});
-	try {
-		apply(localStorage.getItem(key));
-	} catch {
-		apply(null);
-	}
+	apply(document.documentElement.dataset.theme);
 	for (const button of controls) {
 		button.addEventListener("click", () => {
 			const mode = button.getAttribute("data-theme");

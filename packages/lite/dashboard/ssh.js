@@ -1,5 +1,6 @@
 /** @fileoverview SSH host pinning, temporary key submission and owner-only clipboard access. */
 
+import { matchesLease } from "./launch.js";
 import { bindNative, clearNative, prepareNative } from "./native.js";
 import { el, message, text } from "./dom.js";
 import {
@@ -27,7 +28,8 @@ const link = el("terminal-link", HTMLAnchorElement);
 const nativeToggle = el("native-toggle", HTMLButtonElement);
 const nativeOpen = el("native-open", HTMLAnchorElement);
 let nativeForm = false;
-let autoOpen = "";
+/** @type {{id:string,visit:string,lease?:string}|undefined} */
+let autoOpen;
 
 /**
  * @param {View} view Current dashboard state.
@@ -81,9 +83,19 @@ export function updateSsh(view) {
 	if (url) link.href = url;
 	else link.removeAttribute("href");
 	link.hidden = !url;
-	if (d?.id !== autoOpen) autoOpen = "";
-	if (url && autoOpen) {
-		autoOpen = "";
+	if (
+		autoOpen &&
+		(!view ||
+			!d ||
+			d.id !== autoOpen.id ||
+			view.visitKey !== autoOpen.visit ||
+			!view.model.ssh ||
+			view.pending.get(accessLock(d.id)) === "close" ||
+			(autoOpen.lease && !matchesLease(d, autoOpen.lease, "terminal", view.now)))
+	)
+		autoOpen = undefined;
+	if (url && autoOpen?.lease) {
+		autoOpen = undefined;
 		location.assign(url);
 	}
 
@@ -178,7 +190,7 @@ export function bindSsh(getView, change) {
 		updateSsh(getView());
 		if (nativeForm) sshInput.focus();
 	};
-	openTerminal.onclick = () => {
+	openTerminal.onclick = async () => {
 		const view = getView(),
 			d = view?.selected;
 		if (
@@ -189,11 +201,12 @@ export function bindSsh(getView, change) {
 			sshAction(view.model, d) !== "ssh"
 		)
 			return;
-		autoOpen = d.id;
-		void change(d, "terminal", {}, (reason) => {
-			autoOpen = "";
-			message("error", reason);
-		});
+		const target = { id: d.id, visit: view.visitKey };
+		autoOpen = target;
+		const ack = await change(d, "terminal", {});
+		if (autoOpen !== target) return;
+		autoOpen = ack?.lease ? { ...target, lease: ack.lease } : undefined;
+		updateSsh(getView());
 	};
 	el("native-copy").onclick = async () => {
 		const view = getView(),
@@ -236,8 +249,10 @@ export function bindSsh(getView, change) {
 			return message("ssh-problem", "Paste only the helper's one-line ssh-ed25519 public key.");
 		}
 		message("ssh-problem");
+		const submitted = sshContext;
 		void change(d, action, input, (reason) => {
 			const local =
+				submitted === sshContext &&
 				!document.hidden &&
 				!panel.hidden &&
 				!el("ssh-form").hidden &&

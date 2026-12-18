@@ -2,23 +2,14 @@
 
 import { child, el } from "./dom.js";
 import { ask, closeDialog } from "./dialog.js";
-import {
-	canClose,
-	canOpen,
-	canRun,
-	quickAction,
-	lockKey,
-	deviceHash,
-	pressed,
-	readyUrl,
-} from "./state.js";
+import { canClose, canOpen, canRun, quickAction, lockKey, deviceHash, readyUrl } from "./state.js";
 
 /** @import {Change, GetView, Mark} from "../dashboard.js" */
 
 /**
  * Bind delegated device actions and recheck expiring links before navigation.
  * @param {GetView} getView Live snapshot and permissions.
- * @param {Mark} mark Record or undo an explicit visit confirmation.
+ * @param {Mark} mark Update visit membership in this tab.
  * @param {Change} change Submit an action.
  * @param {() => void} render Reconcile both views.
  * @return {void}
@@ -48,18 +39,18 @@ export function bindControls(getView, mark, change, render) {
 		const view = getView();
 		if (!(event.target instanceof Element)) return;
 		const button = event.target.closest("button[data-action]");
-		if (
-			!(button instanceof HTMLButtonElement) ||
-			button.disabled ||
-			!view?.fresh ||
-			document.hidden
-		)
+		if (!(button instanceof HTMLButtonElement) || button.disabled || !view || document.hidden)
 			return;
-		const { model, now, found } = view;
+		const { model, found } = view;
 		const id = button.closest("[data-id]")?.getAttribute("data-id");
 		const d = model.devices.find((item) => item.id === id);
 		if (!d) return;
 		const action = button.dataset.action;
+		if (action === "confirm") {
+			mark(d, !found.has(d.id));
+			return;
+		}
+		if (!view.fresh) return;
 		switch (action) {
 			case "quick": {
 				const choice = quickAction(d);
@@ -84,29 +75,27 @@ export function bindControls(getView, mark, change, render) {
 				if (!canClose(d.session)) return;
 				void change(d, "close", { lease: d.session.id });
 				break;
-			case "confirm":
-				if (found.has(d.id)) mark(d, false);
-				else if (pressed(d, now)) ask("press", d, model.scope);
-				else ask("label", d, model.scope);
-				break;
 			case "approve":
 			case "reject":
 			case "revoke":
-			case "label":
 				ask(action, d, model.scope);
 				break;
 		}
 	});
 
-	el("add-to-visit").onclick = () => {
-		const view = getView();
-		if (view) ask("label", undefined, view.model.scope);
-	};
+	el("list").addEventListener("change", (event) => {
+		const box = event.target;
+		if (!(box instanceof HTMLInputElement) || box.type !== "checkbox") return;
+		const device = getView()?.model.devices.find((d) => d.id === box.value);
+		if (device) mark(device, box.checked);
+	});
 	filters.onsubmit = (event) => event.preventDefault();
 	filters.oninput = render;
 	filters.onreset = () => queueMicrotask(render);
 	window.addEventListener("hashchange", () => {
 		closeDialog();
+		// Review hides the filters. Start with every device when adding from there.
+		if (location.hash === "#review/select") filters.reset();
 		render();
 		const heading = document.querySelector("section:not([hidden]) h1");
 		if (heading instanceof HTMLElement) heading.focus();

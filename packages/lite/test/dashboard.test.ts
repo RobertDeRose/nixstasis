@@ -28,7 +28,7 @@ import {
 	listCount,
 	lockKey,
 	matchesFilter,
-	matchesLabel,
+	visitList,
 	nextExpiry,
 	pressed,
 	readyUrl,
@@ -84,13 +84,6 @@ const ssh: Session = {
 };
 
 describe("identification", () => {
-	it("uses exact labels and AP digits, with separator-insensitive MACs", () => {
-		for (const label of ["0427", " ap-0427 ", "aa-bb-cc-dd-ee-ff", "AABB.CCDD.EEFF"])
-			expect(matchesLabel(device, label)).toBe(true);
-		for (const label of ["427", "unit", "AP-042", "aabbccdd"])
-			expect(matchesLabel(device, label)).toBe(false);
-		expect(matchesLabel({ ...device, label: null }, "Unit")).toBe(true);
-	});
 	it("combines text and status and excludes pending devices from online", () => {
 		expect(matchesFilter(device, " LOCAL ", "online")).toBe(true);
 		expect(matchesFilter({ ...device, pending: true }, "", "online")).toBe(false);
@@ -114,7 +107,14 @@ describe("identification", () => {
 		expect(visitAction(true, true, "devices")).toBe("");
 		expect(visitAction(true, false, "devices")).toBe("");
 	});
-	it("keeps manual identification and removal in details and visit review", () => {
+	it.each(["#devices", "#review"])("opens the full picker from %s and returns there", (route) => {
+		const list = visitList(route);
+		expect(list.selecting).toBe(false);
+		expect(list.review).toBe(route === "#review");
+		expect(visitList(list.toggle)).toEqual({ selecting: true, review: false, toggle: route });
+	});
+	it("offers direct addition and removal without prompting for an ID", () => {
+		expect(deviceHint(device, 61_000)).toBe("");
 		expect(deviceHint(device, 61_000, true)).toBe("Added to this visit.");
 		expect(visitAction(false, false, "detail")).toBe("Add to visit");
 		expect(visitAction(true, true, "detail")).toBe("Remove from visit");
@@ -123,7 +123,7 @@ describe("identification", () => {
 	it("counts pending and offline devices separately from usable devices", () => {
 		const devices = [device, { ...device, pending: true }, { ...device, online: false }];
 		expect(listCount(devices, false)).toEqual({ online: 1, text: "1 device online · 1 pending" });
-		expect(listCount(devices, true)).toEqual({ online: 1, text: "3 found" });
+		expect(listCount(devices, true)).toEqual({ online: 1, text: "3 devices in visit" });
 		expect(listCount([], false).text).toBe("0 devices online");
 		expect(emptyMessage(false, 0)).toContain("checked in");
 		expect(emptyMessage(false, 1)).toContain("No matches");

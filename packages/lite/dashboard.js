@@ -73,9 +73,9 @@ function redraw() {
 }
 
 /**
- * Update tab-local confirmations.
- * @param {Device} d Confirmed device.
- * @param {boolean} add Whether to add or undo the confirmation.
+ * Update the visit in this tab without sending a device command.
+ * @param {Device} d Selected device.
+ * @param {boolean} add Whether to include this device.
  * @return {void}
  */
 function mark(d, add) {
@@ -162,7 +162,7 @@ async function refresh() {
 }
 
 bindTheme();
-bindDialog(getView, mark, change);
+bindDialog(getView, change);
 bindSsh(getView, change);
 bindActions(getView, change);
 bindControls(getView, mark, change, redraw);

@@ -86,22 +86,6 @@ export function age(timestamp, now) {
 	return new Date(timestamp).toLocaleDateString();
 }
 
-/**
- * @param {Device} d Listed device.
- * @param {string} value Physical label or MAC entered by the operator.
- * @return {boolean} Whether the identifier matches exactly after normalization.
- */
-export function matchesLabel(d, value) {
-	const normalized = value.trim().toLowerCase();
-	const label = (d.label || d.name).toLowerCase();
-	if (!normalized) return false;
-	if (label === normalized || (/^\d{4}$/.test(normalized) && label === "ap-" + normalized))
-		return true;
-	/** @param {string} text MAC address or operator input. */
-	const mac = (text) => text.toLowerCase().replace(/[:.\s-]/g, "");
-	return mac(d.mac) === mac(normalized);
-}
-
 /** @param {Device} d Listed device. */
 export function usable(d) {
 	return d.online && !d.pending;
@@ -165,11 +149,23 @@ export function deviceHint(d, now, confirmed = false) {
 	if (pressed(d, now)) return "Button pressed · " + age(d.pressedAt, now);
 	if (d.pending) return "Waiting for pairing approval.";
 	if (confirmed) return "Added to this visit.";
-	return "Use the MAC address or press the device button to add it to this visit.";
+	return "";
 }
 
 /**
- * @param {boolean} confirmed Already found this visit.
+ * Both list pages share a picker. Done returns to the page that opened it.
+ * @param {string} hash Dashboard route.
+ * @return {{review:boolean, selecting:boolean, toggle:string}} List filter, mode and destination.
+ */
+export function visitList(hash) {
+	const review = hash === "#review";
+	const selecting = hash === "#devices/select" || hash === "#review/select";
+	const base = review || hash === "#review/select" ? "#review" : "#devices";
+	return { review, selecting, toggle: selecting ? base : base + "/select" };
+}
+
+/**
+ * @param {boolean} confirmed Already added to this visit.
  * @param {boolean} recent Current button press.
  * @param {"devices"|"review"|"detail"} page Current dashboard page.
  * @return {string} Visit action, or an empty string for routine device rows.
@@ -186,7 +182,11 @@ export function visitAction(confirmed, recent, page) {
  */
 export function listCount(devices, review) {
 	const online = devices.filter(usable).length;
-	if (review) return { online, text: devices.length + " found" };
+	if (review)
+		return {
+			online,
+			text: devices.length + (devices.length === 1 ? " device in visit" : " devices in visit"),
+		};
 	const waiting = devices.filter((d) => d.pending).length;
 	const text = online + (online === 1 ? " device" : " devices") + " online";
 	return { online, text: text + (waiting ? " · " + waiting + " pending" : "") };
@@ -198,7 +198,7 @@ export function listCount(devices, review) {
  * @return {string} Explanation for an empty list.
  */
 export function emptyMessage(review, total) {
-	if (review) return "No devices confirmed for this visit.";
+	if (review) return "No devices in this visit yet.";
 	return total ? "No matches. Try another name or filter." : "No devices have checked in yet.";
 }
 

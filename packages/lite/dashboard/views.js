@@ -16,6 +16,7 @@ import {
 	quickAction,
 	canRevoke,
 	visitAction,
+	visitList,
 	deviceHash,
 	deviceHint,
 	deviceStatus,
@@ -140,7 +141,6 @@ function showDetail(d, view) {
 	text(deviceName, d.name || d.mac);
 	if (deviceName.parentElement) deviceName.parentElement.hidden = !d.name || d.name === name(d);
 	child(detail, ".network").hidden = !d.sharedIp;
-	child(detail, '[data-action="label"]').hidden = found.has(d.id) || !pressed(d, now);
 	const revoke = child(detail, '[data-action="revoke"]', HTMLButtonElement);
 	revoke.hidden = !model.admin || !canRevoke(d);
 	revoke.disabled = pending.has(adminLock(d.id));
@@ -149,10 +149,10 @@ function showDetail(d, view) {
 /**
  * @param {Device} d Listed device.
  * @param {View} view Current dashboard state.
- * @param {boolean} review Whether this is the visit review.
+ * @param {ReturnType<typeof visitList>} mode List page and selection state.
  * @return {HTMLElement} Stable list item.
  */
-function row(d, view, review) {
+function row(d, view, { review, selecting }) {
 	const { now } = view;
 	let item = rows.get(d.id);
 	if (!item) {
@@ -164,7 +164,18 @@ function row(d, view, review) {
 	}
 	updateUnit(item, d, view, review ? "review" : "devices");
 	const link = child(item, ".name", HTMLAnchorElement);
-	link.href = deviceHash(d);
+	const pick = child(item, ".pick");
+	pick.hidden = !selecting;
+	child(item, ".actions").hidden = selecting;
+	if (selecting) {
+		link.removeAttribute("href");
+		const box = child(pick, "input", HTMLInputElement);
+		box.value = d.id;
+		box.checked = view.found.has(d.id);
+		box.setAttribute("aria-label", name(d) + " · " + d.mac);
+	} else {
+		link.href = deviceHash(d);
+	}
 	text(link, name(d));
 	const match = child(item, ".matches");
 	text(child(match, "span"), rowStatus(d, now));
@@ -177,21 +188,29 @@ function row(d, view, review) {
 
 /**
  * @param {View} view Current dashboard state.
- * @param {boolean} review Whether this is the visit review.
+ * @param {ReturnType<typeof visitList>} mode List page and selection state.
+ * @param {number} count Visit size across all filters.
  * @return {void}
  */
-function showList(view, review) {
+function showList(view, mode, count) {
 	const { model, found, now } = view;
-
-	text(child(finder, "h1"), review ? "Review visit" : "Devices");
+	const { review, selecting, toggle } = mode;
+	const add = el("add-to-visit", HTMLAnchorElement);
+	add.href = toggle;
+	add.classList.toggle("primary", selecting);
+	text(child(add, "span"), selecting ? "Done" : "Add to visit");
+	message("selected-count", selecting ? count + " selected" : "");
+	list.classList.toggle("selecting", selecting);
+	text(child(finder, "h1"), selecting ? "Add to visit" : review ? "Review visit" : "Devices");
 	text(
 		child(finder, ".heading p"),
-		review
-			? "Devices you confirmed in this browser tab."
-			: `Press the device button to move it to the top of the list.`,
+		selecting
+			? "Check devices to add them. Uncheck to remove them."
+			: review
+				? "Devices you added in this browser tab."
+				: "Press the device button to move it to the top of the list.",
 	);
-	el("help").hidden = review;
-	el("add-to-visit").hidden = !review;
+	el("help").hidden = review || selecting;
 	el("filters", HTMLFormElement).hidden = review;
 
 	const query = el("search", HTMLInputElement).value;
@@ -215,7 +234,7 @@ function showList(view, review) {
 		}
 	}
 	devices.forEach((d, index) => {
-		const item = row(d, view, review);
+		const item = row(d, view, mode);
 		if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
 	});
 	message("empty", devices.length ? "" : emptyMessage(review, model.devices.length));
@@ -271,7 +290,7 @@ export function unavailable(reason) {
  * @return {void}
  */
 export function render(view) {
-	const review = location.hash === "#review";
+	const mode = visitList(location.hash);
 	const { model, found, selected } = view;
 	const count = model.devices.filter((d) => found.has(d.id)).length;
 	if (selected && !finder.hidden) clearLinks(finder);
@@ -282,12 +301,12 @@ export function render(view) {
 	confirmed.hidden = count === 0;
 	text(confirmed, String(count));
 	for (const link of document.querySelectorAll(".sidebar nav a")) {
-		if (link.getAttribute("href") === (review ? "#review" : "#devices"))
+		if (link.getAttribute("href") === (mode.review ? "#review" : "#devices"))
 			link.setAttribute("aria-current", "page");
 		else link.removeAttribute("aria-current");
 	}
 	if (selected) showDetail(selected, view);
-	else showList(view, review);
+	else showList(view, mode, count);
 }
 
 /**

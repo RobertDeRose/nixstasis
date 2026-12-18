@@ -87,11 +87,11 @@
 				<div class="heading">
 					<h1 tabindex="-1">Devices</h1>
 					<p></p>
-					<button id="add-to-visit" hidden>
+					<a id="add-to-visit" class="button" href="#devices/select">
 						<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
 							<path d="M12 5v14M5 12h14" /></svg
-						>Add to visit
-					</button>
+						><span>Add to visit</span>
+					</a>
 					<form id="filters" role="search" class="flex">
 						<input
 							type="search"
@@ -111,6 +111,7 @@
 				<div class="card">
 					<div class="list-head between">
 						<strong id="count"></strong>
+						<strong id="selected-count" hidden></strong>
 					</div>
 					<ul id="list" aria-label="Devices"></ul>
 					<p id="empty" hidden></p>
@@ -130,8 +131,8 @@
 						temporary access. When the connection is ready, follow the web UI link.
 					</p>
 					<p>
-						To keep a list of devices you've identified, choose Add to visit on a device's details
-						page. Review visit keeps that list in this tab only.
+						Choose Add to visit to select devices, or add one directly from its details. Review
+						visit shows your selections in this tab only.
 					</p>
 				</details>
 			</section>
@@ -235,7 +236,6 @@
 					</section>
 				</article>
 				<div class="tools flex">
-					<button class="link" data-action="label">Use name or MAC address instead</button>
 					<button class="link danger" data-action="revoke">Revoke device</button>
 				</div>
 			</section>
@@ -245,6 +245,7 @@
 		<template id="row">
 			<li>
 				<div class="identity flex">
+					<label class="pick" hidden><input type="checkbox" /></label>
 					<div>
 						<h2><a class="name"></a></h2>
 						<p class="host"></p>
@@ -320,9 +321,6 @@
 						pattern="[a-fA-F0-9]{12}"
 						maxlength="12"
 						required
-				/></label>
-				<label id="label-field"
-					>Device name or MAC address<input id="label" autocomplete="off" maxlength="128" required
 				/></label>
 				<p id="problem" role="alert"></p>
 				<div class="flex">

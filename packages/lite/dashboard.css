@@ -1017,3 +1017,75 @@ dialog input {
 #ssh-ready summary {
 	color: var(--color-primary);
 }
+.web button[popovertarget] .external,
+.web button:not([popovertarget]) .chevron {
+	display: none;
+}
+#access-options {
+	position: fixed;
+	inset: auto;
+	margin: 0;
+	padding: 0.25rem;
+	width: min(13rem, calc(100vw - 1rem));
+	border: var(--line);
+	border-radius: 0.5rem;
+	background: var(--color-base-100);
+	color: var(--color-base-content);
+	box-shadow: 0 6px 22px #0003;
+}
+#access-options button {
+	width: 100%;
+	border: none;
+	box-shadow: none;
+	justify-content: flex-start;
+	min-height: 2.75rem;
+}
+#access-options button:focus-visible {
+	outline-offset: -2px;
+}
+#access-options button span {
+	margin-left: auto;
+	color: var(--color-primary);
+}
+#connecting {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	place-items: center;
+	padding: 1rem;
+	height: 100dvh;
+}
+#connecting main {
+	display: grid;
+	justify-items: center;
+	text-align: center;
+	gap: 0.875rem;
+	padding: 2rem 1.25rem;
+	width: min(100%, 26rem);
+}
+#connecting h1 {
+	font-size: 1.25rem;
+}
+#progress.failed {
+	color: var(--color-error);
+}
+#progress:not(.failed)::before {
+	content: "";
+	display: inline-block;
+	width: 1em;
+	height: 1em;
+	margin-right: 0.5em;
+	vertical-align: -0.15em;
+	border: 2px solid var(--color-primary);
+	border-right-color: transparent;
+	border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+	#progress::before {
+		animation: connecting 0.8s linear infinite;
+	}
+}
+@keyframes connecting {
+	to {
+		transform: rotate(1turn);
+	}
+}

@@ -45,6 +45,9 @@ The Worker decides who can connect. The agent controls which local service the t
   `/api/v1/devices/`. Heartbeats advertise `cloudflare-web-v1` and optionally `actions-v1`,
   `cloudflare-ssh-v1` and `browser-ssh-v1`.
 - The dashboard reads the [device list](../reference/lite.md#device-list) and posts [actions](../reference/lite.md#actions).
+  `dashboard/access-menu.js` offers the permitted browser destinations. `dashboard/launch.js` passes
+  a single selection through the new tab's session storage. The `/connect/` page consumes it before
+  requesting access and follows only the matching reservation. Visiting that URL alone starts nothing.
   The browser obtains a short-lived [ticket](../reference/lite.md#browser-terminal) from the Worker.
   For native SSH, `dashboard/native.js` requests a short-lived launch from `src/native.ts`.
   `packages/lite/bin/nixstasis-lite-native` handles the local key and Access sign-in for OpenSSH.

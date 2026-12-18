@@ -6,6 +6,13 @@ import {
 	type Session,
 	type Snapshot,
 } from "../src/operator.ts";
+import {
+	browserUrl,
+	launchChoice,
+	launchDevice,
+	openTab,
+	takeLaunch,
+} from "../dashboard/launch.js";
 import { editVisit, loadVisit, saveVisit } from "../dashboard/visit.js";
 import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboard/api.js";
 import {
@@ -647,4 +654,88 @@ it("confines browser and native launch targets to their own ready SSH leases", (
 			1000,
 		),
 	).toBe("");
+});
+
+describe("device list launches", () => {
+	const id = "22571c38-b33e-423d-a0be-e8ed36123e7c";
+	const lease = "3aa5906e-1b09-48d9-b170-68981849aa7b";
+	const unit = { ...device, id, ssh: { ...device.ssh!, terminal: true } };
+	const job = {
+		id,
+		action: "open" as const,
+		scope: operator.scope,
+		email: operator.email,
+		at: 1000,
+	};
+	const model = { ...operator, devices: [unit] };
+	it("offers both routes only with SSH permission and a verified terminal key", () => {
+		expect(launchChoice(model, unit)).toBe("choose");
+		expect(launchChoice({ ...model, ssh: false }, unit)).toBe("open");
+		expect(launchChoice(model, { ...unit, web: false })).toBe("terminal");
+		expect(launchChoice(model, device)).toBe("open");
+		for (const flags of [{ changed: true }, { pinned: false }, { terminal: false }]) {
+			expect(launchChoice(model, { ...unit, ssh: { ...unit.ssh, ...flags } })).toBe("open");
+		}
+		for (const overrides of [
+			{ online: false },
+			{ pending: true },
+			{ session: web },
+			{ session: ssh },
+		]) {
+			expect(launchChoice(model, { ...unit, ...overrides })).toBeUndefined();
+		}
+	});
+	it("rechecks the current operator, scope, device and capabilities before creating access", () => {
+		expect(launchDevice(model, job)).toBe(unit);
+		expect(() => launchDevice({ ...model, email: "new@example.test" }, job)).toThrow();
+		expect(() => launchDevice({ ...model, scope: "other" }, job)).toThrow();
+		expect(() => launchDevice({ ...model, devices: [] }, job)).toThrow();
+		expect(() => launchDevice({ ...model, ssh: false }, { ...job, action: "terminal" })).toThrow();
+	});
+	it("follows only the requested lease, route and verified destination", () => {
+		const current = { ...unit, session: { ...web, id: lease } };
+		const ready = { ...operator, devices: [current] };
+		expect(browserUrl(ready, launchDevice(ready, job, lease), 1000)).toBe(web.url);
+		for (const changes of [
+			{ id: "another" },
+			{ kind: "ssh" as const },
+			{ expires: 500 },
+			{ state: "closing" as const },
+			{ state: "busy" as const },
+		]) {
+			const updated = { ...current, session: { ...current.session, ...changes } };
+			expect(() => launchDevice({ ...ready, devices: [updated] }, job, lease)).toThrow();
+		}
+		const terminalUrl = "https://term-" + lease + ".example.test/";
+		const t = { ...unit, session: { ...ssh, id: lease, terminalUrl, sshConnection: null } };
+		expect(browserUrl(operator, t, 1000)).toBe(terminalUrl);
+		expect(browserUrl({ ...operator, ssh: false }, t, 1000)).toBe("");
+		expect(browserUrl(operator, t, 92000)).toBe("");
+	});
+	it("consumes tab-local setup once and leaves no action in the URL", () => {
+		const store = new Map<string, string>();
+		const tab = {
+			opener: {},
+			sessionStorage: {
+				setItem: (k: string, v: string) => store.set(k, v),
+				getItem: (k: string) => store.get(k),
+				removeItem: (k: string) => store.delete(k),
+			},
+			location: { replace: vi.fn() },
+		};
+		try {
+			vi.stubGlobal("sessionStorage", tab.sessionStorage);
+			vi.stubGlobal("window", { open: () => tab });
+			openTab(operator, unit, "terminal");
+			expect(tab.opener).toBeNull();
+			expect(tab.location.replace).toHaveBeenCalledWith("/connect/");
+			expect(takeLaunch()).toMatchObject({ id, action: "terminal" });
+			expect(() => takeLaunch()).toThrow();
+			vi.stubGlobal("window", { open: () => null });
+			expect(() => openTab(operator, unit, "open")).toThrow(/Allow new tabs/);
+			expect(store.size).toBe(0);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
 });

@@ -1,8 +1,10 @@
 /** @fileoverview Navigation, filters and device actions for the list and detail views. */
 
+import { bindAccessMenu } from "./access-menu.js";
+import { browserUrl } from "./launch.js";
 import { child, el } from "./dom.js";
 import { ask, closeDialog } from "./dialog.js";
-import { canClose, canOpen, canRun, quickAction, lockKey, deviceHash, readyUrl } from "./state.js";
+import { canClose, canOpen, canRun, quickAction, lockKey } from "./state.js";
 
 /** @import {Change, GetView, Mark} from "../dashboard.js" */
 
@@ -26,11 +28,17 @@ export function bindControls(getView, mark, change, render) {
 		const view = getView();
 		const id = link.closest("[data-id]")?.getAttribute("data-id");
 		const d = view?.model.devices.find((item) => item.id === id);
-		if (document.hidden || !view?.fresh || !d || readyUrl(d, view.now) !== link.href) {
+		if (
+			document.hidden ||
+			!view?.fresh ||
+			!d ||
+			browserUrl(view.model, d, view.now) !== link.href
+		) {
 			event.preventDefault();
 			render();
 		}
 	};
+	const openFromList = bindAccessMenu(getView);
 	const main = child(document, "main");
 	const filters = el("filters", HTMLFormElement);
 	main.addEventListener("click", checkLink);
@@ -67,9 +75,8 @@ export function bindControls(getView, mark, change, render) {
 				break;
 			}
 			case "open":
-				if (!canOpen(d)) return;
-				location.hash = deviceHash(d);
-				void change(d, "open", {});
+				if (button.closest("#list")) openFromList(button, d);
+				else if (canOpen(d)) void change(d, "open", {});
 				break;
 			case "close":
 				if (!canClose(d.session)) return;

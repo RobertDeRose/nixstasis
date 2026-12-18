@@ -180,6 +180,8 @@ following fields can be null.
 
 `POST /api/operator/devices/{id}/{action}` requires a matching `Origin` and `X-Lite-Action: 1`. Send
 `{}` for actions without fields. Success returns HTTP 200 with `data.ok` set to `true`.
+The `open` and `terminal` actions also return the new reservation UUID in `data.lease`. Wait for the
+matching device and reservation to become ready before opening its destination.
 
 For pending decisions, send the `scope` from the displayed snapshot. The Worker returns HTTP 409 if the
 scope or enrollment state has changed. A rejection with pairing fields cannot revoke an approved device.

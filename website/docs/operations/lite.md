@@ -179,9 +179,13 @@ In **Review visit**, choose **Clear visit** to remove all devices from this tab'
 **Undo** restores the list until you change the selection or reload the page. Clearing the visit
 leaves approvals and active connections unchanged.
 
-Choose **Open device UI**. Once the device connects, **Waiting for Cloudflare Access…** means Lite
-is checking that the new sign-in page is available. Leave the reservation open. When **Open web UI**
-appears, follow the link and sign in. Choose **Stop access** when finished. This preserves enrollment.
+Choose **Open device** on a device row, then **Web UI** or **SSH terminal**. If only one destination
+is available, the row opens it directly. A new tab waits for the device and Cloudflare Access, then
+opens the destination. Sign in if prompted. The list stays open in the original tab.
+
+Select the device name for details, host key verification or native SSH. If you close the new tab
+during setup, return to the list and use the ready link. Choose **Stop access** when finished.
+This preserves enrollment.
 Web and SSH share one reservation per device. Both start with 65 minutes. The deadline advances
 automatically while the device sees web requests or an open stream on the Access-protected tunnel.
 After the last use, expect 60 to 65 minutes before expiry. Background web polling and an open SSH
@@ -289,11 +293,11 @@ during the session persist.
 ### Open a browser terminal
 
 Keep the dashboard and tunnel hostnames under the same site, such as `console.example.com` and
-`term-<lease>.example.com`. Protect `/terminal/` with the dashboard's Access policy. The device's
+`term-<lease>.example.com`. Protect `/terminal/` and `/connect/` with the dashboard's Access policy. The device's
 configured server origin must match the URL technicians use to reach the dashboard.
 
-1. Open the approved device and choose **Open terminal**. This option requires a pinned key and a
-   client advertising browser SSH. The poller creates a temporary key automatically.
+1. Choose **SSH terminal** from the list or **Open terminal** in device details. This requires SSH
+   permission, a pinned key and a client advertising browser SSH. The poller creates a temporary key.
 2. Complete Access sign-in if prompted. The tab returns to the dashboard's xterm.js page. If you left
    the page during setup, use **Connect to terminal** on the device. Check the device name and account.
 3. On a phone, tap **Ctrl** then a letter to send a control character. The arrow, Esc and Tab keys

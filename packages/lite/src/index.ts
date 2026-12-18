@@ -53,14 +53,12 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 			await queueAction(env, user, id, input);
 			break;
 		case "open":
-			await open(env, user, id, "web");
-			break;
+			return json({ ok: true, lease: await open(env, user, id, "web") });
 		case "pin-ssh":
 			await pinHost(env, user, id, input.fingerprint);
 			break;
 		case "terminal":
-			await open(env, user, id, "ssh", { browser: true });
-			break;
+			return json({ ok: true, lease: await open(env, user, id, "ssh", { browser: true }) });
 		case "ssh":
 			await open(env, user, id, "ssh", { publicKey: input.publicKey });
 			break;

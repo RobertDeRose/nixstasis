@@ -67,8 +67,9 @@ also apply to explicitly configured intervals.
   except `lite.cloudflared_path`, which defaults to `/usr/bin/cloudflared` and must be absolute.
 - `lite.team_name` must match `ACCESS_TEAM` and `lite.zone` must match `TUNNEL_ZONE`. Use lowercase DNS
   labels of 1–63 characters with letters, digits and interior hyphens. The team is one label. The zone
-  needs at least two labels and a final label of at least two letters. Allow **212 characters** at most
-  for the zone so the full lease hostname fits in 253 characters.
+  needs at least two labels and a final label of 2–63 letters. A complete hostname fits in 253
+  characters. Web and native SSH allow **212 characters** for the zone. Browser SSH allows **211**
+  because of the longer `term-` prefix. The client omits the browser key for longer zones.
 - `lite.origin` requires `http` or `https`, a loopback IP and an explicit nonzero port. Omit credentials,
   path, trailing slash, query and fragment.
 - Optional `lite.web_routes` entries match a unique, exact `path` before falling back to `lite.origin`.
@@ -110,7 +111,9 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
 - Approval assigns the administrator's scope. Retry with the same MAC and credentials to receive HTTP 201
   with `id`, `approval_status: "approved"` and `api_token` equal to the proposal. A committed token can only
   be recovered by proposing that same token. See [Client Identity](../modules/client-identity.md).
-- Rejection or revocation sets `rejected` and blocks reuse of those credentials for that MAC.
+- Rejection retains both pending hashes and blocks reuse of either credential for that MAC.
+  Successful token exchange clears those hashes. Revocation after exchange blocks reuse of the
+  retained runtime token. Both decisions set `rejected`. See [lost proof recovery](../operations/lite.md#recover-an-abandoned-pending-enrollment).
 
 ### Heartbeat
 
@@ -289,7 +292,9 @@ from the browser update the size. Reconnecting requires a new ticket and starts 
   65 minutes from the Worker clock. The five-minute buffer limits database writes. The lease must
   still be active, unexpired and authorized, with a verified Access path. The client only accepts
   a later expiry for the same running connector after reporting use. A shorter deadline takes
-  precedence. The server and client both limit the remaining window to 65 minutes.
+  precedence. The client tolerates up to five seconds of positive Worker clock skew and clamps
+  the local deadline to 65 minutes from receipt. Longer grants are rejected. This tolerance
+  never extends the heartbeat loss deadline.
 - For browser SSH, only a connected shell counts as use. Loading the page or checking readiness does
   not extend the reservation. The poller discards the private key on teardown.
 - For web and native SSH, the client samples the dedicated connector's loopback `/metrics` endpoint. An increase in

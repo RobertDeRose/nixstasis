@@ -81,7 +81,9 @@ systemd units. Manage the config and services with NixOS, Home Manager, or your 
 ## Configure Lite
 
 Follow [Configure the device](lite.md#configure-the-device) for the Lite configuration and approval
-procedure. Set `lite.team_name` to `ACCESS_TEAM` and `lite.zone` to `TUNNEL_ZONE` (up to 212 characters).
+procedure. When switching control planes, [reset the device identity](lite.md#reset-the-device-identity).
+Set `lite.team_name` to `ACCESS_TEAM` and `lite.zone` to `TUNNEL_ZONE`. See the
+[zone limits](../reference/lite.md#device-configuration) for each access method.
 See [Native SSH](lite.md#native-ssh) for the optional dedicated daemon and host key verification.
 
 ## Point the client at the server

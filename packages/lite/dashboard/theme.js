@@ -5,9 +5,11 @@ const key = "phx:theme";
 /**
  * Apply the selected mode and keep same-origin tabs in sync. A blocked
  * storage API only limits persistence, even during initial sign-in.
+ * @param {(dark: boolean) => void} [onChange] Update theme-dependent content.
  * @return {void}
  */
-export function bindTheme() {
+export function bindTheme(onChange) {
+	const system = window.matchMedia("(prefers-color-scheme: dark)");
 	const controls = document.querySelectorAll(".themes button");
 	/** @param {string|null|undefined} value Stored preference or system default. */
 	function apply(value) {
@@ -20,7 +22,11 @@ export function bindTheme() {
 				String(button.getAttribute("data-theme") === (root.dataset.theme ?? "system")),
 			);
 		}
+		onChange?.(root.dataset.theme ? root.dataset.theme === "dark" : system.matches);
 	}
+	system.addEventListener("change", () => {
+		if (!document.documentElement.dataset.theme) onChange?.(system.matches);
+	});
 	try {
 		apply(localStorage.getItem(key));
 	} catch {

@@ -24,6 +24,14 @@ function nullableText(value) {
 }
 
 /**
+ * @param {unknown} value An optional device image digest.
+ * @return {boolean} Whether the icon reference is absent or a SHA-256 digest.
+ */
+function validIcon(value) {
+	return value === null || (typeof value === "string" && /^[a-f0-9]{64}$/.test(value));
+}
+
+/**
  * Check nested fields before replacing the last complete snapshot.
  * @param {any} d Untrusted JSON device.
  * @return {d is Device} Whether the dashboard can render the device.
@@ -40,8 +48,9 @@ function validDevice(d) {
 		!nullableText(d.host) ||
 		!nullableText(d.label) ||
 		(d.displayName !== null && !validDisplayName(d.displayName)) ||
-		(d.iconHash !== null &&
-			(typeof d.iconHash !== "string" || !/^[a-f0-9]{64}$/.test(d.iconHash))) ||
+		!validIcon(d.iconHash) ||
+		!validIcon(d.darkIconHash) ||
+		(!d.iconHash && d.darkIconHash !== null) ||
 		!Number.isFinite(d.lastSeen) ||
 		!(d.pressedAt === null || Number.isFinite(d.pressedAt)) ||
 		![d.online, d.pending, d.sharedIp, d.web, d.failed].every((v) => typeof v === "boolean")

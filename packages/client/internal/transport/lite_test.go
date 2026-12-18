@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -16,16 +17,31 @@ import (
 )
 
 func TestLiteIconEncoding(t *testing.T) {
-	for want, icon := range map[string][]byte{"AQID": {1, 2, 3}, "": {}} {
+	for _, tt := range []struct {
+		icons LiteIcons
+		want  map[string]string
+	}{
+		{LiteIcons{}, nil},
+		{LiteIcons{Default: []byte{}}, map[string]string{"icon_png": ""}},
+		{LiteIcons{Default: []byte{1, 2, 3}}, map[string]string{"icon_png": "AQID"}},
+		{LiteIcons{Default: []byte{1, 2, 3}, Dark: []byte{4, 5, 6}}, map[string]string{"icon_png": "AQID", "dark_icon_png": "BAUG"}},
+	} {
 		client := newTestAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
-			body, err := io.ReadAll(r.Body)
-			if err != nil || !strings.Contains(string(body), `"icon_png":"`+want+`"`) {
-				t.Error("missing icon update")
+			var fields map[string]any
+			if err := json.UnmarshalRead(r.Body, &fields); err != nil {
+				t.Error(err)
+			}
+			for _, key := range []string{"icon_png", "dark_icon_png"} {
+				value, present := fields[key]
+				want, expected := tt.want[key]
+				if present != expected || present && value != want {
+					t.Errorf("%s: got %v, want %v", key, value, want)
+				}
 			}
 			io.WriteString(w, `{"data":{"commands":[]}}`)
 		})
 		client.SetAPIKey("test-token")
-		if _, err := client.LiteHeartbeat(t.Context(), "device", LiteReport{IconPNG: icon}); err != nil {
+		if _, err := client.LiteHeartbeat(t.Context(), "device", LiteReport{Icons: tt.icons}); err != nil {
 			t.Fatal(err)
 		}
 	}

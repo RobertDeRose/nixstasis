@@ -21,6 +21,7 @@ import {
 	visitAction,
 	visitList,
 	deviceHash,
+	deviceIconHash,
 	deviceHint,
 	deviceStatus,
 	emptyMessage,
@@ -98,8 +99,9 @@ function updateUnit(root, d, view, page) {
 	const { model, found, pending, now } = view;
 	root.dataset.id = d.id;
 	const image = child(root, ".lamp img", HTMLImageElement);
-	const path = d.iconHash
-		? "/api/operator/devices/" + encodeURIComponent(d.id) + "/icon/" + d.iconHash
+	const digest = deviceIconHash(d, view.dark);
+	const path = digest
+		? "/api/operator/devices/" + encodeURIComponent(d.id) + "/icon/" + digest
 		: null;
 	if (image.getAttribute("src") !== path) {
 		image.classList.remove("loaded");

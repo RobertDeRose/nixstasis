@@ -194,12 +194,13 @@ func TestLoadReadsLocalScriptArgumentAndFileCapabilities(t *testing.T) {
 
 func TestLiteOptIn(t *testing.T) {
 	cfg, err := GetDefaultConfig()
-	if err != nil || cfg.Lite.Enabled || cfg.Lite.SSHEnabled || len(cfg.Lite.Actions) != 0 || cfg.Lite.Label != "" || cfg.Lite.Host != "" || cfg.Identity.IconPath != "" {
+	if err != nil || cfg.Lite.Enabled || cfg.Lite.SSHEnabled || len(cfg.Lite.Actions) != 0 || cfg.Lite.Label != "" || cfg.Lite.Host != "" || cfg.Identity.IconPath != "" || cfg.Identity.DarkIconPath != "" {
 		t.Fatalf("Lite must default off: %v", err)
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	const settings = `identity:
   icon_path: /etc/nixstasis/reader.png
+  dark_icon_path: /etc/nixstasis/reader-dark.png
 lite:
   enabled: true
   ssh_enabled: true
@@ -225,6 +226,9 @@ lite:
 	}
 	if cfg.Identity.IconPath != "/etc/nixstasis/reader.png" {
 		t.Errorf("identity.icon_path = %q", cfg.Identity.IconPath)
+	}
+	if cfg.Identity.DarkIconPath != "/etc/nixstasis/reader-dark.png" {
+		t.Errorf("identity.dark_icon_path = %q", cfg.Identity.DarkIconPath)
 	}
 	want := LiteConfig{
 		Actions: []LiteAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary"}, {ID: "flash-leds", Label: "Flash LEDs", Type: "quick", Script: "/opt/flash.stary"}},

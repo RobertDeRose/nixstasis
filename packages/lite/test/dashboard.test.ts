@@ -18,6 +18,7 @@ import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboa
 import {
 	name,
 	operatorLabels,
+	deviceIconHash,
 	nativeTarget,
 	terminalUrl,
 	accessKind,
@@ -58,6 +59,7 @@ const device: Device = {
 	label: "AP-0427",
 	displayName: null,
 	iconHash: null,
+	darkIconHash: null,
 	mac: "AA:BB:CC:DD:EE:FF",
 	host: "unit.local",
 	online: true,
@@ -123,6 +125,18 @@ describe("identification", () => {
 		expect(check("a".repeat(64))).toBe(true);
 		expect(check("https://images.example.com/icon.png")).toBe(false);
 		expect(check("../other")).toBe(false);
+		const themed = (iconHash: string | null, darkIconHash: string) =>
+			validSnapshot({ ...operator, devices: [{ ...device, iconHash, darkIconHash }] });
+		expect(themed("a".repeat(64), "b".repeat(64))).toBe(true);
+		expect(themed("a".repeat(64), "../other")).toBe(false);
+		expect(themed(null, "b".repeat(64))).toBe(false);
+	});
+	it("selects the dark override only in dark mode and falls back to the default", () => {
+		const pair = { ...device, iconHash: "c".repeat(64), darkIconHash: "d".repeat(64) };
+		expect(deviceIconHash(pair, false)).toBe(pair.iconHash);
+		expect(deviceIconHash(pair, true)).toBe(pair.darkIconHash);
+		expect(deviceIconHash({ ...pair, darkIconHash: null }, true)).toBe(pair.iconHash);
+		expect(deviceIconHash(device, true)).toBeNull();
 	});
 	it("prefers the shared display name while keeping reported identifiers searchable", () => {
 		const renamed = { ...device, displayName: "Front entrance" };
@@ -463,6 +477,7 @@ describe("device panel handlers", () => {
 	});
 	function setup(selected: Device) {
 		const view: View = {
+			dark: false,
 			selected,
 			model: operator,
 			pending: new Map(),

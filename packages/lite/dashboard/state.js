@@ -12,6 +12,7 @@ import { publicKey } from "../src/keys.ts";
  * @property {Device|undefined} selected
  * @property {number} now
  * @property {boolean} fresh
+ * @property {boolean} dark Active color scheme, including the system preference.
  * @property {Pending} pending
  * @property {Set<string>} found
  * @property {Set<string>} [cleared] Previous selection available for undo.
@@ -33,6 +34,15 @@ export function operatorLabels(model, profile) {
 			? Array.from(parts[0])[0] + Array.from(parts[parts.length - 1])[0]
 			: Array.from(user).slice(0, 2).join("");
 	return { user, scope, initials: initials.toUpperCase() };
+}
+
+/**
+ * @param {Device} device Reported image references.
+ * @param {boolean} dark Active dashboard theme.
+ * @return {string|null} The current image digest or null for the built-in illustration.
+ */
+export function deviceIconHash(device, dark) {
+	return dark ? (device.darkIconHash ?? device.iconHash) : device.iconHash;
 }
 
 const SECOND = 1000;

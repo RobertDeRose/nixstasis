@@ -231,11 +231,12 @@ func (f fakeHeartbeat) LiteHeartbeat(_ context.Context, _ string, r transport.Li
 }
 
 func TestIconUntilAcknowledged(t *testing.T) {
-	s := session{icon: []byte("icon")}
+	s := session{icons: transport.LiteIcons{Default: []byte("icon"), Dark: []byte("dark")}}
 	count := 0
 	send := fakeHeartbeat(func(r transport.LiteReport) (transport.LiteResponse, error) {
 		count++
-		if count <= 2 && string(r.IconPNG) != "icon" || count > 2 && r.IconPNG != nil {
+		if count <= 2 && (string(r.Icons.Default) != "icon" || string(r.Icons.Dark) != "dark") ||
+			count > 2 && (r.Icons.Default != nil || r.Icons.Dark != nil) {
 			t.Errorf("wrong icon on request %d", count)
 		}
 		if count == 1 {

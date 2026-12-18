@@ -38,6 +38,7 @@ let inflight;
 let sentAt = 0;
 let expiry = Infinity;
 let fresh = false;
+let dark = false;
 
 /**
  * Estimate server time from the request send time.
@@ -58,7 +59,7 @@ function getView() {
 	if (!model || !visit) return null;
 	const selected = model.devices.find((d) => deviceHash(d) === location.hash);
 	const now = serverTime(model);
-	return { ...visit, model, selected, now, pending, fresh };
+	return { ...visit, model, selected, now, pending, fresh, dark };
 }
 
 /**
@@ -192,7 +193,11 @@ async function refresh() {
 	}
 }
 
-bindTheme();
+bindTheme((next) => {
+	if (next === dark) return;
+	dark = next;
+	redraw();
+});
 bindDialog(getView, change);
 bindSsh(getView, change);
 bindRename(getView, change);

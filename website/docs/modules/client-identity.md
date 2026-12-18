@@ -32,11 +32,13 @@ Works out who the device is, and keeps its registration secrets and runtime cred
   identify the device; set `identity.interface` on those devices.
 - **Saved MAC.** `register` stores the MAC with the initial secrets and later with the approved credentials.
   Retries reuse the saved MAC across route changes. A configured interface overrides it in Full. Lite refuses
-  registration if that interface yields a different MAC. `poll` fills in a missing MAC on a saved identity.
+  registration if that interface yields a different MAC. Full polling fills in a missing MAC on a saved identity.
 - **Registration secrets.** Before the first request the client saves a random proof and a distinct proposed
   runtime token atomically. After approval it saves the UUID and runtime token together and removes the pending
   state. An approved [Lite device](../reference/lite.md#registration) registering again generates a fresh
-  proof and proposes its existing runtime token.
+  proof and proposes its existing runtime token. The `reenrolling` flag distinguishes that proposal
+  from a pending device's unapproved token. When both paths name the same file, runtime readers
+  keep using the approved proposal until the atomic identity save clears the retry fields.
 - **Recovery.** Registration state takes precedence over the identity file. A damaged enrollment stops
   registration. Retries reuse saved secrets to recover the same token after a lost response. If saving the
   identity fails, Full records the new credentials for retry. Lite preserves the original enrollment pair.

@@ -87,10 +87,10 @@
 				<div class="heading">
 					<h1 tabindex="-1">Devices</h1>
 					<p></p>
-					<button id="check">
+					<button id="add-to-visit" hidden>
 						<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-							<path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M7 8v8m3-8v8m4-8v8m3-8v8" /></svg
-						>Check label
+							<path d="M12 5v14M5 12h14" /></svg
+						>Add to visit
 					</button>
 					<form id="filters" role="search" class="flex">
 						<input
@@ -123,16 +123,15 @@
 					</summary>
 					<p>
 						A shared public IP is a clue. Devices in different locations can share one. Press the
-						device button to bring it to the top for one minute, then confirm its ID or check its
-						label.
+						device button to bring it to the top for one minute.
 					</p>
 					<p>
 						Choose the device name for details and registered actions. Open device UI requests
 						temporary access. When the connection is ready, follow the web UI link.
 					</p>
 					<p>
-						Only devices you confirm are saved for this visit in this tab. Confirming a device does
-						not approve pairing.
+						To keep a list of devices you've identified, choose Add to visit on a device's details
+						page. Review visit keeps that list in this tab only.
 					</p>
 				</details>
 			</section>
@@ -236,7 +235,7 @@
 					</section>
 				</article>
 				<div class="tools flex">
-					<button class="link" data-action="label">Check label</button>
+					<button class="link" data-action="label">Use name or MAC address instead</button>
 					<button class="link danger" data-action="revoke">Revoke device</button>
 				</div>
 			</section>
@@ -323,7 +322,7 @@
 						required
 				/></label>
 				<label id="label-field"
-					>Device label or MAC address<input id="label" autocomplete="off" maxlength="128" required
+					>Device name or MAC address<input id="label" autocomplete="off" maxlength="128" required
 				/></label>
 				<p id="problem" role="alert"></p>
 				<div class="flex">

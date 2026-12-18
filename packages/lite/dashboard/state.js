@@ -158,23 +158,25 @@ export function rowStatus(d, now) {
 /**
  * @param {Device} d Listed device.
  * @param {number} now Current time.
+ * @param {boolean} [confirmed] Whether the device is in this visit.
  * @return {string} Identification guidance for device details.
  */
-export function deviceHint(d, now) {
+export function deviceHint(d, now, confirmed = false) {
 	if (pressed(d, now)) return "Button pressed · " + age(d.pressedAt, now);
 	if (d.pending) return "Waiting for pairing approval.";
-	return "Check the label or press the device button to confirm its ID.";
+	if (confirmed) return "Added to this visit.";
+	return "Use the MAC address or press the device button to add it to this visit.";
 }
 
 /**
  * @param {boolean} confirmed Already found this visit.
  * @param {boolean} recent Current button press.
- * @return {string} Label for the available confirmation method.
+ * @param {"devices"|"review"|"detail"} page Current dashboard page.
+ * @return {string} Visit action, or an empty string for routine device rows.
  */
-export function confirmLabel(confirmed, recent) {
-	if (confirmed) return "✓ Found · Undo";
-	if (recent) return "Confirm ID";
-	return "Check label";
+export function visitAction(confirmed, recent, page) {
+	if (page === "devices" && (!recent || confirmed)) return "";
+	return confirmed ? "Remove from visit" : "Add to visit";
 }
 
 /**

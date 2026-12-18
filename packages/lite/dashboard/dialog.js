@@ -43,12 +43,12 @@ export function ask(action, d, scope) {
 	confirm.disabled = false;
 	message("problem");
 	if (label) {
-		text(el("title"), d ? "Check " + name(d) : "Check a label");
+		text(el("title"), d ? "Add " + name(d) + " to this visit?" : "Add a device to this visit");
 		text(
 			el("details"),
-			"Enter the four digits after AP, the full device label or its MAC address.",
+			"Enter the device name shown in the list or the MAC address on the device. For AP labels, the four digits are enough.",
 		);
-		text(confirm, "Confirm label");
+		text(confirm, "Add to visit");
 	} else {
 		if (!d) return;
 		if (verify) {
@@ -57,7 +57,7 @@ export function ask(action, d, scope) {
 				el("details"),
 				"Match " + d.mac + " to the device you just pressed. This only adds it to your visit.",
 			);
-			text(confirm, "Found it");
+			text(confirm, "Add to visit");
 		} else {
 			const title = { approve: "Approve", reject: "Reject", revoke: "Revoke" }[action];
 			text(el("title"), title + " " + name(d) + "?");
@@ -101,7 +101,7 @@ export function revalidateDecision({ model, now, fresh }) {
 	) {
 		message("problem", "This device has changed. Close and check it again.");
 	} else if (action === "press" && (!pressed(current, now) || current.pressedAt !== d.pressedAt)) {
-		message("problem", "That button press expired or changed. Press again or check the label.");
+		message("problem", "That button press expired or changed. Press again or use the printed ID.");
 	} else return { action, current };
 	confirm.disabled = true;
 }

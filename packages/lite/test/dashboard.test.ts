@@ -19,7 +19,7 @@ import {
 	canRevoke,
 	canRun,
 	quickAction,
-	confirmLabel,
+	visitAction,
 	connectionLine,
 	deviceHint,
 	deviceStatus,
@@ -107,9 +107,18 @@ describe("identification", () => {
 		expect(deviceHint(pending, 61_000)).toBe("Waiting for pairing approval.");
 		expect(rowStatus({ ...pending, pending: false }, 61_000)).toBe("Shared public IP");
 		expect(rowStatus({ ...pending, pending: false, online: false }, 61_000)).toBe("Offline");
-		expect(confirmLabel(true, true)).toBe("✓ Found · Undo");
-		expect(confirmLabel(false, true)).toBe("Confirm ID");
-		expect(confirmLabel(false, false)).toBe("Check label");
+	});
+	it("only offers a visit shortcut on Devices after a new button press", () => {
+		expect(visitAction(false, false, "devices")).toBe("");
+		expect(visitAction(false, true, "devices")).toBe("Add to visit");
+		expect(visitAction(true, true, "devices")).toBe("");
+		expect(visitAction(true, false, "devices")).toBe("");
+	});
+	it("keeps manual identification and removal in details and visit review", () => {
+		expect(deviceHint(device, 61_000, true)).toBe("Added to this visit.");
+		expect(visitAction(false, false, "detail")).toBe("Add to visit");
+		expect(visitAction(true, true, "detail")).toBe("Remove from visit");
+		expect(visitAction(true, false, "review")).toBe("Remove from visit");
 	});
 	it("counts pending and offline devices separately from usable devices", () => {
 		const devices = [device, { ...device, pending: true }, { ...device, online: false }];

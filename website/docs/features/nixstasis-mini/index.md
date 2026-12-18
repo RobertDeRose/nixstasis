@@ -7,6 +7,8 @@ The original plan is in the [design record](design.md).
 ## What changed for users
 
 - An administrator checks the MAC and the device's pairing code before admitting it to their scope.
+- A device can supply a [custom icon](../../operations/lite.md#set-a-device-icon). Administrators can
+  set a shared display name or restore the reported name without changing the device hostname.
 - A button press prioritizes a device in the list. Technicians can toggle visit membership on any row,
   including immediately after a quick action, or select several devices at once.
 - A device can advertise one [local Stary action](../../operations/lite.md#register-local-actions) as

@@ -1,4 +1,5 @@
 import { queueAction } from "./actions.ts";
+import { deviceIcon } from "./icons.ts";
 import { operator } from "./auth.ts";
 import { body, check, json, problem } from "./common.ts";
 import { ACTIONS } from "./operator.ts";
@@ -22,6 +23,10 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	check(path.startsWith("/api/operator/"), 404, "Not found");
 	const user = await operator(req, env);
 	if (path === "/api/operator/devices" && req.method === "GET") return listDevices(env, user, req);
+	if (req.method === "GET") {
+		const icon = path.match(/^\/api\/operator\/devices\/([^/]+)\/icon\/([a-f0-9]{64})$/);
+		if (icon && uuid.test(icon[1])) return deviceIcon(env, user, icon[1], icon[2]);
+	}
 	const action = path.match(/^\/api\/operator\/devices\/([^/]+)\/([^/]+)$/);
 	check(req.method === "POST" && action && uuid.test(action[1]), 404, "Not found");
 	check(

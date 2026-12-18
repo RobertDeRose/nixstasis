@@ -74,6 +74,8 @@ also apply to explicitly configured intervals.
   optional `server_name` sets the lowercase DNS name for TLS certificate verification. The connection
   still goes to the configured IP. Each route requires the same Access audience as the default origin.
   SSH and browser terminal sessions never use these routes.
+- `identity.icon_path` defaults to empty. See [Set a device icon](../operations/lite.md#set-a-device-icon)
+  for the local PNG requirements. Only the Lite polling loop publishes icons.
 - `lite.label` and `lite.host` are optional display values. The Go client accepts them and the Worker ignores
   malformed values. Both start with an ASCII letter or digit. Labels allow up to 48 characters including
   letters, digits, spaces, underscores, dots and hyphens. Hosts allow up to 127 letters, digits, dots and hyphens.
@@ -118,6 +120,10 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
 - `terminal_key` is a disposable Ed25519 public key for `browser-ssh-v1`. It requires the SSH capability
   and must differ from the host key. Changing or withdrawing it closes the associated browser lease.
 - `label` and `host` provide optional display values.
+- `icon_png` carries a standard base64-encoded 128 × 128 PNG, up to 16 KiB before base64 encoding.
+  The client sends it until the first successful heartbeat after poller startup. Omit the field to
+  retain the icon or send an empty string to clear it. The Worker accepts only the client's 8-bit
+  RGB or RGBA layout without extra chunks. A malformed image envelope does not replace the stored icon.
 
 With `actions-v1`, `actions` carries a `revision` (26 uppercase base32 characters) and `items`, each
 containing only `id`, `label` and `type` (`quick` or `menu`). The revision changes on startup and after each execution. A missing
@@ -166,6 +172,9 @@ Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `lastSeen`
 `pressedAt` and `sharedIp`. The last field compares daily digests of public client IPs. The
 following fields can be null.
 
+- `iconHash` is the lowercase SHA-256 digest of the icon bytes or null. Fetch the current PNG with
+  `GET /api/operator/devices/{id}/icon/{iconHash}`. Only operators in the approved device's scope
+  can read it. A stale digest returns HTTP 404. Revoking the device removes its icon.
 - `displayName` holds the administrator's override or null. Heartbeats update the reported `label`
   independently. The dashboard searches both values.
 - `actions` contains the public registration or null. `run` contains the last action label and state

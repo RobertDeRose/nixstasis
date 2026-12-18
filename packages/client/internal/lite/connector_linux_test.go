@@ -126,7 +126,7 @@ func TestLiteRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.SetAPIKey("test-token")
-	err = Run(ctx, localConfig(), 50*time.Millisecond, client, "device", script.RuntimeConfig{})
+	err = Run(ctx, localConfig(), 50*time.Millisecond, client, "device", script.RuntimeConfig{}, nil)
 	server.Close()
 	if err != nil || n != 3 {
 		t.Fatalf("Run returned %v after %d requests", err, n)

@@ -49,6 +49,7 @@ func (l lease) ssh() bool { return l.authorization.SessionRef != "" }
 
 type session struct {
 	actions actionRunner
+	icon    []byte // Offered until the first successful heartbeat.
 
 	cfg   config.LiteConfig
 	start func(context.Context, config.LiteConfig, transport.CloudflareGrant) (*connector, error)
@@ -68,7 +69,7 @@ type session struct {
 // Run polls the Lite API until ctx is done. Only invalid local configuration
 // returns an error. If SSH IPC startup fails, Run logs a warning and continues
 // without SSH. Connector deadlines remain independent of heartbeat requests.
-func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client *transport.Client, id string, runtime script.RuntimeConfig) error {
+func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client *transport.Client, id string, runtime script.RuntimeConfig, icon []byte) error {
 	if err := validateLocal(cfg); err != nil {
 		return err
 	}
@@ -76,7 +77,7 @@ func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client 
 	if err != nil {
 		return err
 	}
-	s := session{actions: jobs, cfg: cfg, start: startConnector}
+	s := session{actions: jobs, icon: icon, cfg: cfg, start: startConnector}
 	if cfg.SSHEnabled {
 		ipcCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -149,7 +150,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		s.fail("SSH host key changed or unavailable")
 	}
 	report := transport.LiteReport{
-		Actions: s.actions.catalog, Result: s.actions.result,
+		Actions: s.actions.catalog, Result: s.actions.result, IconPNG: s.icon,
 		Status: s.status(ctx), LeaseID: s.active.leaseID, Label: s.cfg.Label, Host: s.cfg.Host,
 		SSHHostKey:       s.access.hostKey,
 		TerminalKey:      s.browser.offer(s.access.hostKey),
@@ -179,6 +180,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		s.fail("heartbeat failed")
 		return
 	}
+	s.icon = nil
 	s.apply(ctx, response.LiteGrant, requested)
 	s.actions.receive(ctx, response.Action)
 }

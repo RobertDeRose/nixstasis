@@ -15,6 +15,22 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
 
+func TestLiteIconEncoding(t *testing.T) {
+	for want, icon := range map[string][]byte{"AQID": {1, 2, 3}, "": {}} {
+		client := newTestAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil || !strings.Contains(string(body), `"icon_png":"`+want+`"`) {
+				t.Error("missing icon update")
+			}
+			io.WriteString(w, `{"data":{"commands":[]}}`)
+		})
+		client.SetAPIKey("test-token")
+		if _, err := client.LiteHeartbeat(t.Context(), "device", LiteReport{IconPNG: icon}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestLiteHeartbeat(t *testing.T) {
 	const lease = "11111111-1111-4111-8111-111111111111"
 	for _, tt := range []struct {

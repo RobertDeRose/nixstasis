@@ -12,7 +12,8 @@ Windows are not supported runtime or packaging platforms.
 - **Auto-Registration**: Registers with the Nixstasis server on first boot and persists a device UUID.
 - **Full telemetry** discovers and runs `stary` scripts.
 - **Full remote access** starts `frpc` tunnels on demand.
-- **Lite** supports pairing, physical identification, [local Stary actions](../../website/docs/operations/lite.md#register-local-actions)
+- **Lite** supports pairing, physical identification, [device icons](../../website/docs/operations/lite.md#set-a-device-icon),
+  [local Stary actions](../../website/docs/operations/lite.md#register-local-actions)
   and temporary web, browser SSH or native SSH access through `cloudflared`.
 - **Resilient**: Handles network interruptions and retries automatically.
 

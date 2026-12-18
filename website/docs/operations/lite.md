@@ -145,6 +145,25 @@ authentication and rate limits in place.
 Omit `label` and `host` if unnecessary. See [device configuration](../reference/lite.md#device-configuration)
 for defaults and [register local actions](#register-local-actions) to add device-specific controls.
 
+### Set a device icon
+
+Use a **128 × 128 pixel PNG**. A transparent background works on light and dark dashboards. Install
+the image on the device, then set its absolute path in `/etc/nixstasis/config.yaml`.
+
+```yaml
+identity:
+  icon_path: /etc/nixstasis/reader.png
+```
+
+The source file can be up to 128 KiB. The client strips metadata and re-encodes the pixels as a PNG
+of up to 16 KiB. Use flat colors and simple shapes so the icon stays small and legible in the list.
+The same image appears in device details and **Review visit**.
+
+After updating the file or path, restart `nixstasis-poll.service` when the device has no active
+session. The first successful check-in publishes the change. To restore the default illustration,
+remove `icon_path` and restart the poller. Unreadable or invalid files produce a warning and use the
+default illustration without stopping polling.
+
 ### Enroll and approve
 
 1. Start `nixstasis-registration.service` if needed. It runs `nixstasis register`. Keep the pending

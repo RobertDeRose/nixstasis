@@ -40,6 +40,8 @@ function validDevice(d) {
 		!nullableText(d.host) ||
 		!nullableText(d.label) ||
 		(d.displayName !== null && !validDisplayName(d.displayName)) ||
+		(d.iconHash !== null &&
+			(typeof d.iconHash !== "string" || !/^[a-f0-9]{64}$/.test(d.iconHash))) ||
 		!Number.isFinite(d.lastSeen) ||
 		!(d.pressedAt === null || Number.isFinite(d.pressedAt)) ||
 		![d.online, d.pending, d.sharedIp, d.web, d.failed].every((v) => typeof v === "boolean")

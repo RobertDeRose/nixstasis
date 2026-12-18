@@ -71,6 +71,7 @@ type CloudflareGrant struct {
 
 // LiteReport contains only Lite device metadata and runtime status.
 type LiteReport struct {
+	IconPNG          []byte // nil retains the current icon, empty clears it.
 	Actions          *ActionCatalog
 	Result           *ActionResult
 	Status           telemetry.ConnectionStatus
@@ -147,11 +148,12 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 		SSHHostKey       string `json:"ssh_host_key,omitempty"`
 		TerminalKey      string `json:"terminal_key,omitempty"`
 		SSHAuthorizedKey string `json:"ssh_authorized_key,omitempty"`
+		IconPNG          []byte `json:"icon_png,omitzero"`
 		Label            string `json:"label,omitempty"`
 		Host             string `json:"host,omitempty"`
 	}{
 		Capabilities: []string{"cloudflare-web-v1"}, LeaseID: report.LeaseID,
-		Label: report.Label, Host: report.Host,
+		Label: report.Label, Host: report.Host, IconPNG: report.IconPNG,
 	}
 	body.Status.Active, body.Status.Error = report.Status.Active, report.Status.Error
 	body.Status.InUse = report.InUse && report.Status.Active && report.LeaseID != ""

@@ -16,6 +16,9 @@ The Worker decides who can connect. The agent controls which local service the t
   network digests and reported and pinned SSH keys. `leases` tracks reservations and cleanup progress.
   `presses` records button events and `audit` records changes. Migration `0003` removes the old
   light reservations and identification flag without changing enrolled identities.
+- `src/icons.ts` stores one image per device in `device_icons`. It applies changes with the authenticated
+  heartbeat and checks the approved scope again when serving the image. The device list includes only
+  a digest so polling never downloads image bytes. The dashboard loads icons as rows come into view.
 - `src/actions.ts` validates device registrations and handles scoped requests. `migrations/0002_actions.sql`
   adds the catalog and the latest request per device. `dashboard/actions.js` binds the menu to the current
   device and revision. The client's `internal/lite/actions.go` runs the selected file through the

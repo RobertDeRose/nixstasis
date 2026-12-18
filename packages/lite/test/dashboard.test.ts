@@ -6,7 +6,7 @@ import {
 	type Session,
 	type Snapshot,
 } from "../src/operator.ts";
-import { loadVisit, saveVisit } from "../dashboard/visit.js";
+import { editVisit, loadVisit, saveVisit } from "../dashboard/visit.js";
 import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboard/api.js";
 import {
 	accessKind,
@@ -158,6 +158,30 @@ describe("visit storage", () => {
 			expect(next.visitKey).not.toBe(first.visitKey);
 			expect(next.found.size).toBe(0);
 		}
+	});
+	it("clears all IDs, including hidden devices, and restores them across polls", () => {
+		const storage = { getItem: vi.fn(() => '["a","hidden"]'), setItem: vi.fn() };
+		vi.stubGlobal("sessionStorage", storage);
+		const visit = loadVisit(operator, undefined);
+		editVisit(visit, "clear");
+		expect(visit.found.size).toBe(0);
+		expect(saveVisit(visit)).toBe(true);
+		expect(storage.setItem).toHaveBeenCalledWith(visit.visitKey, "[]");
+		editVisit(loadVisit(operator, visit), "undo");
+		expect([...visit.found]).toEqual(["a", "hidden"]);
+		expect(visit.cleared).toBeUndefined();
+	});
+	it("drops undo on reload, operator changes or a new selection", () => {
+		vi.stubGlobal("sessionStorage", undefined);
+		const visit = loadVisit(operator, undefined);
+		editVisit(visit, { id: "a", add: true });
+		editVisit(visit, "clear");
+		expect(loadVisit(operator, undefined).cleared).toBeUndefined();
+		expect(loadVisit({ ...operator, scope: "other" }, visit).cleared).toBeUndefined();
+		editVisit(visit, { id: "b", add: true });
+		editVisit(visit, "undo");
+		expect([...visit.found]).toEqual(["b"]);
+		expect(visit.cleared).toBeUndefined();
 	});
 	it("retains in-memory confirmations when storage is blocked", () => {
 		vi.stubGlobal("sessionStorage", undefined);

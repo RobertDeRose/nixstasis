@@ -200,6 +200,9 @@ function showList(view, mode, count) {
 	add.classList.toggle("primary", selecting);
 	text(child(add, "span"), selecting ? "Done" : "Add to visit");
 	message("selected-count", selecting ? count + " selected" : "");
+	const clear = el("clear-visit");
+	clear.hidden = !review || (!found.size && !view.cleared);
+	text(clear, view.cleared ? "Undo" : "Clear visit");
 	list.classList.toggle("selecting", selecting);
 	text(child(finder, "h1"), selecting ? "Add to visit" : review ? "Review visit" : "Devices");
 	text(
@@ -237,7 +240,14 @@ function showList(view, mode, count) {
 		const item = row(d, view, mode);
 		if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
 	});
-	message("empty", devices.length ? "" : emptyMessage(review, model.devices.length));
+	message(
+		"empty",
+		devices.length
+			? ""
+			: review && view.cleared
+				? "Visit cleared."
+				: emptyMessage(review, model.devices.length),
+	);
 }
 
 /**

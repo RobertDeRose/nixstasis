@@ -155,7 +155,10 @@ appears on the device row for one minute after a physical button press.
 To select several devices, choose **Add to visit** on **Devices** or **Review visit**. Check or
 uncheck rows to update the visit immediately. Search and filters keep your selections. Choose
 **Done** to return to the list. You can also choose **Remove from visit** in details or review.
-The list stays in this tab and does not change approval or access.
+
+In **Review visit**, choose **Clear visit** to remove all devices from this tab's list at once.
+**Undo** restores the list until you change the selection or reload the page. Clearing the visit
+leaves approvals and active connections unchanged.
 
 Choose **Open device UI**. Once the device connects, **Waiting for Cloudflare Access…** means Lite
 is checking that the new sign-in page is available. Leave the reservation open. When **Open web UI**

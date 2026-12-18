@@ -14,6 +14,7 @@ import { publicKey } from "../src/keys.ts";
  * @property {boolean} fresh
  * @property {Pending} pending
  * @property {Set<string>} found
+ * @property {Set<string>} [cleared] Previous selection available for undo.
  * @property {string} visitKey
  */
 

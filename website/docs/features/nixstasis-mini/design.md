@@ -8,7 +8,7 @@
 ## Goals
 
 Let a field technician identify an enrolled device, check its label and reach its web UI through a browser.
-Allow authorized operators to start approved native SSH sessions. Keep the Linux client and make Lite an
+Allow authorized operators to start approved browser and native SSH sessions. Keep the Linux client and make Lite an
 explicit deployment choice.
 
 ## Non-Goals
@@ -63,7 +63,9 @@ The lifecycle must survive lost responses and partial creation. Remove DNS and d
 retiring the Access policy. Preserve an interrupted creation for a second reconciliation pass.
 
 Lite SSH uses a separate, opt-in operator permission, a dedicated loopback daemon and the existing
-in-memory key authority. The technician helper creates a fresh key locally. An administrator pins the
+in-memory key authority. The native helper creates a fresh key locally. For browser SSH the poller
+holds a disposable key in memory. The xterm.js page obtains a short-lived ticket from the Worker and
+connects over the Access-protected tunnel to a single shell on the dedicated daemon. An administrator pins the
 independently verified device host key. The device confirms the exact operator key before the Worker
 releases connection details. Web and SSH share one exclusive reservation per device. A missing grant
 withdraws authorization without depending on another command or a running queue. A host key change
@@ -79,7 +81,8 @@ invalidates the SSH reservation even if the original key reappears.
   zone and key checks and verify the packaged daemon, wrapper and socket selection on Linux.
 - For live qualification, use an approved Cloudflare zone and a Linux device behind wired and cellular routers.
   Check Cockpit sign-in, WebSockets, copied links, button debouncing and any configured LED helper's cutoff. Connect with
-  native SSH, verify the host pin and test denial for a different key. Check web and SSH teardown after manual
+  native SSH and xterm.js. Verify the host pin, key rotation, terminal resize and rejection of a second tab.
+  Check denial for a different key. Check web and SSH teardown after manual
   stop, expiry and network loss, including removal of temporary access and provider resources.
 
 ## Documentation

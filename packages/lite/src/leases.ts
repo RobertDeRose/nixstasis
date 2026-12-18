@@ -63,6 +63,7 @@ export async function leaseView(
 	if (d.lease === null) return null;
 	const owner = d.owned === 1;
 	const ssh = d.kind === "ssh";
+	const terminal = ssh && d.hostname.startsWith("term-");
 
 	const closing =
 		d.phase === "closing" || d.expires <= now || (owner && !authorizes(user, d.scope, d.kind));
@@ -78,8 +79,11 @@ export async function leaseView(
 		expires: d.expires,
 		state,
 		kind: d.kind,
+		...(state === "ready" && terminal && d.ssh_key && d.ssh_pin && d.ssh_host === d.ssh_pin
+			? { terminalUrl: "https://" + d.hostname + "/" }
+			: {}),
 		sshConnection:
-			state === "ready" && ssh && d.ssh_key && d.ssh_pin && d.ssh_host === d.ssh_pin
+			state === "ready" && ssh && !terminal && d.ssh_key && d.ssh_pin && d.ssh_host === d.ssh_pin
 				? [d.hostname, d.ssh_pin, await fingerprint(d.ssh_key)].join(" ")
 				: null,
 		url: state === "ready" && !ssh ? "https://" + d.hostname + path : null,
@@ -168,6 +172,9 @@ export async function grantFor(
 						target_user: "nixstasis-support",
 						public_key: row.ssh_key,
 						host_public_key: row.ssh_pin,
+						...(row.hostname.startsWith("term-")
+							? { terminal_secret: await terminalSecret(env, row.id) }
+							: {}),
 					}
 				: undefined,
 		cloudflare: {
@@ -203,12 +210,14 @@ export async function open(
 	device: string,
 	kind: Lease["kind"],
 	input?: unknown,
+	browser = false,
 ) {
 	if (kind === "web") check(webPath(env.WEB_PATHS, device), 503, "Invalid device web path");
-	const key = kind === "ssh" ? publicKey(input) : null;
+	check(!browser || kind === "ssh", 400, "Invalid browser session");
+	const key = kind === "ssh" && !browser ? publicKey(input) : null;
 	if (kind === "ssh") {
 		check(authorizes(user, user.scope, kind), 403, "SSH permission required");
-		check(key, 400, "Use the temporary Ed25519 public key from nixstasis-lite-ssh");
+		check(browser || key, 400, "Use the temporary Ed25519 public key from nixstasis-lite-ssh");
 	}
 	const db = env.DB;
 	const now = Date.now();
@@ -219,14 +228,14 @@ export async function open(
 		"Tunnel zone missing",
 	);
 	const secret = await tunnelSecret(env, id);
-	const hostname = kind + "-" + id + "." + env.TUNNEL_ZONE;
+	const hostname = (browser ? "term" : kind) + "-" + id + "." + env.TUNNEL_ZONE;
 	// An operator key must differ from the pinned host key. Recheck the
 	// device capabilities inside the reservation to cover concurrent heartbeats.
 	const [result] = await db.batch([
 		db
 			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck,kind,ssh_key)
-      SELECT ?1,id,?2,?3,?4,'creating',?5,?6,1,?7,?8 FROM devices WHERE id=?9 AND scope=?10 AND status='approved'
-      AND last_seen>=?11 AND ((?7='web' AND web=1) OR (?7='ssh' AND ssh_host=ssh_pin AND ssh_host!=?8))
+      SELECT ?1,id,?2,?3,?4,'creating',?5,?6,1,?7,CASE WHEN ?12=1 THEN terminal_key ELSE ?8 END FROM devices WHERE id=?9 AND scope=?10 AND status='approved'
+      AND last_seen>=?11 AND ((?7='web' AND web=1) OR (?7='ssh' AND ssh_host=ssh_pin AND ((?12=1 AND terminal_key IS NOT NULL AND terminal_key!=ssh_host) OR (?12=0 AND ssh_host!=?8 AND ?8 IS NOT terminal_key))))
       ON CONFLICT(device_id) DO NOTHING`)
 			.bind(
 				id,
@@ -240,8 +249,15 @@ export async function open(
 				device,
 				user.scope,
 				now - onlineWindow,
+				Number(browser),
 			),
-		audit(db, device, user.subject, kind === "ssh" ? "ssh-requested" : "requested", id),
+		audit(
+			db,
+			device,
+			user.subject,
+			browser ? "terminal-requested" : kind === "ssh" ? "ssh-requested" : "requested",
+			id,
+		),
 	]);
 	check(result.meta.changes === 1, 409, "Device unavailable or already in use");
 	try {
@@ -313,13 +329,23 @@ export async function cleanup(env: Env, id: string) {
 				.run();
 			return;
 		}
-		await env.DB.batch([
+		const release = [
 			env.DB.prepare("DELETE FROM leases WHERE id=? AND phase='closing' AND busy_until=?").bind(
 				id,
 				now + lock,
 			),
 			audit(env.DB, row.device_id, "system", "closed", id),
-		]);
+		];
+		// Do not reserve the previous shell's key while the poller is still stopping.
+		if (row.hostname.startsWith("term-"))
+			release.push(
+				env.DB.prepare(`UPDATE devices SET terminal_key=NULL
+					WHERE id=?1 AND terminal_key=?2 AND NOT EXISTS (SELECT 1 FROM leases WHERE device_id=?1)`).bind(
+					row.device_id,
+					row.ssh_key,
+				),
+			);
+		await env.DB.batch(release);
 	} catch {
 		console.error("Lite session cleanup scheduled for retry", id);
 	}
@@ -380,4 +406,43 @@ export async function sweep(env: Env) {
 		if (row.phase !== "closing") await withdraw(env, row);
 		await cleanup(env, row.id);
 	}
+}
+
+/** Distinct from the tunnel secret. Only the authenticated poller gets this key. */
+async function terminalSecret(env: Env, id: string) {
+	return (await hmacSha256(env.TUNNEL_SEED, "terminal:" + id)).toHex();
+}
+
+/**
+ * Authorize a WebSocket handshake after the browser has signed into the tunnel.
+ * The short-lived ticket is never in a URL, a log or the polling snapshot.
+ * @param id Lease ID, not a device ID.
+ * @throws Problem if the operator no longer owns this live terminal.
+ */
+export async function terminalTicket(env: Env, user: Operator, id: string) {
+	check(user.ssh, 403, "SSH permission required");
+	const now = Date.now();
+	const hostname = "term-" + id + "." + env.TUNNEL_ZONE;
+	const row = await env.DB.prepare(`SELECT d.id,d.name,d.label,d.host,l.expires FROM leases l
+ JOIN devices d ON d.id=l.device_id
+ WHERE ${ownerMatch} AND l.id=? AND l.hostname=? AND l.kind='ssh' AND l.phase='waiting'
+ AND l.expires>? AND d.status='approved' AND d.scope=? AND d.active_id=l.id
+ AND d.last_seen>=? AND d.ssh_pin=d.ssh_host AND l.ssh_key=d.terminal_key
+ AND json_extract(l.resources,'$.access_path')='/'`)
+		.bind(user.subject, user.email, id, hostname, now, user.scope, now - readyWindow)
+		.first<Pick<Device, "id" | "name" | "label" | "host"> & { expires: number }>();
+	check(
+		row && fqdn.test(hostname),
+		403,
+		"Terminal unavailable. Check your session on the device page.",
+	);
+	const mac = await hmacSha256(await terminalSecret(env, id), "join:" + now);
+	return {
+		device: row.id,
+		name: row.label || row.name,
+		host: row.host,
+		expires: row.expires,
+		hostname,
+		ticket: now + "." + mac.toHex(),
+	};
 }

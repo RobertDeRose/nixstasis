@@ -103,12 +103,14 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
 
 `{id}/heartbeat` accepts the following fields.
 
-- `capabilities` lists `cloudflare-web-v1` and optionally `cloudflare-ssh-v1` and `actions-v1`.
+- `capabilities` lists `cloudflare-web-v1` and optionally `cloudflare-ssh-v1`, `browser-ssh-v1` and `actions-v1`.
 - `connection_status` contains boolean `active`, optional boolean `in_use` and optional string `error`.
   Report the current `remote_access_lease_id` with connector status. Set `in_use` only for traffic
   observed on that active connector. Omit it for readiness alone.
 - `ssh_host_key` reports the device key for SSH. `ssh_authorized_key` confirms the temporary key on an
   active SSH route. Keys are canonical OpenSSH `ssh-ed25519` lines without options or comments.
+- `terminal_key` is a disposable Ed25519 public key for `browser-ssh-v1`. It requires the SSH capability
+  and must differ from the host key. Changing or withdrawing it closes the associated browser lease.
 - `label` and `host` provide optional display values.
 
 With `actions-v1`, `actions` carries a `revision` (26 uppercase base32 characters) and `items`, each
@@ -130,6 +132,9 @@ directly to `data`. Omitting the grant withdraws access.
 | `remote_access_profile`       | Object with `name` (`web` or `ssh`) and `version` 1                                                                                                    |
 | `cloudflare`                  | `account_id`, `tunnel_id`, base64 `tunnel_secret`, `hostname`, `team_name` and lease application `aud`                                                 |
 | `ssh_authorize`               | SSH only. `session_ref` equals the lease ID, `target_user` is `nixstasis-support`, `public_key` is the temporary key and `host_public_key` is the pin. |
+
+For browser SSH, `ssh_authorize.terminal_secret` is a per-lease signing key derived separately from
+the tunnel secret. Only the authenticated device receives it. It authorizes [terminal connections](#browser-terminal).
 
 ### Button
 
@@ -158,9 +163,11 @@ following fields can be null.
 - `actions` contains the public registration or null. `run` contains the last action label and state
   or null. The states are `queued`, `sent`, `succeeded`, `failed`, `cancelled`, `expired` and `unconfirmed`.
 - `ssh` contains `fingerprint`, `pinned` and `changed` when a host key is available to an administrator or SSH operator.
+  The optional `terminal: true` indicates support for browser SSH.
 - `session` contains `id`, `kind`, `expires`, `state`, `url` and `sshConnection`. Only the owner and scoped
-  administrators see the ID. A ready owner receives either an HTTPS URL or, with SSH permission,
-  `<hostname> <pinned OpenSSH host key> <temporary key SHA256 fingerprint>`. Other connection fields are null.
+  administrators see the ID. Only a ready owner receives a web `url`, a browser `terminalUrl` or a native
+  `sshConnection` of the form `<hostname> <pinned OpenSSH host key> <temporary key SHA256 fingerprint>`.
+  Both SSH variants require SSH permission. The optional `terminalUrl` is absent for other sessions.
 
 ### Actions
 
@@ -170,15 +177,16 @@ following fields can be null.
 For pending decisions, send the `scope` from the displayed snapshot. The Worker returns HTTP 409 if the
 scope or enrollment state has changed. A rejection with pairing fields cannot revoke an approved device.
 
-| Action    | Body field                 | Preconditions and effect                                                                                                                |
-|-----------|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
-| `approve` | `code`, `scope`            | Administrator matches the pending device's pairing code and assigns the displayed scope.                                                |
-| `reject`  | `code`, `scope` if pending | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
-| `run`     | `action`, `revision`       | Request one advertised ID on an online device in scope. Only one request can be pending per device.                                     |
-| `open`    | None                       | Reserve web access on an online device advertising web support.                                                                         |
-| `pin-ssh` | `fingerprint`              | Administrator supplies the reported key's `SHA256:…` fingerprint. Requires an online device, a new pin and no lease, including cleanup. |
-| `ssh`     | `publicKey`                | SSH operator supplies a temporary Ed25519 key distinct from the online device's verified, pinned key.                                   |
-| `close`   | `lease`                    | Owner or scoped administrator stops the matching lease by UUID.                                                                         |
+| Action     | Body field                 | Preconditions and effect                                                                                                                |
+|------------|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `approve`  | `code`, `scope`            | Administrator matches the pending device's pairing code and assigns the displayed scope.                                                |
+| `reject`   | `code`, `scope` if pending | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
+| `run`      | `action`, `revision`       | Request one advertised ID on an online device in scope. Only one request can be pending per device.                                     |
+| `open`     | None                       | Reserve web access on an online device advertising web support.                                                                         |
+| `pin-ssh`  | `fingerprint`              | Administrator supplies the reported key's `SHA256:…` fingerprint. Requires an online device, a new pin and no lease, including cleanup. |
+| `ssh`      | `publicKey`                | SSH operator supplies a temporary Ed25519 key distinct from the online device's verified, pinned key.                                   |
+| `terminal` | None                       | SSH operator reserves the device's advertised temporary key for the browser terminal on a pinned device.                                |
+| `close`    | `lease`                    | Owner or scoped administrator stops the matching lease by UUID.                                                                         |
 
 A request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
 A changed catalog, device revocation or lost scope cancels pending work. The Worker marks a selection
@@ -186,12 +194,27 @@ sent before returning it once, with a 30-second execution deadline. If no result
 seconds of dispatch the outcome is unconfirmed. A new operator request is required to try again.
 See [Register local actions](../operations/lite.md#register-local-actions) for a working example.
 
+### Browser terminal
+
+The browser visits the terminal hostname for Access sign-in. The device redirects to
+`/terminal/#<lease>` on the dashboard with only the lease UUID. The xterm.js page sends
+`POST /api/operator/devices/{lease}/ticket` with `{}` and the same headers as other operator actions.
+This route takes the **lease ID**. It checks ownership, scope, SSH permission, readiness and both keys.
+The response data contains `device`, `name`, `host`, `expires`, `hostname` and a single-use `ticket`.
+
+The page opens `wss://<hostname>/socket`. The poller checks the exact hostname and dashboard origin.
+The first message carries the ticket and `size` with `cols` and `rows`. The poller checks the signature
+and timestamp, accepting tickets up to 45 seconds old with at most five seconds of forward clock skew.
+One shell may run at a time. After `ready`, binary messages carry terminal bytes, and text messages
+from the browser update the size. Reconnecting requires a new ticket and starts a new shell.
+
 ## Polling and leases
 
 - A device is online if seen within six minutes. Idle poll intervals range from one second to five minutes, capped at
   30 seconds with local actions enabled. An active lease or reported failure caps the delay at ten seconds.
 - A web or SSH lease starts with 65 minutes from the request. Hostnames are
-  `web-<lease>.<zone>` and `ssh-<lease>.<zone>`. D1 records `creating` during setup, `waiting` while the
+  `web-<lease>.<zone>`, `ssh-<lease>.<zone>` for native SSH and `term-<lease>.<zone>` for browser SSH.
+  D1 records `creating` during setup, `waiting` while the
   Worker can issue grants and `closing` during cleanup. The dashboard shows `busy` to other operators
   until closing. Owners see `checking` while the connector is active and Access is still being verified.
   `ready` requires a matching active report less than 30 seconds old and a verified login route.
@@ -207,9 +230,11 @@ See [Register local actions](../operations/lite.md#register-local-actions) for a
   still be active, unexpired and authorized, with a verified Access path. The client only accepts
   a later expiry for the same running connector after reporting use. A shorter deadline takes
   precedence. The server and client both limit the remaining window to 65 minutes.
-- The client samples the dedicated connector's loopback `/metrics` endpoint. An increase in
+- For browser SSH, only a connected shell counts as use. Loading the page or checking readiness does
+  not extend the reservation. The poller discards the private key on teardown.
+- For web and native SSH, the client samples the dedicated connector's loopback `/metrics` endpoint. An increase in
   `cloudflared_tunnel_total_requests` counts for web. A positive
-  `cloudflared_tunnel_concurrent_requests_per_tunnel` counts for both web and SSH, including
+  `cloudflared_tunnel_concurrent_requests_per_tunnel` counts for web and native SSH, including
   open WebSocket streams. Unavailable metrics do not extend access. Only a boolean travels
   to the Worker. Device heartbeats, edge connections and dashboard refreshes alone do not count.
 - The client stops the connector on withdrawal, invalid grant, expiry or 30 seconds without renewed authorization.
@@ -235,5 +260,5 @@ custom action, or null for enrollment and pinning.
 - Enrollment and pinning record `approved`, `rejected` (including revocation) and `ssh-host-pinned`.
 - Custom actions record `action:<id>`, then `action-sent` or `action-cancelled` on a delivery decision
   and `action-succeeded` or `action-failed` for an accepted result.
-- Access records `requested` or `ssh-requested`, `provisioned`, `failed`, `stopped`, `withdrawn` and `closed`.
+- Access records `requested`, `ssh-requested` or `terminal-requested`, `provisioned`, `failed`, `stopped`, `withdrawn` and `closed`.
   `stopped` records an operator's request. `closed` records completed cleanup.

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -15,7 +15,7 @@ const hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQE
 async function runHelper(
 	t,
 	connection,
-	{ zone = "example.test", sshStatus = 0, loginStatus = 0 } = {},
+	{ zone = "example.test", sshStatus = 0, loginStatus = 0, links = false } = {},
 ) {
 	const dir = mkdtempSync(join(tmpdir(), "lite-helper-test-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -50,14 +50,37 @@ exit ${sshStatus}
 `,
 		{ mode: 0o700 },
 	);
-	const child = spawn("./bin/nixstasis-lite-ssh", zone === null ? [] : [zone], {
-		env: { TMPDIR: temp, PATH: dir + ":/usr/bin:/bin" },
-		signal: AbortSignal.timeout(10000),
-	});
+	const child = spawn(
+		"./bin/nixstasis-lite-ssh",
+		zone === null ? [] : links ? ["--links", zone] : [zone],
+		{
+			env: { HOME: dir, TMPDIR: temp, PATH: dir + ":/usr/bin:/bin" },
+			signal: AbortSignal.timeout(10000),
+		},
+	);
 	const end = once(child, "close");
 	let error = "";
 	child.stderr.setEncoding("utf8").on("data", (chunk) => {
 		error += chunk;
+		if (links && chunk.includes("Press Enter when done")) {
+			const lease = hostname.split(".")[0].slice(4);
+			const root = join(dir, ".ssh", "nixstasis-lite", lease);
+			const config = join(root, "config");
+			assert.equal(
+				readFileSync(join(root, "known_hosts"), "utf8").trim(),
+				hostname + " " + hostKey,
+			);
+			const result = execFileSync(
+				"ssh",
+				["-G", "-F", config, "ssh://nixstasis-support@" + hostname],
+				{ encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+			);
+			assert.match(result, /stricthostkeychecking (yes|true)/);
+			assert.match(result, /identityagent none/);
+			assert.ok(result.includes("identityfile ~/.ssh/nixstasis-lite/" + lease + "/key"));
+			assert.match(result, /proxycommand cloudflared access ssh --hostname %h/);
+			child.stdin.end("\n");
+		}
 	});
 	if (!connection) child.stdin.end();
 	const lines = createInterface({ input: child.stdout });
@@ -69,12 +92,14 @@ exit ${sshStatus}
 				.digest("base64")
 				.replace(/=+$/, "");
 			const lineToSend = connection("SHA256:" + fingerprint);
-			child.stdin.end(lineToSend === null ? "" : lineToSend + "\n");
+			if (links) child.stdin.write(lineToSend + "\n");
+			else child.stdin.end(lineToSend === null ? "" : lineToSend + "\n");
 		}
 		output.push(line);
 	});
 	const [code] = await end;
 	assert.deepEqual(readdirSync(temp), ["keep"]);
+	if (links) assert.deepEqual(readdirSync(join(dir, ".ssh", "nixstasis-lite")), []);
 	if (connection) assert.match(output.shift(), /^ssh-ed25519 [a-zA-Z0-9+/]{68}$/);
 	assert.doesNotMatch(output.join("\n") + error, /sensitive-login-output/);
 	return { code, output, error };
@@ -170,4 +195,13 @@ void test("EOF at either prompt cancels without starting SSH", async (t) => {
 		assert.deepEqual(output, []);
 		assert.match(error, /Connection cancelled/);
 	}
+});
+
+void test("profile links use the throwaway identity, pin and Cloudflare proxy until the helper exits", async (t) => {
+	const { code, output, error } = await runHelper(t, (fp) => [hostname, hostKey, fp].join(" "), {
+		links: true,
+	});
+	assert.equal(code, 0);
+	assert.deepEqual(output, []);
+	assert.match(error, /Ready. Use Open in Terminal/);
 });

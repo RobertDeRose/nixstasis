@@ -13,7 +13,7 @@ Windows are not supported runtime or packaging platforms.
 - **Full telemetry** discovers and runs `stary` scripts.
 - **Full remote access** starts `frpc` tunnels on demand.
 - **Lite** supports pairing, physical identification, [local Stary actions](../../website/docs/operations/lite.md#register-local-actions)
-  and temporary web or native SSH access through `cloudflared`.
+  and temporary web, browser SSH or native SSH access through `cloudflared`.
 - **Resilient**: Handles network interruptions and retries automatically.
 
 ## Project Layout

@@ -9,6 +9,8 @@ import {
 import { editVisit, loadVisit, saveVisit } from "../dashboard/visit.js";
 import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboard/api.js";
 import {
+	nativeTarget,
+	terminalUrl,
 	accessKind,
 	accessLock,
 	accessStatus,
@@ -377,6 +379,7 @@ describe("device panel handlers", () => {
 		textContent = "";
 		classList = { toggle: vi.fn() };
 		setAttribute = vi.fn();
+		removeAttribute = vi.fn();
 		select = vi.fn();
 		focus = vi.fn();
 		declare onclick: () => Promise<void>;
@@ -398,6 +401,7 @@ describe("device panel handlers", () => {
 		for (const type of [
 			"HTMLElement",
 			"HTMLTextAreaElement",
+			"HTMLAnchorElement",
 			"HTMLButtonElement",
 			"HTMLFormElement",
 			"HTMLSelectElement",
@@ -609,4 +613,37 @@ describe("operator responses", () => {
 			"Connection interrupted. Check your connection or reload to sign in.",
 		);
 	});
+});
+
+it("confines browser and native launch targets to their own ready SSH leases", () => {
+	const id = crypto.randomUUID();
+	const h = "ssh-" + id + ".example.test";
+	const line = h + " key fp";
+	const d = {
+		...device,
+		ssh: { ...device.ssh!, terminal: true },
+		session: { ...ssh, id, sshConnection: line },
+	};
+	expect(nativeTarget(d, line)?.url).toBe("ssh://nixstasis-support@" + h);
+	expect(nativeTarget(d, line)?.command).toContain("nixstasis-support@" + h);
+	for (const bad of [
+		h + "/path",
+		h + ";other",
+		h + "@evil.test",
+		"ssh-" + crypto.randomUUID() + ".example.test",
+		h + ":22",
+	])
+		expect(nativeTarget(d, bad)).toBeNull();
+	const url = "https://term-" + id + ".example.test/";
+	const ready = { ...d, session: { ...d.session, sshConnection: null, terminalUrl: url } };
+	expect(terminalUrl(operator, ready, 1000)).toBe(url);
+	expect(terminalUrl(operator, ready, 100000)).toBe("");
+	expect(terminalUrl({ ...operator, ssh: false }, ready, 1000)).toBe("");
+	expect(
+		terminalUrl(
+			operator,
+			{ ...ready, session: { ...ready.session, terminalUrl: url + "other" } },
+			1000,
+		),
+	).toBe("");
 });

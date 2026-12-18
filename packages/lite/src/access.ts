@@ -68,7 +68,8 @@ export async function accessReady(
 		!aud ||
 		!/^[a-f0-9]{64}$/i.test(aud) ||
 		!fqdn.test(hostname) ||
-		hostname !== kind + "-" + id + "." + env.TUNNEL_ZONE ||
+		(hostname !== kind + "-" + id + "." + env.TUNNEL_ZONE &&
+			!(kind === "ssh" && hostname === "term-" + id + "." + env.TUNNEL_ZONE)) ||
 		!/^[a-z0-9-]+$/.test(env.ACCESS_TEAM)
 	)
 		return false;

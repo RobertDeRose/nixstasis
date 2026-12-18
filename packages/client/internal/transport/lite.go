@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
@@ -16,6 +17,15 @@ import (
 
 // ErrLiteUnavailable indicates a network failure without a new authorization decision.
 var ErrLiteUnavailable = errors.New("no response to Lite heartbeat")
+
+// DashboardOrigin returns the authenticated API origin for browser callbacks.
+func (c *Client) DashboardOrigin() string {
+	u, err := url.Parse(c.baseURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return ""
+	}
+	return "https://" + u.Host
+}
 
 // LiteGrant authorizes one route independently of local actions.
 type LiteGrant struct {
@@ -29,10 +39,11 @@ type LiteGrant struct {
 
 // LiteSSHAuthorize binds one operator key to the lease and pinned device key.
 type LiteSSHAuthorize struct {
-	SessionRef    string `json:"session_ref"`
-	TargetUser    string `json:"target_user"`
-	PublicKey     string `json:"public_key"`
-	HostPublicKey string `json:"host_public_key"`
+	SessionRef     string `json:"session_ref"`
+	TargetUser     string `json:"target_user"`
+	PublicKey      string `json:"public_key"`
+	HostPublicKey  string `json:"host_public_key"`
+	TerminalSecret string `json:"terminal_secret,omitempty"`
 }
 
 // UnmarshalJSON distinguishes omission on web grants from an explicit null
@@ -67,6 +78,7 @@ type LiteReport struct {
 	LeaseID          string
 	Label, Host      string
 	SSHHostKey       string
+	TerminalKey      string
 	SSHAuthorizedKey string // Candidate operator key. LiteHeartbeat sends it only for an active lease with a host key.
 }
 
@@ -133,6 +145,7 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 		} `json:"connection_status"`
 		LeaseID          string `json:"remote_access_lease_id,omitempty"`
 		SSHHostKey       string `json:"ssh_host_key,omitempty"`
+		TerminalKey      string `json:"terminal_key,omitempty"`
 		SSHAuthorizedKey string `json:"ssh_authorized_key,omitempty"`
 		Label            string `json:"label,omitempty"`
 		Host             string `json:"host,omitempty"`
@@ -145,6 +158,10 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 	if report.SSHHostKey != "" {
 		body.Capabilities = append(body.Capabilities, "cloudflare-ssh-v1")
 		body.SSHHostKey = report.SSHHostKey
+		if report.TerminalKey != "" {
+			body.Capabilities = append(body.Capabilities, "browser-ssh-v1")
+			body.TerminalKey = report.TerminalKey
+		}
 		if report.Status.Active && report.LeaseID != "" {
 			body.SSHAuthorizedKey = report.SSHAuthorizedKey
 		}

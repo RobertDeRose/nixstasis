@@ -1,0 +1,162 @@
+@import "@xterm/xterm/css/xterm.css";
+@font-face {
+	font-family: "Noto Sans";
+	font-display: swap;
+	src: url("../../server/priv/static/fonts/noto-sans/noto-sans-latin-wght-normal.woff2")
+		format("woff2");
+}
+:root {
+	color-scheme: dark;
+	--page: #061322;
+	--bar: #0b1f2c;
+	--line: #1d4c5a;
+	--accent: #4bded1;
+	--muted: #a3b9ca;
+	--text: #d8edf6;
+	--danger: #ff9b9b;
+	background: var(--page);
+	color: var(--text);
+	font:
+		14px/1.45 "Noto Sans",
+		system-ui,
+		sans-serif;
+}
+* {
+	box-sizing: border-box;
+}
+body {
+	margin: 0;
+	height: 100dvh;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+		env(safe-area-inset-left);
+}
+header,
+nav,
+footer {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 18px;
+	background: var(--bar);
+	border-bottom: 1px solid var(--line);
+}
+a {
+	color: var(--accent);
+	font-weight: 600;
+	text-decoration: none;
+	display: inline-flex;
+	align-items: center;
+	min-height: 40px;
+}
+h1 {
+	font-size: 17px;
+	margin: 0;
+}
+.context {
+	min-width: 0;
+	flex: 1;
+}
+#identity,
+h1 {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	display: block;
+}
+#identity,
+footer {
+	font-size: 13px;
+	color: var(--muted);
+}
+button {
+	font: inherit;
+	font-weight: 600;
+	min-height: 44px;
+	padding: 6px 13px;
+	color: var(--text);
+	background: var(--page);
+	border: 1px solid #436476;
+	border-radius: 5px;
+	cursor: pointer;
+}
+#stop {
+	color: var(--danger);
+}
+button:hover,
+button[aria-pressed="true"] {
+	border-color: var(--accent);
+	background: var(--line);
+}
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+main {
+	flex: 1;
+	min-height: 0;
+	margin: 12px 0 8px 14px;
+}
+nav {
+	padding: 7px 12px;
+	border-top: 1px solid var(--line);
+	gap: 6px;
+	justify-content: center;
+}
+nav button {
+	flex: 1;
+	max-width: 86px;
+	padding: 0;
+	font: 600 15px/1 system-ui;
+}
+footer {
+	padding: 2px 16px 3px;
+	border: 0;
+}
+#status {
+	flex: 1;
+	overflow-wrap: anywhere;
+}
+#status::before {
+	content: "";
+	display: inline-block;
+	height: 8px;
+	width: 8px;
+	border-radius: 50%;
+	margin-right: 8px;
+	background: var(--muted);
+}
+#status.live::before {
+	background: var(--accent);
+}
+#status.offline::before {
+	background: var(--danger);
+}
+@media (max-width: 540px) {
+	header {
+		padding: 7px 10px;
+		gap: 9px;
+	}
+	main {
+		margin-left: 6px;
+	}
+	nav {
+		padding: 6px;
+		gap: 4px;
+	}
+	footer {
+		gap: 8px;
+		padding-inline: 10px;
+	}
+	#stop {
+		padding-inline: 9px;
+		font-size: 13px;
+	}
+}
+@media (pointer: fine) and (min-width: 760px) {
+	nav {
+		display: none;
+	}
+}

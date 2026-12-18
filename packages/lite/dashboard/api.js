@@ -50,6 +50,7 @@ function validDevice(d) {
 				SESSION_KINDS.includes(session.kind) &&
 				SESSION_STATES.includes(session.state) &&
 				nullableText(session.url) &&
+				(session.terminalUrl === undefined || typeof session.terminalUrl === "string") &&
 				nullableText(session.sshConnection)))
 	);
 }
@@ -131,7 +132,7 @@ export function networkMessage(error, write) {
  * @param {(data: unknown) => data is T} validate Expected response shape.
  * @return {Promise<T>} Validated data.
  */
-async function request(path, options, validate) {
+export async function request(path, options, validate) {
 	const write = options.method === "POST";
 	const timeout = AbortSignal.timeout(write ? WRITE_TIMEOUT : READ_TIMEOUT);
 	const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;

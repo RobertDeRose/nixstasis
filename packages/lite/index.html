@@ -3,6 +3,10 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width,initial-scale=1" />
+		<meta
+			http-equiv="Content-Security-Policy"
+			content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"
+		/>
 		<meta name="referrer" content="same-origin" />
 		<meta name="color-scheme" content="light dark" />
 		<link rel="icon" href="../server/priv/static/images/logo.svg" />
@@ -198,14 +202,26 @@
 						</div>
 						<p id="ssh-note"></p>
 						<p role="alert" id="ssh-problem" hidden></p>
+						<div id="terminal-options" class="flex" hidden>
+							<button id="terminal-open" type="button" class="primary">Open terminal</button>
+							<button
+								id="native-toggle"
+								type="button"
+								aria-controls="ssh-form"
+								aria-expanded="false"
+							>
+								Native SSH
+							</button>
+						</div>
+						<a class="button primary" id="terminal-link" href="/" hidden>Connect to terminal ↗</a>
 						<form id="ssh-form" hidden>
 							<p id="pin-guide">
 								Obtain the host fingerprint independently from the device or a trusted admin. Enter
 								it here to verify the reported key before pinning.
 							</p>
 							<p id="key-guide">
-								Run <code>nixstasis-lite-ssh</code> locally and leave it waiting. Paste only its
-								fresh public key on one line. Never paste a private key.
+								Run <code>nixstasis-lite-ssh --links</code> on your computer. Paste its temporary
+								public key below. Never paste a private key.
 							</p>
 							<label for="ssh-input" id="ssh-label"></label>
 							<textarea
@@ -219,20 +235,42 @@
 							<button type="submit" class="primary" id="ssh-submit"></button>
 						</form>
 						<div id="ssh-ready" hidden>
-							<label for="ssh-line"
-								>Paste this line into the waiting nixstasis-lite-ssh helper.</label
-							>
-							<textarea
-								id="ssh-line"
-								rows="3"
-								readonly
-								autocomplete="off"
-								spellcheck="false"
-							></textarea>
 							<div class="flex">
-								<button type="button" id="ssh-copy">Copy connection</button>
-								<span id="ssh-result" role="status"></span>
+								<a class="button primary" id="native-open">Open in Terminal ↗</a
+								><button type="button" id="native-copy">Copy SSH command</button>
 							</div>
+							<p>
+								First paste the connection line into the waiting helper. When it says Ready, use the
+								SSH command or a configured terminal app.
+							</p>
+							<code id="native-pin"></code>
+							<output id="native-result" role="status"></output>
+							<details>
+								<summary>Set up SSH links</summary>
+								<p>
+									To use Open in Terminal, put
+									<code>Include ~/.ssh/nixstasis-lite/*/config</code> at the top of
+									<code>~/.ssh/config</code> once. Copy SSH command works without this change. Press
+									Enter in the helper when finished to delete the key.
+								</p>
+							</details>
+							<details open>
+								<summary>Connection for the helper</summary>
+								<label for="ssh-line"
+									>Paste this line into the waiting nixstasis-lite-ssh helper.</label
+								>
+								<textarea
+									id="ssh-line"
+									rows="3"
+									readonly
+									autocomplete="off"
+									spellcheck="false"
+								></textarea>
+								<div class="flex">
+									<button type="button" id="ssh-copy">Copy connection</button>
+									<span id="ssh-result" role="status"></span>
+								</div>
+							</details>
 						</div>
 					</section>
 				</article>

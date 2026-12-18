@@ -205,3 +205,93 @@ it.each(["waiting", "closing"])(
 		expect((await call(beat, report, runtime)).status).toBe(403);
 	},
 );
+
+it("waits for a new offer after stop, including when the previous heartbeat arrives late", async () => {
+	const { path, beat, fingerprint } = await sshFixture();
+	await call(path + "/pin-ssh", { fingerprint }, admin);
+	const offer = {
+		...sshReport,
+		capabilities: [...sshReport.capabilities, "browser-ssh-v1"],
+		terminal_key: ephemeral,
+	};
+	const open = () => call(path + "/terminal", {}, sshOperator);
+	await call(beat, offer, runtime);
+	expect((await open()).status).toBe(200);
+	const lease = (await devices(sshOperator))[0].session?.id;
+	expect((await call(path + "/close", { lease }, sshOperator)).status).toBe(200);
+	expect((await devices(sshOperator))[0].session).toBeNull();
+	expect((await open()).status).toBe(409);
+	await call(
+		beat,
+		{
+			...offer,
+			remote_access_lease_id: lease,
+			ssh_authorized_key: ephemeral,
+			connection_status: { active: true },
+		},
+		runtime,
+	);
+	expect((await open()).status).toBe(409);
+	await call(beat, { ...offer, terminal_key: edKey(3) }, runtime);
+	expect((await open()).status).toBe(200);
+});
+
+it("keeps the browser key and the terminal ticket bound to a live owner and pin", async () => {
+	const { path, beat, fingerprint } = await sshFixture();
+	const openTerminal = () => call(path + "/terminal", {}, sshOperator);
+	expect((await openTerminal()).status).toBe(409);
+	await call(path + "/pin-ssh", { fingerprint }, admin);
+	expect((await openTerminal()).status).toBe(409);
+	const offer = {
+		...sshReport,
+		capabilities: [...sshReport.capabilities, "browser-ssh-v1"],
+		terminal_key: ephemeral,
+	};
+	await call(beat, offer, runtime);
+	expect((await devices(sshOperator))[0].ssh?.terminal).toBe(true);
+	expect((await call(path + "/terminal", {}, admin)).status).toBe(403);
+	expect((await call(path + "/ssh", { publicKey: ephemeral }, sshOperator)).status).toBe(409);
+	expect((await openTerminal()).status).toBe(200);
+	const session = async (who = sshOperator) => (await devices(who))[0].session;
+	const id = (await session())?.id;
+	if (!id) throw Error("No terminal");
+	const ticket = "/api/operator/devices/" + id + "/ticket";
+	expect((await call(ticket, {}, sshOperator)).status).toBe(403);
+	const resp = await call(beat, offer, runtime);
+	const grant = await resp.json<{
+		data: { ssh_authorize: { terminal_secret: string; public_key: string } };
+	}>();
+	expect(grant.data.ssh_authorize.terminal_secret).toMatch(/^[0-9a-f]{64}$/);
+	expect(grant.data.ssh_authorize.public_key).toBe(ephemeral);
+	const connected = {
+		...offer,
+		remote_access_lease_id: id,
+		ssh_authorized_key: ephemeral,
+		connection_status: { active: true },
+	};
+	await call(beat, connected, runtime);
+	const s = await session();
+	expect(s).toMatchObject({
+		state: "ready",
+		terminalUrl: "https://term-" + id + ".example.com/",
+		sshConnection: null,
+		url: null,
+	});
+	expect(JSON.stringify(s)).not.toContain(grant.data.ssh_authorize.terminal_secret);
+	config.OPERATORS = JSON.stringify({
+		...JSON.parse(config.OPERATORS),
+		[support]: { scope: "lab", ssh: true },
+	});
+	expect((await session(support))?.terminalUrl).toBeUndefined();
+	expect((await call(ticket, {}, support)).status).toBe(403);
+	const join = await call(ticket, {}, sshOperator);
+	expect(await join.json()).toMatchObject({
+		data: {
+			ticket: expect.stringMatching(/^\d{13}\.[0-9a-f]{64}$/),
+			hostname: "term-" + id + ".example.com",
+		},
+	});
+	await call(beat, { ...connected, terminal_key: edKey(3) }, runtime);
+	expect((await session())?.state).toBe("closing");
+	expect((await call(ticket, {}, sshOperator)).status).toBe(403);
+});

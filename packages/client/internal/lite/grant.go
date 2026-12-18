@@ -73,16 +73,30 @@ func (s *session) validGrant(grant transport.LiteGrant) bool {
 	a := grant.SSHAuthorize
 	switch grant.Profile.Name {
 	case "web":
-		return a == (transport.LiteSSHAuthorize{}) && !strings.HasPrefix(grant.Cloudflare.Hostname, "ssh-")
+		return a == (transport.LiteSSHAuthorize{}) && !strings.HasPrefix(grant.Cloudflare.Hostname, "ssh-") && !strings.HasPrefix(grant.Cloudflare.Hostname, "term-")
 	case "ssh":
-		// The daemon or host key may have changed since the heartbeat was sent.
-		return grant.Cloudflare.Hostname == "ssh-"+grant.LeaseID+"."+s.cfg.Zone &&
-			a.SessionRef == grant.LeaseID && a.TargetUser == sshauth.TargetUser &&
-			canonicalEd25519(a.PublicKey) && a.PublicKey != a.HostPublicKey && a.HostPublicKey != "" &&
-			a.HostPublicKey == s.access.hostKey && a.HostPublicKey == s.access.readHostKey()
+		return s.validSSHGrant(grant)
 	default:
 		return false
 	}
+}
+
+// validSSHGrant rechecks the listener and its pin after heartbeat dispatch.
+func (s *session) validSSHGrant(grant transport.LiteGrant) bool {
+	a := grant.SSHAuthorize
+	prefix := "ssh-"
+	if a.TerminalSecret != "" {
+		if !s.browser.matches(a) {
+			return false
+		}
+		prefix = "term-"
+	} else if a.PublicKey == s.browser.public {
+		return false
+	}
+	return grant.Cloudflare.Hostname == prefix+grant.LeaseID+"."+s.cfg.Zone &&
+		a.SessionRef == grant.LeaseID && a.TargetUser == sshauth.TargetUser &&
+		canonicalEd25519(a.PublicKey) && a.PublicKey != a.HostPublicKey && a.HostPublicKey != "" &&
+		a.HostPublicKey == s.access.hostKey && a.HostPublicKey == s.access.readHostKey()
 }
 
 func validRoute(cfg config.LiteConfig, grant transport.LiteGrant) bool {

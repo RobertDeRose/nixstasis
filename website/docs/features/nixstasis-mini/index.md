@@ -12,7 +12,8 @@ The original plan is in the [design record](design.md).
   a quick button such as **Flash LEDs**. Other actions appear in the **Actions** dropdown.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after
   the device connects and the Access sign-in page is available. SSH also requires a pinned host key
-  and confirmation of the technician's temporary public key.
+  and confirmation of the technician's temporary public key. Active tunnel traffic renews the
+  reservation without interrupting the connection.
 
 ## How it fits in
 

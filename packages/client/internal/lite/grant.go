@@ -16,7 +16,7 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
-const maxSSHLease = 10 * time.Minute // Worker limit for native SSH grants.
+const maxLease = 65 * time.Minute // One hour plus the Worker renewal buffer.
 
 var (
 	label    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -63,7 +63,7 @@ func validOrigin(origin string) bool {
 }
 
 func (s *session) validGrant(grant transport.LiteGrant) bool {
-	if !validRoute(s.cfg, grant) {
+	if !validRoute(s.cfg, grant) || grant.ExpiresAtMS > time.Now().Add(maxLease).UnixMilli() {
 		return false
 	}
 	// A lease cannot change profiles, host pins or operator keys on retry.
@@ -77,7 +77,6 @@ func (s *session) validGrant(grant transport.LiteGrant) bool {
 	case "ssh":
 		// The daemon or host key may have changed since the heartbeat was sent.
 		return grant.Cloudflare.Hostname == "ssh-"+grant.LeaseID+"."+s.cfg.Zone &&
-			grant.ExpiresAtMS <= time.Now().Add(maxSSHLease).UnixMilli() &&
 			a.SessionRef == grant.LeaseID && a.TargetUser == sshauth.TargetUser &&
 			canonicalEd25519(a.PublicKey) && a.PublicKey != a.HostPublicKey && a.HostPublicKey != "" &&
 			a.HostPublicKey == s.access.hostKey && a.HostPublicKey == s.access.readHostKey()

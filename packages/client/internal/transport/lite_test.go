@@ -33,7 +33,7 @@ func TestLiteHeartbeat(t *testing.T) {
 			"ready",
 			telemetry.ConnectionStatus{Active: true},
 			lease,
-			`{"capabilities":["cloudflare-web-v1"],"connection_status":{"active":true},"remote_access_lease_id":"` + lease + `"}`,
+			`{"capabilities":["cloudflare-web-v1"],"connection_status":{"active":true,"in_use":true},"remote_access_lease_id":"` + lease + `"}`,
 			`{"data":{"commands":[]}}`,
 		},
 		{
@@ -55,7 +55,7 @@ func TestLiteHeartbeat(t *testing.T) {
 				io.WriteString(w, tt.response)
 			})
 			client.SetAPIKey("test-token")
-			got, err := client.LiteHeartbeat(t.Context(), "device", LiteReport{Status: tt.status, LeaseID: tt.id})
+			got, err := client.LiteHeartbeat(t.Context(), "device", LiteReport{Status: tt.status, LeaseID: tt.id, InUse: true})
 			if err != nil {
 				t.Fatal(err)
 			}

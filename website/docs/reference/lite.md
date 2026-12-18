@@ -104,8 +104,9 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
 `{id}/heartbeat` accepts the following fields.
 
 - `capabilities` lists `cloudflare-web-v1` and optionally `cloudflare-ssh-v1` and `actions-v1`.
-- `connection_status` contains boolean `active` and optional string `error`. Report the current
-  `remote_access_lease_id` with connector status.
+- `connection_status` contains boolean `active`, optional boolean `in_use` and optional string `error`.
+  Report the current `remote_access_lease_id` with connector status. Set `in_use` only for traffic
+  observed on that active connector. Omit it for readiness alone.
 - `ssh_host_key` reports the device key for SSH. `ssh_authorized_key` confirms the temporary key on an
   active SSH route. Keys are canonical OpenSSH `ssh-ed25519` lines without options or comments.
 - `label` and `host` provide optional display values.
@@ -189,7 +190,7 @@ See [Register local actions](../operations/lite.md#register-local-actions) for a
 
 - A device is online if seen within six minutes. Idle poll intervals range from one second to five minutes, capped at
   30 seconds with local actions enabled. An active lease or reported failure caps the delay at ten seconds.
-- One web or SSH lease reserves a device for up to ten minutes from the request. Hostnames are
+- A web or SSH lease starts with 65 minutes from the request. Hostnames are
   `web-<lease>.<zone>` and `ssh-<lease>.<zone>`. D1 records `creating` during setup, `waiting` while the
   Worker can issue grants and `closing` during cleanup. The dashboard shows `busy` to other operators
   until closing. Owners see `checking` while the connector is active and Access is still being verified.
@@ -201,6 +202,16 @@ See [Register local actions](../operations/lite.md#register-local-actions) for a
   Each attempt has five seconds to find the application within the first 128 KiB. The Worker retries
   on matching heartbeats until successful, then records the verified path in `leases.resources`.
   Changing the path requires a new check. Waiting never extends the lease.
+- With at most 60 minutes left, an authenticated heartbeat reporting use resets the deadline to
+  65 minutes from the Worker clock. The five-minute buffer limits database writes. The lease must
+  still be active, unexpired and authorized, with a verified Access path. The client only accepts
+  a later expiry for the same running connector after reporting use. A shorter deadline takes
+  precedence. The server and client both limit the remaining window to 65 minutes.
+- The client samples the dedicated connector's loopback `/metrics` endpoint. An increase in
+  `cloudflared_tunnel_total_requests` counts for web. A positive
+  `cloudflared_tunnel_concurrent_requests_per_tunnel` counts for both web and SSH, including
+  open WebSocket streams. Unavailable metrics do not extend access. Only a boolean travels
+  to the Worker. Device heartbeats, edge connections and dashboard refreshes alone do not count.
 - The client stops the connector on withdrawal, invalid grant, expiry or 30 seconds without renewed authorization.
   A heartbeat has a five-second deadline. An SSH timeout ends local SSH access immediately. Other network
   failures leave the existing timers running. A non-network heartbeat error stops the connector

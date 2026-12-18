@@ -15,7 +15,9 @@ import {
 } from "./common.ts";
 import { fqdn, minute, onlineWindow, readyWindow, uuid } from "./constants.ts";
 
-const leaseWindow = 10 * minute;
+// Leave a full hour after use while coalescing D1 writes on busy tunnels.
+const idleWindow = 60 * minute;
+const leaseWindow = idleWindow + 5 * minute;
 const lock = 2 * minute;
 
 /** SQL predicate used for both disclosure and closure. Bind subject then email. */
@@ -105,9 +107,16 @@ function resourceLease(row: Lease): BrokerLease {
  *
  * @param scope Current scope of the device, compared with the lease owner's role.
  * @param ctx Schedules an unsigned Access check after the device connects.
+ * @param used Lease with traffic on this authenticated, capability-checked heartbeat.
  * @return Grant fields for the heartbeat or null. A lost authorization marks the lease for cleanup.
  */
-export async function grantFor(env: Env, device: string, scope: string, ctx: ExecutionContext) {
+export async function grantFor(
+	env: Env,
+	device: string,
+	scope: string,
+	ctx: ExecutionContext,
+	used: string | null,
+) {
 	const row = await env.DB.prepare(`SELECT l.*,d.ssh_pin,d.active_id,
     json_extract(l.resources,'$.access_path') AS access_path
     FROM leases l JOIN devices d ON l.device_id=d.id
@@ -127,6 +136,25 @@ export async function grantFor(env: Env, device: string, scope: string, ctx: Exe
 	const path = row.kind === "ssh" ? "/" : webPath(env.WEB_PATHS, device);
 	if (row.active_id === row.id && path && path !== row.access_path) {
 		ctx.waitUntil(confirmAccess(env, row, path));
+	}
+	const now = Date.now();
+	if (
+		used === row.id &&
+		row.active_id === used &&
+		path &&
+		row.access_path === path &&
+		row.expires <= now + idleWindow
+	) {
+		// A late heartbeat must never revive a stopped, expired or replaced session.
+		const renewed = await env.DB.prepare(`UPDATE leases SET expires=max(expires,?1)
+			WHERE id=?2 AND phase='waiting' AND expires>?3
+			AND EXISTS (SELECT 1 FROM devices WHERE id=leases.device_id
+				AND status='approved' AND scope=?4 AND active_id=leases.id)
+			RETURNING expires`)
+			.bind(now + leaseWindow, row.id, now, scope)
+			.first<number>("expires");
+		if (!renewed) return null;
+		row.expires = renewed;
 	}
 	return {
 		remote_access_provider: "cloudflare",

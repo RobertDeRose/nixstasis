@@ -122,6 +122,15 @@ it("waits for the exact SSH key and lease acknowledgment and discloses the conne
 		sshConnection: hostname + " " + host + " SHA256:baqJQcVDEweKmw1OiZxGooCG2MGxYtwsQQzzOstxmiA",
 	});
 	expect(await session(admin)).toMatchObject({ state: "busy", url: null, sshConnection: null });
+	const now = Date.now();
+	expect((await session())?.expires).toBeGreaterThan(now + 60 * 60_000);
+	const due = now + 30 * 60_000;
+	await config.DB.prepare("UPDATE leases SET expires=?").bind(due).run();
+	const inUse = { ...report, connection_status: { active: true, in_use: true } };
+	await call(beat, { ...inUse, ssh_authorized_key: edKey(3) }, runtime);
+	expect((await session())?.expires).toBe(due);
+	await call(beat, { ...inUse, ssh_authorized_key: ephemeral }, runtime);
+	expect((await session())?.expires).toBeGreaterThanOrEqual(now + 65 * 60_000);
 	expect((await call(path + "/close", { lease }, support)).status).toBe(409);
 	expect((await call(path + "/close", { lease }, sshOperator)).status).toBe(200);
 	expect(await (await call(beat, report, runtime)).json()).toEqual({ data: { commands: [] } });

@@ -58,6 +58,7 @@ The Worker decides who can connect. The agent controls which local service the t
   Scoped administrators can also stop other leases. Only the owner receives connection details after a
   matching readiness report and Access check. SSH requires the pinned device key and the exact temporary operator key.
 - The agent accepts only a locally configured web origin or the dedicated SSH listener. It rejects commands
-  and enforces deadlines independently of the Worker. See [Runtime Boundaries](../runtime-boundaries.md#lite).
+  and enforces deadlines independently of the Worker. `traffic.go` samples the connector's local
+  counters for renewal without reading request logs. See [Runtime Boundaries](../runtime-boundaries.md#lite).
 - Cleanup removes DNS and disconnects the tunnel before retiring Access. A failed cleanup holds the reservation
   for retry. Interrupted creation requires a second pass to catch delayed provider writes.

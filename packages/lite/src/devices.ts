@@ -103,7 +103,9 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 		typeof data.host === "string" && /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,126}$/.test(data.host)
 			? data.host
 			: null;
-	const connection = data.connection_status as { active?: boolean; error?: unknown } | undefined;
+	const connection = data.connection_status as
+		| { active?: boolean; in_use?: boolean; error?: unknown }
+		| undefined;
 	const lease = data.remote_access_lease_id;
 	const active =
 		connection?.active === true && typeof lease === "string" && uuid.test(lease) ? lease : null;
@@ -113,7 +115,7 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
     active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
       AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
     fault=?6,label=?7,host=?8,network=?9,action_catalog=?12
-    WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope`)
+    WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope,active_id`)
 		.bind(
 			Date.now(),
 			Number(web),
@@ -129,9 +131,10 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 			token,
 			catalog,
 		)
-		.first<{ scope: string }>();
+		.first<{ scope: string; active_id: string | null }>();
 	check(device, 403, "Device is not approved");
-	const grant = await grantFor(env, id, device.scope, ctx);
+	const used = connection?.in_use === true ? device.active_id : null;
+	const grant = await grantFor(env, id, device.scope, ctx, used);
 
 	const selected = catalog
 		? await actionGrant(env, id, device.scope, catalog, data.action_result)

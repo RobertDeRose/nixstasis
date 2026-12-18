@@ -303,8 +303,8 @@ export function accessStatus(d, now, action, url, fresh) {
 	if (s.state === "checking") return "Waiting for Cloudflare Access…";
 	if (freshSession(d, now)) {
 		const end = new Date(s.expires).toLocaleTimeString();
-		if (s.kind === "ssh") return "Ready · Ends " + end;
-		return url ? "Ends " + end : "Link unavailable";
+		if (s.kind === "ssh") return "Ready · Expires " + end;
+		return url ? "Expires " + end : "Link unavailable";
 	}
 	if (d.failed) return "Connection failed";
 	return s.state === "creating" ? "Preparing access…" : "Waiting for device…";

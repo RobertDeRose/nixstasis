@@ -113,6 +113,39 @@ it("does not confirm a lease withdrawn during a login check", async () => {
 	).toBeNull();
 });
 
+it("reserves at least an hour and only renews a verified, matching, in-use tunnel", async () => {
+	const { path, beat } = await enroll();
+	const start = Date.now();
+	await call(path + "/open", {}, support);
+	const initial = (await devices(support))[0].session!;
+	expect(initial.expires).toBeGreaterThanOrEqual(start + 65 * 60_000);
+	const report = { ...present, remote_access_lease_id: initial.id };
+	const used = { active: true, in_use: true };
+	const expiry = Date.now() + 55 * 60_000;
+	await config.DB.prepare("UPDATE leases SET expires=?").bind(expiry).run();
+	// First ready heartbeat still needs Access verification.
+	for (const extra of [
+		{ connection_status: used },
+		{ connection_status: { active: true } },
+		{ connection_status: { active: false, in_use: true } },
+		{ connection_status: { active: true, in_use: "true" } },
+		{ connection_status: used, remote_access_lease_id: crypto.randomUUID() },
+	]) {
+		await call(beat, { ...report, ...extra }, runtime);
+		expect((await devices(support))[0].session?.expires).toBe(expiry);
+	}
+	const active = { ...report, connection_status: used };
+	const renewed = await (
+		await call(beat, active, runtime)
+	).json<{ data: { remote_access_expires_at_ms: number } }>();
+	const next = renewed.data.remote_access_expires_at_ms;
+	expect(next).toBeGreaterThanOrEqual(start + 65 * 60_000);
+	await call(beat, active, runtime);
+	expect((await devices(support))[0].session?.expires).toBe(next);
+	await config.DB.prepare("UPDATE leases SET expires=0").run();
+	expect(await (await call(beat, active, runtime)).json()).toEqual({ data: { commands: [] } });
+});
+
 it("withdraws expired access before retrying incomplete cleanup", async () => {
 	const { path, beat } = await enroll();
 	expect((await call(path + "/open", {}, support)).status).toBe(200);

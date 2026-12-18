@@ -132,7 +132,7 @@ func TestSSHRejectsInvalidGrants(t *testing.T) {
 		},
 		"web on ssh hostname": func(g *transport.LiteGrant) { g.Profile.Name = "web"; g.SSHAuthorize = transport.LiteSSHAuthorize{} },
 		"expired":             func(g *transport.LiteGrant) { g.ExpiresAtMS = time.Now().UnixMilli() },
-		"too long":            func(g *transport.LiteGrant) { g.ExpiresAtMS = time.Now().Add(11 * time.Minute).UnixMilli() },
+		"too long":            func(g *transport.LiteGrant) { g.ExpiresAtMS = time.Now().Add(maxLease + time.Minute).UnixMilli() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := sshSession()
@@ -315,7 +315,7 @@ func TestSSHDeadlines(t *testing.T) {
 				s := sshSession()
 				defer s.stop()
 				g := sshGrant(otherLease)
-				g.ExpiresAtMS = time.Now().Add(10 * time.Minute).UnixMilli()
+				g.ExpiresAtMS = time.Now().Add(maxLease).UnixMilli()
 				if reason == "absolute" {
 					g.ExpiresAtMS = time.Now().Add(25 * time.Second).UnixMilli()
 				}

@@ -331,14 +331,13 @@ nav a[aria-current] {
 	grid-column: 1;
 	font-size: 0.875rem;
 }
-#add-to-visit {
+.heading .button {
 	grid-column: -2;
 	grid-row: 1 / span 2;
 }
-#add-to-visit:not(.primary) {
+#edit-visit {
 	color: var(--color-base-content);
 }
-#add-to-visit.primary .icon,
 .hint:empty {
 	display: none;
 }
@@ -354,8 +353,8 @@ nav a[aria-current] {
 	flex: 1;
 }
 @container (min-width:62rem) {
-	.heading {
-		grid-template-columns: minmax(0, 1fr) auto auto;
+	#finish-visit {
+		grid-column: 3;
 	}
 	#filters {
 		grid-column: 2;
@@ -860,7 +859,7 @@ dialog input {
 	.heading p {
 		grid-column: 1/-1;
 	}
-	#add-to-visit {
+	.heading .button {
 		grid-row: 1;
 	}
 	#filters {

@@ -197,17 +197,15 @@ function row(d, view, { review, selecting }) {
  */
 function showList(view, mode, count) {
 	const { model, found, now } = view;
-	const { review, selecting, toggle } = mode;
-	const add = el("add-to-visit", HTMLAnchorElement);
-	add.href = toggle;
-	add.classList.toggle("primary", selecting);
-	text(child(add, "span"), selecting ? "Done" : "Add to visit");
+	const { review, selecting } = mode;
+	el("edit-visit").hidden = !review;
+	el("finish-visit").hidden = !selecting;
 	message("selected-count", selecting ? count + " selected" : "");
 	const clear = el("clear-visit");
 	clear.hidden = !review || (!found.size && !view.cleared);
 	text(clear, view.cleared ? "Undo" : "Clear visit");
 	list.classList.toggle("selecting", selecting);
-	text(child(finder, "h1"), selecting ? "Add to visit" : review ? "Review visit" : "Devices");
+	text(child(finder, "h1"), selecting ? "Edit visit" : review ? "Review visit" : "Devices");
 	text(
 		child(finder, ".heading p"),
 		selecting
@@ -314,7 +312,7 @@ export function render(view) {
 	confirmed.hidden = count === 0;
 	text(confirmed, String(count));
 	for (const link of document.querySelectorAll(".sidebar nav a")) {
-		if (link.getAttribute("href") === (mode.review ? "#review" : "#devices"))
+		if (link.getAttribute("href") === (mode.review || mode.selecting ? "#review" : "#devices"))
 			link.setAttribute("aria-current", "page");
 		else link.removeAttribute("aria-current");
 	}

@@ -154,15 +154,12 @@ export function deviceHint(d, now, confirmed = false) {
 }
 
 /**
- * Both list pages share a picker. Done returns to the page that opened it.
+ * The visit editor shows all devices so operators can add and remove selections.
  * @param {string} hash Dashboard route.
- * @return {{review:boolean, selecting:boolean, toggle:string}} List filter, mode and destination.
+ * @return {{review:boolean, selecting:boolean}} Visit-only filter and checkbox mode.
  */
 export function visitList(hash) {
-	const review = hash === "#review";
-	const selecting = hash === "#devices/select" || hash === "#review/select";
-	const base = review || hash === "#review/select" ? "#review" : "#devices";
-	return { review, selecting, toggle: selecting ? base : base + "/select" };
+	return { review: hash === "#review", selecting: hash === "#review/select" };
 }
 
 /**

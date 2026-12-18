@@ -107,11 +107,13 @@ describe("identification", () => {
 		expect(visitAction(false, "devices")).toBe("Add to visit");
 		expect(visitAction(true, "devices")).toBe("In visit");
 	});
-	it.each(["#devices", "#review"])("opens the full picker from %s and returns there", (route) => {
-		const list = visitList(route);
-		expect(list.selecting).toBe(false);
-		expect(list.review).toBe(route === "#review");
-		expect(visitList(list.toggle)).toEqual({ selecting: true, review: false, toggle: route });
+	it("keeps the main list in device mode on initial load and after navigation", () => {
+		expect(visitList("")).toEqual({ review: false, selecting: false });
+		expect(visitList("#devices")).toEqual({ review: false, selecting: false });
+	});
+	it("shows all devices with checkboxes only when editing the visit", () => {
+		expect(visitList("#review")).toEqual({ review: true, selecting: false });
+		expect(visitList("#review/select")).toEqual({ review: false, selecting: true });
 	});
 	it("offers direct addition and removal without prompting for an ID", () => {
 		expect(deviceHint(device, 61_000)).toBe("");

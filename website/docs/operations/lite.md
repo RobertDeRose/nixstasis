@@ -142,17 +142,20 @@ for defaults and [register local actions](#register-local-actions) to add device
 ## Identify a device and open its web UI
 
 Open **Devices** in the sidebar or the phone's bottom navigation. **Review visit** shows the devices
-you have confirmed in this tab. The appearance controls follow the system by default. Choose light or
+you have selected in this tab. The appearance controls follow the system by default. Choose light or
 dark to override it for this dashboard in the current browser.
 
 Search by full label, the four digits after AP or the MAC. A debounced button press can move the device
 to the top of the list. A shared public IP is only a hint, especially on VPNs or mobile networks.
 If the device offers **Flash LEDs**, press it once and look for the pattern.
 
-To record a device in this tab, choose **Add to visit** from its details or **Review visit**. Enter
-the listed name or the MAC address on the device. After a physical button press, **Add to visit** also
-appears on the device row for one minute. Confirm the MAC of the device you pressed. Choose
-**Remove from visit** in the review or details to undo. These changes only affect this tab's list.
+In device details, choose **Add to visit** to include the device immediately. The same shortcut
+appears on the device row for one minute after a physical button press.
+
+To select several devices, choose **Add to visit** on **Devices** or **Review visit**. Check or
+uncheck rows to update the visit immediately. Search and filters keep your selections. Choose
+**Done** to return to the list. You can also choose **Remove from visit** in details or review.
+The list stays in this tab and does not change approval or access.
 
 Choose **Open device UI**. Once the device connects, **Waiting for Cloudflare Access…** means Lite
 is checking that the new sign-in page is available. Leave the reservation open. When **Open web UI**

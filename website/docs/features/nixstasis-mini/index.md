@@ -7,7 +7,7 @@ The original plan is in the [design record](design.md).
 ## What changed for users
 
 - An administrator checks the MAC and the device's pairing code before admitting it to their scope.
-- A button press prioritizes a device in the list. Technicians confirm the ID for the current tab's visit.
+- A button press prioritizes a device in the list. Technicians can add devices individually or select several for a visit.
 - A device can advertise one [local Stary action](../../operations/lite.md#register-local-actions) as
   a quick button such as **Flash LEDs**. Other actions appear in the **Actions** dropdown.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after

@@ -142,7 +142,7 @@ summary {
 .link:not(:disabled):hover,
 .back:hover,
 summary:hover,
-a.name:hover {
+a.name[href]:hover {
 	text-decoration: underline;
 }
 .danger {
@@ -332,8 +332,15 @@ nav a[aria-current] {
 	font-size: 0.875rem;
 }
 #add-to-visit {
-	grid-column: 2;
+	grid-column: -2;
 	grid-row: 1 / span 2;
+}
+#add-to-visit:not(.primary) {
+	color: var(--color-base-content);
+}
+#add-to-visit.primary .icon,
+.hint:empty {
+	display: none;
 }
 .tools,
 #filters {
@@ -347,6 +354,9 @@ nav a[aria-current] {
 	flex: 1;
 }
 @container (min-width:62rem) {
+	.heading {
+		grid-template-columns: minmax(0, 1fr) auto auto;
+	}
 	#filters {
 		grid-column: 2;
 		grid-row: 1/span 2;
@@ -418,6 +428,41 @@ li:where(:hover) {
 li.pressed {
 	box-shadow: inset 4px 0 var(--color-primary);
 	background: color-mix(in oklab, var(--color-primary) 7%, transparent);
+}
+.selecting li {
+	position: relative;
+	grid-template-columns: minmax(0, 1fr) auto;
+}
+.selecting .matches {
+	text-align: right;
+}
+.selecting .lamp {
+	display: none;
+}
+.selecting li:has(:checked) {
+	background: var(--selected);
+}
+.pick,
+.pick input {
+	cursor: pointer;
+}
+.pick {
+	display: flex;
+}
+.pick input {
+	position: relative;
+	width: 1.25rem;
+	height: 1.25rem;
+	min-height: 0;
+	margin: 0 0.25rem;
+	padding: 0;
+	accent-color: var(--color-primary);
+}
+/* A tap anywhere in the row toggles its native checkbox. */
+.pick::before {
+	content: "";
+	position: absolute;
+	inset: 0;
 }
 .identity {
 	gap: 0.875rem;
@@ -666,6 +711,7 @@ label {
 	font-weight: 600;
 }
 dialog input {
+	font-size: 1rem;
 	width: 100%;
 	margin: 8px 0 22px;
 }

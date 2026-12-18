@@ -5,10 +5,10 @@
 /** @typedef {Pick<View,"found"|"visitKey">} Visit */
 
 /**
- * Reuse the current visit or restore confirmations from this tab's storage.
+ * Reuse the current visit or restore selections from this tab's storage.
  * @param {Snapshot} data New operator snapshot.
  * @param {Visit|undefined} previous Last visit in this tab.
- * @return {Visit} In-memory confirmations scoped to this operator and scope.
+ * @return {Visit} In-memory selections scoped to this operator and scope.
  */
 export function loadVisit(data, previous) {
 	const key = "lite.visit." + JSON.stringify([data.scope, data.email]);
@@ -24,9 +24,9 @@ export function loadVisit(data, previous) {
 }
 
 /**
- * Persist explicit confirmations when tab storage is available.
+ * Persist explicit selections when tab storage is available.
  * @param {Visit} visit Current in-memory visit.
- * @return {boolean} Whether confirmations will survive a reload.
+ * @return {boolean} Whether selections will survive a reload.
  */
 export function saveVisit({ visitKey, found }) {
 	try {

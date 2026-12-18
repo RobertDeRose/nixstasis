@@ -267,19 +267,49 @@ during the session persist.
 4. Grant the technician `"ssh": true` in the [operator map](../reference/lite.md#operator-map) and publish
    the updated secrets.
 
+### Open a browser terminal
+
+Keep the dashboard and tunnel hostnames under the same site, such as `console.example.com` and
+`term-<lease>.example.com`. Protect `/terminal/` with the dashboard's Access policy. The device's
+configured server origin must match the URL technicians use to reach the dashboard.
+
+1. Open the approved device and choose **Open terminal**. This option requires a pinned key and a
+   client advertising browser SSH. The poller creates a temporary key automatically.
+2. Complete Access sign-in if prompted. The tab returns to the dashboard's xterm.js page. If you left
+   the page during setup, use **Connect to terminal** on the device. Check the device name and account.
+3. On a phone, tap **Ctrl** then a letter to send a control character. The arrow, Esc and Tab keys
+   are available above the on-screen keyboard.
+4. Choose **Stop access** when finished. Closing the tab ends the shell but leaves the reservation
+   available until stopped or expired. **Reconnect** starts a new shell. Only one tab can connect
+   at a time. After an abrupt disconnect, allow up to 75 seconds for the old connection to clear.
+
 ### Connect from a technician machine
 
 1. Install OpenSSH and [client-side cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/use-cases/ssh/ssh-cloudflared-authentication/)
    on macOS or Linux. From the repository root run `packages/lite/bin/nixstasis-lite-ssh example.com`
    with your bare zone. The helper also accepts `NIXSTASIS_LITE_ZONE` or prompts for the zone.
-2. Leave the helper running. Paste only its temporary **public** key into the device detail page and
-   choose **Request SSH**.
+2. Leave the helper running. Choose **Native SSH** if offered. Paste only the temporary **public**
+   key into the device detail page and choose **Request SSH**.
 3. Once the device and Access are ready, choose **Copy connection**. Paste the line into the waiting
    helper. It checks the zone and temporary key fingerprint, pins the approved host key and starts
    `cloudflared access login` at the lease's HTTPS root. Complete browser sign-in when prompted.
    The helper discards the printed token and starts OpenSSH only after sign-in succeeds.
 4. Choose **Stop access** after disconnecting. The helper removes temporary key files on normal exit.
    The lease stays open until stopped, withdrawn or expired. Use a fresh key for each request.
+
+#### Open in Terminal and Copy SSH command
+
+Run `packages/lite/bin/nixstasis-lite-ssh --links example.com` for the same exchange. After Access
+sign-in the helper waits with a temporary OpenSSH profile for this lease. Keep it open while connecting.
+
+- **Copy SSH command** selects the profile explicitly with `ssh -F`. Paste it into another local terminal.
+- **Open in Terminal** sends `ssh://nixstasis-support@ssh-<lease>.<zone>` to the registered SSH app.
+  Use an app that honors OpenSSH configuration. Put `Include ~/.ssh/nixstasis-lite/*/config` at
+  the top of `~/.ssh/config` once to enable links. The URL contains only the account and host.
+  The app must be able to run `cloudflared`.
+
+Press Enter in the helper to delete the temporary profile and private key. The helper leaves
+`~/.ssh/config` and the SSH agent untouched. Choose **Stop access** in Lite.
 
 To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll service and run
 `sudo systemctl disable --now nixstasis-lite-sshd.service`.

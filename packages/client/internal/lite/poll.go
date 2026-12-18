@@ -56,6 +56,7 @@ type session struct {
 	active   lease
 	last     lease // Retain retry limits independently of the reportable lease.
 	access   sshAccess
+	browser  terminalIdentity
 	failure  string
 	current  [sha256.Size]byte // Digest of the running connector's route and credentials.
 	process  *connector        // Kept until stop joins the connector, even after cancellation.
@@ -83,6 +84,7 @@ func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client 
 		if err := sshauth.NewServer(liteSocket, store).Start(ipcCtx); err != nil {
 			slog.Warn("Lite SSH unavailable", "error", err)
 		} else {
+			s.browser.origin = client.DashboardOrigin()
 			s.access = sshAccess{store: store, loadHostKey: daemonHostKey, checkAuthority: authorityReady}
 		}
 	}
@@ -95,10 +97,14 @@ func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeat
 
 	for ctx.Err() == nil {
 		before := s.active.leaseID
+		wasTerminal := s.active.authorization.TerminalSecret != ""
 		s.heartbeat(ctx, client, id)
 		// Probe new leases immediately without delaying later polls.
 		if s.active.leaseID != "" && s.active.leaseID != before {
 			s.awaitReady(ctx)
+			s.heartbeat(ctx, client, id)
+		} else if wasTerminal && s.active.leaseID == "" && s.failure == "" && ctx.Err() == nil {
+			// Publish a fresh key before a long idle interval after Stop access.
 			s.heartbeat(ctx, client, id)
 		}
 		select {
@@ -146,6 +152,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		Actions: s.actions.catalog, Result: s.actions.result,
 		Status: s.status(ctx), LeaseID: s.active.leaseID, Label: s.cfg.Label, Host: s.cfg.Host,
 		SSHHostKey:       s.access.hostKey,
+		TerminalKey:      s.browser.offer(s.access.hostKey),
 		SSHAuthorizedKey: s.active.authorization.PublicKey,
 	}
 	report.InUse = s.observeUse(ctx, report.Status.Active)
@@ -255,7 +262,14 @@ func (s *session) launch(ctx context.Context, cf transport.CloudflareGrant, dige
 	s.watchdog = time.AfterFunc(time.Until(cutoff), cancel)
 	s.cancel, s.canceled = cancel, runCtx.Done()
 	cfg := s.cfg
-	if s.active.ssh() {
+	if s.active.authorization.TerminalSecret != "" {
+		origin, err := s.browser.listen(runCtx, cf.Hostname, s.active.authorization)
+		if err != nil {
+			s.fail("terminal unavailable")
+			return
+		}
+		cfg.Origin = origin
+	} else if s.active.ssh() {
 		cfg.Origin = sshOrigin
 	}
 	process, err := s.start(runCtx, cfg, cf)
@@ -263,6 +277,17 @@ func (s *session) launch(ctx context.Context, cf transport.CloudflareGrant, dige
 		s.fail("cloudflared start failed")
 		slog.Warn(s.failure, "error", err)
 		return
+	}
+	if s.active.authorization.TerminalSecret != "" {
+		// Only authenticated SSH shells count as use, never page loads or probes.
+		process.traffic = s.browser.connected
+		go func() {
+			select {
+			case <-process.done:
+				cancel()
+			case <-runCtx.Done():
+			}
+		}()
 	}
 	s.process, s.current = process, digest
 	if s.active.ssh() {
@@ -332,6 +357,9 @@ func (s *session) stop() {
 		}
 	}
 	s.process, s.cancel, s.watchdog, s.canceled = nil, nil, nil, nil
+	if s.active.authorization.TerminalSecret != "" {
+		s.browser.reset()
+	}
 	s.active = lease{}
 	s.current = [sha256.Size]byte{}
 }

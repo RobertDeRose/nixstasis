@@ -1,6 +1,6 @@
 # Nixstasis Lite
 
-Lite lets a technician identify an enrolled Linux device and request temporary web or native SSH access.
+Lite lets a technician identify an enrolled Linux device and request temporary web, browser SSH or native SSH access.
 The Worker decides who can connect. The agent controls which local service the tunnel can reach.
 
 ## Owns
@@ -33,6 +33,8 @@ The Worker decides who can connect. The agent controls which local service the t
   `test/theme.test.mjs` checks them against the server's `assets/css/app.css`.
 - In `packages/client/internal/lite`, `poll.go` coordinates grants, `grant.go` validates routes,
   `connector_linux.go` supervises `cloudflared` and `ssh.go` checks SSH readiness.
+  `terminal.go` manages the in-memory browser key, validates join tickets and bridges one WebSocket
+  to a pinned local SSH shell. The separately bundled `packages/lite/terminal/` page runs xterm.js.
 
 ## Entry points
 
@@ -40,9 +42,11 @@ The Worker decides who can connect. The agent controls which local service the t
   pending proof locally. With `lite.enabled`, `nixstasis poll` enters `lite.Run` before periodic script discovery or
   command handling. A local button handler invokes `nixstasis button-pressed`.
 - [Client Transport](client-transport.md) sends registration, heartbeat and button requests to
-  `/api/v1/devices/`. Heartbeats advertise `cloudflare-web-v1` and optionally `actions-v1` and `cloudflare-ssh-v1`.
+  `/api/v1/devices/`. Heartbeats advertise `cloudflare-web-v1` and optionally `actions-v1`,
+  `cloudflare-ssh-v1` and `browser-ssh-v1`.
 - The dashboard reads the [device list](../reference/lite.md#device-list) and posts [actions](../reference/lite.md#actions).
-  The technician runs `packages/lite/bin/nixstasis-lite-ssh` locally to generate a temporary key and connect.
+  The browser obtains a short-lived [ticket](../reference/lite.md#browser-terminal) from the Worker.
+  For native SSH the technician runs `packages/lite/bin/nixstasis-lite-ssh` locally to generate a temporary key.
 - The scheduled Worker calls `sweep` to withdraw expired or unauthorized leases and retry unfinished cleanup.
 
 ## Boundaries
@@ -57,8 +61,8 @@ The Worker decides who can connect. The agent controls which local service the t
   publishing DNS. Ownership requires matching Access subject and email for disclosure and closing.
   Scoped administrators can also stop other leases. Only the owner receives connection details after a
   matching readiness report and Access check. SSH requires the pinned device key and the exact temporary operator key.
-- The agent accepts only a locally configured web origin or the dedicated SSH listener. It rejects commands
-  and enforces deadlines independently of the Worker. `traffic.go` samples the connector's local
+- The agent limits routes to a configured loopback web origin, the dedicated SSH listener or its browser
+  bridge. It enforces deadlines independently of the Worker. Browser renewal requires a connected shell. `traffic.go` samples the connector's local
   counters for renewal without reading request logs. See [Runtime Boundaries](../runtime-boundaries.md#lite).
 - Cleanup removes DNS and disconnects the tunnel before retiring Access. A failed cleanup holds the reservation
   for retry. Interrupted creation requires a second pass to catch delayed provider writes.

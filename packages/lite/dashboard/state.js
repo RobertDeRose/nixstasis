@@ -1,6 +1,6 @@
 /** @fileoverview Pure dashboard decisions. All times are server epoch milliseconds. */
 
-import { minute, readyWindow } from "../src/constants.ts";
+import { minute, readyWindow, fqdn, uuid } from "../src/constants.ts";
 import { publicKey } from "../src/keys.ts";
 
 /** @import {Action, Device, Session, Snapshot} from "../src/operator.ts" */
@@ -276,7 +276,10 @@ export function canClose(session) {
  * @return {Session["kind"]} Current or requested access kind.
  */
 export function accessKind(d, action) {
-	return d.session?.kind ?? (action === "ssh" || action === "pin-ssh" ? "ssh" : "web");
+	return (
+		d.session?.kind ??
+		(action === "ssh" || action === "terminal" || action === "pin-ssh" ? "ssh" : "web")
+	);
 }
 
 /**
@@ -343,7 +346,8 @@ export function sshNotes(model, d, now, line, busy) {
 	} else if (!model.ssh) notes.push("Your account cannot request SSH access.");
 	else if (d.session?.kind === "web") notes.push("End web access before requesting SSH.");
 	else if (!d.session && !d.online) notes.push("SSH requires an online device.");
-	else if (freshSession(d, now) && !line && !busy) notes.push("SSH connection line unavailable.");
+	else if (freshSession(d, now) && !line && !d.session?.terminalUrl && !busy)
+		notes.push("SSH connection line unavailable.");
 	return notes.join(" ");
 }
 
@@ -403,4 +407,58 @@ export function sshRequest(action, input, fingerprint) {
  */
 export function quickAction(d) {
 	return d.pending ? undefined : d.actions?.items.find((item) => item.type === "quick");
+}
+
+/**
+ * Derive protocol links and copy text from an owner-only connection.
+ * @param {Device} d Current device.
+ * @param {string} line Revalidated helper input.
+ * @return {{url:string,command:string}|null} No key material goes into a URI.
+ */
+export function nativeTarget(d, line) {
+	const host = line.split(" ")[0],
+		id = d.session?.id;
+	if (
+		!id ||
+		!uuid.test(id) ||
+		!host.startsWith("ssh-" + id + ".") ||
+		!fqdn.test(host.slice(41)) ||
+		host.length > 253
+	)
+		return null;
+	const destination = "nixstasis-support@" + host;
+	return {
+		url: "ssh://" + destination,
+		command: "ssh -F ~/.ssh/nixstasis-lite/" + id + "/config " + destination,
+	};
+}
+
+/**
+ * @param {Snapshot} model Verified role.
+ * @param {Device} d Current device.
+ * @param {number} now Server time.
+ * @return {string} Only a ready, pinned terminal may navigate.
+ */
+export function terminalUrl(model, d, now) {
+	const s = d.session;
+	if (
+		!model.ssh ||
+		!d.ssh?.terminal ||
+		!d.ssh.pinned ||
+		d.ssh.changed ||
+		!freshSession(d, now) ||
+		!s?.id ||
+		!uuid.test(s.id) ||
+		s.kind !== "ssh" ||
+		!s.terminalUrl
+	)
+		return "";
+	const prefix = "https://term-" + s.id + ".";
+	if (
+		!s.terminalUrl.startsWith(prefix) ||
+		!s.terminalUrl.endsWith("/") ||
+		!fqdn.test(s.terminalUrl.slice(prefix.length, -1))
+	)
+		return "";
+	return s.terminalUrl;
 }

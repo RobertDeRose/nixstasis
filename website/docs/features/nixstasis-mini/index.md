@@ -1,6 +1,6 @@
 # Nixstasis Lite
 
-Field technicians can identify a device, open its web UI and, with separate permission, connect with native SSH.
+Field technicians can identify a device, open its web UI and, with separate permission, use browser or native SSH.
 Lite pairs the Linux client with a Cloudflare Worker and a browser dashboard. Full remains the default deployment.
 The original plan is in the [design record](design.md).
 
@@ -12,7 +12,9 @@ The original plan is in the [design record](design.md).
   a quick button such as **Flash LEDs**. Other actions appear in the **Actions** dropdown.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after
   the device connects and the Access sign-in page is available. SSH also requires a pinned host key
-  and confirmation of the technician's temporary public key. Active tunnel traffic renews the
+  and confirmation of a temporary public key. The poller generates the key pair for xterm.js.
+  The local helper generates it for native SSH and supports SSH links and a copyable command.
+  Active tunnel traffic renews the
   reservation without interrupting the connection.
 
 ## How it fits in
@@ -27,7 +29,8 @@ even if polling stalls.
 The implementation makes the following failure and access rules explicit.
 
 - The Worker checks the configured web path or SSH root before offering a connection. The SSH helper
-  signs in to Access at the explicit HTTPS root before launching OpenSSH.
+  signs in to Access at the explicit HTTPS root before launching OpenSSH. Browser sessions return to
+  the dashboard after Access sign-in. Only the owner can obtain a one-use ticket to start a shell.
 - An SSH heartbeat timeout immediately stops the connector and withdraws the key. A non-network heartbeat
   error stops the connector immediately.
 - Losing `cloudflare-web-v1` permanently cancels the web lease even if the capability returns.

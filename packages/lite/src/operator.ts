@@ -76,12 +76,26 @@ export function validCatalog(value: unknown): value is Catalog {
 }
 
 /** Actions accepted by the operator API. */
-export const ACTIONS = ["approve", "reject", "open", "close", "run", "pin-ssh", "ssh"] as const;
+export const ACTIONS = [
+	"approve",
+	"reject",
+	"open",
+	"close",
+	"run",
+	"pin-ssh",
+	"ssh",
+	"terminal",
+] as const;
 /** A device-specific operator request. */
 export type Action = (typeof ACTIONS)[number];
 
 /** Reported host identity and its relationship to the independently verified pin. */
-export type HostKey = { fingerprint: string; pinned: boolean; changed: boolean };
+export type HostKey = {
+	fingerprint: string;
+	pinned: boolean;
+	changed: boolean;
+	terminal?: boolean;
+};
 /** A reservation as disclosed to the viewer. Only its owner receives connection details. */
 export type Session = {
 	id: string | null;
@@ -90,6 +104,7 @@ export type Session = {
 	expires: number;
 	url: string | null;
 	sshConnection: string | null;
+	terminalUrl?: string;
 };
 /** Dashboard device projection. Times are server epoch milliseconds. */
 export type Device = {

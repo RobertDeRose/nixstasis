@@ -6,7 +6,7 @@ import { uuid } from "./constants.ts";
 import { register, heartbeat, decide, listDevices } from "./devices.ts";
 import { button, prunePresses } from "./identify.ts";
 import { pinHost } from "./ssh.ts";
-import { open, close, sweep } from "./leases.ts";
+import { open, close, sweep, terminalTicket } from "./leases.ts";
 
 /** Separates device bearer endpoints from same-origin operator actions. */
 async function handle(req: Request, env: Env, ctx: ExecutionContext) {
@@ -29,6 +29,10 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		"Use the dashboard to change access",
 	);
 	const [, id, operation] = action;
+	if (operation === "ticket") {
+		await body(req);
+		return json(await terminalTicket(env, user, id));
+	}
 	const op = ACTIONS.find((actionName) => actionName === operation);
 	check(op, 404, "Not found");
 	const input = await body(req);
@@ -45,6 +49,9 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 			break;
 		case "pin-ssh":
 			await pinHost(env, user, id, input.fingerprint);
+			break;
+		case "terminal":
+			await open(env, user, id, "ssh", undefined, true);
 			break;
 		case "ssh":
 			await open(env, user, id, "ssh", input.publicKey);

@@ -4,7 +4,7 @@
 # Globals:
 #   NIXSTASIS_LITE_ZONE, TMPDIR
 # Arguments:
-#   Optional approved tunnel zone. Prompt if unset.
+#   Optional --links, followed by the approved zone. Prompt if unset.
 # Outputs:
 #   Public key to stdout, prompts to stderr, then the SSH session.
 # Returns:
@@ -42,12 +42,22 @@ fail() {
 #   Status of rm
 #######################################
 cleanup() {
+  if [ -n "$profile" ]; then
+    rm -f -- "$profile/config" "$profile/key" "$profile/known_hosts"
+    rmdir "$profile" || true
+  fi
   rm -rf -- "${work:?}"
 }
 
 for tool in ssh ssh-keygen cloudflared; do
   command -v "$tool" > /dev/null || fail "Install $tool to connect."
 done
+links=false
+profile=
+if [ "${1:-}" = --links ]; then
+  links=true
+  shift
+fi
 zone=${1:-${NIXSTASIS_LITE_ZONE:-}}
 if [ -z "$zone" ]; then
   printf 'Approved tunnel zone (example.com): ' >&2
@@ -102,6 +112,40 @@ printf 'End the lease in Lite with Stop access when finished.\n' >&2
 # otherwise generate a redirect URL that Access rejects. Never print a JWT.
 cloudflared access login --quiet "https://$host/" > /dev/null ||
   fail 'Cloudflare Access sign-in failed. Stop access and request a new key.'
+if [ "$links" = true ]; then
+  # OpenSSH reads only this lease's exact host and key. Never edit the
+  # user's SSH configuration or add an identity to a running agent.
+  case $HOME in /*) ;; *) fail 'An absolute home directory is required.' ;; esac
+  root=$HOME/.ssh/nixstasis-lite
+  mkdir -p "$root"
+  [ ! -L "$root" ] || fail 'Unexpected profile directory.'
+  chmod 700 "$root"
+  lease=${host%%.*}
+  lease=${lease#ssh-}
+  mkdir "$root/$lease" || fail 'Profile already exists.'
+  profile=$root/$lease
+  mv ./key ./known_hosts "$profile/"
+  cat > "$profile/config" <<EOF
+Host $host
+  User nixstasis-support
+  IdentityFile ~/.ssh/nixstasis-lite/$lease/key
+  UserKnownHostsFile ~/.ssh/nixstasis-lite/$lease/known_hosts
+  GlobalKnownHostsFile /dev/null
+  IdentitiesOnly yes
+  IdentityAgent none
+  HostKeyAlgorithms ssh-ed25519
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+  BatchMode yes
+  ClearAllForwardings yes
+  ProxyCommand cloudflared access ssh --hostname %h
+Host *
+EOF
+  printf '%s\n' 'Ready. Use Open in Terminal or Copy SSH command in Lite.' >&2
+  printf '%s\n' 'Press Enter when done to remove the key and profile.' >&2
+  IFS= read -r done || exit 1
+  exit 0
+fi
 ssh -F /dev/null -i ./key -o IdentitiesOnly=yes -o IdentityAgent=none \
   -o BatchMode=yes -o StrictHostKeyChecking=yes \
   -o HostKeyAlgorithms=ssh-ed25519 \

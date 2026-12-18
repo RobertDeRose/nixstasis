@@ -36,6 +36,7 @@ export type Device = {
 	/** Current reported SSH key, which can differ from the administrator's pin. */
 	ssh_host: string | null;
 	ssh_pin: string | null;
+	terminal_key: string | null;
 	/** Lease whose connector and, for SSH, authorized key the device confirmed. */
 	active_id: string | null;
 	/** Set to 1 when the last connection report included an error. */

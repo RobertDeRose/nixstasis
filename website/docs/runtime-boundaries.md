@@ -80,12 +80,15 @@ Only the outcome crosses back to the Worker.
 The Linux poller starts a locally installed `cloudflared` child. It passes ingress rules and tunnel credentials
 in sealed, anonymous memory files (`memfd`) through `/proc/self/fd/3` and `/proc/self/fd/4`, respectively.
 The connector checks the Access team and audience and routes the lease hostname to the configured loopback
-web service or the dedicated SSH listener. The poller probes readiness on loopback and stops the child on
+web service, dedicated SSH listener or temporary browser terminal bridge. The poller probes readiness on loopback and stops the child on
 withdrawal, expiry or [loss of authorization](reference/lite.md#polling-and-leases).
 
 For opt-in SSH, `nixstasis-lite-sshd.service` uses the standalone `/etc/ssh/nixstasis-lite-sshd.conf` and
 listens only on `127.0.0.1:2222`. It accepts Ed25519 keys for `nixstasis-support` through the root-owned
 `/usr/libexec/nixstasis/lite-ssh-authorized-keys` wrapper. The wrapper runs as `nixstasis-ssh-authority` and
 queries the poller's in-memory authority through the dedicated
-[Lite socket](reference/contracts.md#ssh-authority-sockets). The technician keeps the temporary
-private key locally. The agent removes its public key authorization when the connector stops.
+[Lite socket](reference/contracts.md#ssh-authority-sockets). For native SSH, the technician keeps the temporary
+private key locally. For browser SSH, the poller holds it in memory and runs a lease-scoped WebSocket
+listener on a random IPv4 loopback port. The listener checks the dashboard origin and a one-use ticket,
+then starts a pinned SSH shell on the same dedicated daemon. The browser and Worker never receive
+the private key. The agent withdraws authorization and closes the bridge when the connector stops.

@@ -960,3 +960,25 @@ dialog input {
 		width: 0.875rem;
 	}
 }
+#terminal-options,
+#terminal-link,
+#ssh-ready,
+#ssh-ready details {
+	margin-top: 1rem;
+}
+#native-result,
+#native-pin {
+	display: block;
+	margin-top: 0.5rem;
+	overflow-wrap: anywhere;
+}
+#terminal-options button,
+#native-open,
+#native-copy {
+	min-height: 44px;
+	flex: 1;
+	white-space: nowrap;
+}
+#ssh-ready summary {
+	color: var(--color-primary);
+}

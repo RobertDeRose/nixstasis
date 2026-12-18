@@ -94,6 +94,8 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 	const web = features.includes("cloudflare-web-v1");
 	const sshHost = features.includes("cloudflare-ssh-v1") ? publicKey(data.ssh_host_key) : null;
 
+	const terminal =
+		sshHost && features.includes("browser-ssh-v1") ? publicKey(data.terminal_key) : null;
 	const catalog = features.includes("actions-v1") ? catalogJSON(data.actions) : null;
 	const label =
 		typeof data.label === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}$/.test(data.label)
@@ -111,10 +113,12 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 		connection?.active === true && typeof lease === "string" && uuid.test(lease) ? lease : null;
 	// A ready report must identify the waiting lease and prove the capability.
 	// SSH also requires the exact operator key and the pinned host key.
+	// After cleanup clears a used offer, only an idle poll may publish its replacement.
 	const device = await env.DB.prepare(`UPDATE devices SET last_seen=?1,web=?2,ssh_host=?3,
     active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
       AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
-    fault=?6,label=?7,host=?8,network=?9,action_catalog=?12
+    fault=?6,label=?7,host=?8,network=?9,action_catalog=?12,
+    terminal_key=CASE WHEN ?14 IS NULL OR terminal_key IS NOT NULL THEN ?13 END
     WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope,active_id`)
 		.bind(
 			Date.now(),
@@ -130,6 +134,8 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 			id,
 			token,
 			catalog,
+			terminal === sshHost ? null : terminal,
+			typeof lease === "string" && lease ? lease : null,
 		)
 		.first<{ scope: string; active_id: string | null }>();
 	check(device, 403, "Device is not approved");
@@ -192,7 +198,7 @@ export async function decide(
 				.bind(user.scope, id, device.proof_hash)
 		: db
 				.prepare(`UPDATE devices SET status='rejected',scope=?1,web=0,network=NULL,action_catalog=NULL,
-      ssh_host=NULL,ssh_pin=NULL,active_id=NULL WHERE id=?2 AND status=?3 AND (status='pending' OR scope=?1) RETURNING id`)
+      ssh_host=NULL,ssh_pin=NULL,terminal_key=NULL,active_id=NULL WHERE id=?2 AND status=?3 AND (status='pending' OR scope=?1) RETURNING id`)
 				.bind(user.scope, id, device.status);
 	const [updated, , closing] = await db.batch<{ id: string }>([
 		change,
@@ -220,7 +226,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 	const now = Date.now();
 
 	const { results } =
-		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.host,d.network,d.ssh_host,d.ssh_pin,
+		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
     d.action_catalog,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
     l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,
@@ -268,6 +274,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 						d.ssh_host && (user.ssh || user.admin)
 							? {
 									fingerprint: await fingerprint(d.ssh_host),
+									...(d.terminal_key ? { terminal: true } : {}),
 									pinned: d.ssh_host === d.ssh_pin,
 									changed: d.ssh_pin !== null && d.ssh_host !== d.ssh_pin,
 								}

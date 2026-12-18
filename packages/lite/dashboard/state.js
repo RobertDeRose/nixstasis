@@ -18,6 +18,23 @@ import { publicKey } from "../src/keys.ts";
  * @property {string} visitKey
  */
 
+/**
+ * Keep the account readable while profile information loads or is unavailable.
+ * @param {Snapshot} model Verified operator and permissions.
+ * @param {import("../src/operator.ts").Profile|null} profile Optional display labels.
+ * @return {{user:string,scope:string,initials:string}} Header labels and avatar.
+ */
+export function operatorLabels(model, profile) {
+	const user = profile?.fullName?.trim() || model.email.split("@")[0];
+	const scope = profile?.scopeName?.trim() || model.scope;
+	const parts = user.split(/\s+/u);
+	const initials =
+		parts.length > 1
+			? Array.from(parts[0])[0] + Array.from(parts[parts.length - 1])[0]
+			: Array.from(user).slice(0, 2).join("");
+	return { user, scope, initials: initials.toUpperCase() };
+}
+
 const SECOND = 1000;
 
 /** @param {string} id Device ID. */

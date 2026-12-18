@@ -17,6 +17,11 @@ to the administrator's scope. Use separate installations if pending devices must
 4. Create a dedicated Worker API token with permission to manage tunnels, Access applications and policies
    in the selected account and DNS records in the selected zone. Keep it off devices and out of the browser.
 
+For full names with [generic OIDC](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/generic-oidc/#custom-oidc-claims),
+request the `profile` scope and add `name` to the provider's OIDC claims in Access. Sign in again
+to refresh the profile. Until the full name is available, the dashboard shows the part of the
+verified email before `@`.
+
 ## Deploy the Worker
 
 From the repository root run `mise run lite:install`. Run the remaining commands in `packages/lite`.
@@ -45,6 +50,13 @@ WEB_PATHS: bindings.json<Record<string, string>>({
 
 Leave `lite.origin` on the device as a bare loopback origin. Unlisted devices open at `/`.
 Update the map if a replacement enrollment receives a new UUID.
+
+### Name a dashboard group
+
+To give a scope a readable name, set `SCOPE_NAMES` in the Worker's `env` configuration. For example,
+`SCOPE_NAMES: bindings.json<Record<string, string>>({ lab: "Test Lab" })` displays **Test Lab**
+for everyone in `lab`. Leave the entry out to use the [matching directory group](../reference/lite.md#account-labels)
+when available. Keep the original scope ID in `OPERATORS`.
 
 ### Initialize D1
 

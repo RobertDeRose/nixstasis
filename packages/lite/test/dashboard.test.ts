@@ -17,6 +17,7 @@ import { editVisit, loadVisit, saveVisit } from "../dashboard/visit.js";
 import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboard/api.js";
 import {
 	name,
+	operatorLabels,
 	nativeTarget,
 	terminalUrl,
 	accessKind,
@@ -96,6 +97,26 @@ const ssh: Session = {
 };
 
 describe("identification", () => {
+	it("uses the directory name, group label and initials or just the email prefix and scope", () => {
+		const account = { ...operator, email: "jdoe@example.com", scope: "lab" };
+		const profile = {
+			email: account.email,
+			scope: account.scope,
+			fullName: "Jane A. Doe",
+			scopeName: "Design lab",
+		};
+		expect(operatorLabels(account, profile)).toEqual({
+			user: "Jane A. Doe",
+			scope: "Design lab",
+			initials: "JD",
+		});
+		for (const missing of [null, { ...profile, fullName: "  ", scopeName: null }])
+			expect(operatorLabels(account, missing)).toEqual({
+				user: "jdoe",
+				scope: "lab",
+				initials: "JD",
+			});
+	});
 	it("accepts only a digest as a device icon reference", () => {
 		const check = (iconHash: string) =>
 			validSnapshot({ ...operator, devices: [{ ...device, iconHash }] });

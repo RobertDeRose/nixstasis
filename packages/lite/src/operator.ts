@@ -139,6 +139,14 @@ export type Device = {
 	ssh: HostKey | null;
 	session: Session | null;
 };
+/** Display-only directory fields bound to the current account and scope. */
+export type Profile = {
+	email: string;
+	scope: string;
+	fullName: string | null;
+	scopeName: string | null;
+};
+
 /** A bounded device list for one verified operator. */
 export type Snapshot = {
 	now: number;

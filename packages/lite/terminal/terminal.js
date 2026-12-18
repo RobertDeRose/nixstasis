@@ -119,7 +119,7 @@ async function connect() {
 	try {
 		if (!uuid.test(lease)) throw new Error("Invalid terminal link.");
 		const join = await request(
-			"/" + lease + "/ticket",
+			"/devices/" + lease + "/ticket",
 			{
 				method: "POST",
 				headers: { "Content-Type": "application/json", "X-Lite-Action": "1" },

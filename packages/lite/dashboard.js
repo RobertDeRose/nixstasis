@@ -1,7 +1,7 @@
 /** @fileoverview Dashboard entry point. Coordinate polling, writes and local expiry. */
 
 import { bindTheme } from "./dashboard/theme.js";
-import { fetchDevices, postAction } from "./dashboard/api.js";
+import { fetchDevices, fetchProfile, postAction } from "./dashboard/api.js";
 import { bindActions, updateActions } from "./dashboard/actions.js";
 import { bindControls } from "./dashboard/controls.js";
 import { bindDialog, closeDialog, revalidateDecision } from "./dashboard/dialog.js";
@@ -27,6 +27,8 @@ const pending = new Map();
 const completed = new Set();
 /** @type {Snapshot|null} */
 let model = null;
+/** @type {import("./src/operator.ts").Profile|null} */
+let profile = null;
 /** @type {Visit|undefined} */
 let visit;
 /** @type {number|undefined} */
@@ -152,11 +154,26 @@ async function refresh() {
 			closeDialog();
 			message("error");
 		}
+		if (!model || visit !== nextVisit) {
+			profile = null;
+			// Fetch once per operator and scope. Never hold up device polling on Access.
+			void fetchProfile().then((result) => {
+				if (
+					visit !== nextVisit ||
+					!model ||
+					result?.email !== model.email ||
+					result.scope !== model.scope
+				)
+					return;
+				profile = result;
+				showOperator(model, profile);
+			});
+		}
 		visit = nextVisit;
 		model = data;
 		fresh = !document.hidden;
 		sentAt = sent;
-		showOperator(data);
+		showOperator(data, profile);
 		redraw();
 	} catch (error) {
 		if (controller.signal.aborted) return;

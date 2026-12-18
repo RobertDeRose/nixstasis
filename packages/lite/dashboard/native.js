@@ -52,7 +52,7 @@ export async function prepareNative(id) {
 	message("launch-result", "Preparing a one-time link…");
 	try {
 		const data = await request(
-			"/" + encodeURIComponent(id) + "/native",
+			"/devices/" + encodeURIComponent(id) + "/native",
 			{
 				method: "POST",
 				headers: { "Content-Type": "application/json", "X-Lite-Action": "1" },

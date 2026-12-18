@@ -58,10 +58,12 @@ type PollConfig struct {
 
 // LiteAction registers a named local Stary action on the Lite dashboard.
 type LiteAction struct {
-	Type   string `mapstructure:"type"`   // Optional "quick" button or "menu" entry (default).
-	ID     string `mapstructure:"id"`     // Stable lowercase slug, up to 32 characters.
-	Label  string `mapstructure:"label"`  // Short human-readable menu entry.
-	Script string `mapstructure:"script"` // Absolute path outside the periodic script directory.
+	Type  string `mapstructure:"type"`  // Optional "quick" button or "menu" entry (default).
+	ID    string `mapstructure:"id"`    // Stable lowercase slug, up to 32 characters.
+	Label string `mapstructure:"label"` // Short human-readable menu entry.
+	// Script must be an absolute .stary path. Keep actions outside periodic
+	// discovery directories to avoid scheduling them in Full mode.
+	Script string `mapstructure:"script"`
 }
 
 // LiteWebRoute pins an exact web path to a second loopback listener.
@@ -82,7 +84,8 @@ type LiteConfig struct {
 	SSHEnabled bool `mapstructure:"ssh_enabled"`
 	// TeamName is the Cloudflare Access team slug, a single lowercase DNS label.
 	TeamName string `mapstructure:"team_name"`
-	// Zone is a lowercase DNS suffix of at least two labels, up to 251 bytes without a trailing dot.
+	// Zone is a lowercase DNS suffix of at least two labels without a trailing dot.
+	// Allow at most 212 bytes for web and native SSH, or 211 for browser SSH.
 	Zone string `mapstructure:"zone"`
 	// Origin is an HTTP(S) URL with a literal loopback IP, explicit nonzero port and no path, query or fragment.
 	Origin string `mapstructure:"origin"`

@@ -48,14 +48,24 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def domain(name):
+def domain(name, limit=253):
     """Accept only a bare lowercase DNS zone or dashboard host."""
-    return len(name) <= 253 and re.fullmatch(rf"(?:{LABEL}\.)+[a-z]{{2,63}}", name)
+    return len(name) <= limit and re.fullmatch(rf"(?:{LABEL}\.)+[a-z]{{2,63}}", name)
 
 
 def install(dashboard, zone):
-    """Install only helper-owned files. The operator controls the SSH Include."""
-    require(domain(dashboard) and domain(zone), "Use bare dashboard and zone names.")
+    """Install the proxy and print the Include line for the operator to add.
+
+    Args:
+        dashboard: Bare dashboard hostname (str).
+        zone: Lowercase tunnel zone for native SSH (str).
+
+    Raises:
+        RuntimeError: A name, prerequisite or profile directory is invalid.
+        OSError: The profile files could not be installed.
+    """
+    require(domain(dashboard) and domain(zone, 212),
+            "Use a bare dashboard host and a tunnel zone of at most 212 characters.")
     cf = shutil.which("cloudflared")
     require(cf and os.path.isabs(cf), "Install cloudflared on PATH first.")
     require(shutil.which("ssh-keygen"), "Install OpenSSH first.")
@@ -84,7 +94,21 @@ def notify(message):
 
 
 def api(settings, suffix="", body=None):
-    """Perform a same-account Access request without exposing sign-in material."""
+    """Call the operator API through the local Cloudflare Access session.
+
+    Args:
+        settings: Installed dashboard and cloudflared settings (dict).
+        suffix: Path relative to the device collection (str).
+        body: JSON object (dict) for POST, or None for GET.
+
+    Returns:
+        The response's data object as a dict.
+
+    Raises:
+        subprocess.SubprocessError: The helper failed or exceeded 90 seconds.
+        ValueError: The response was not valid JSON.
+        RuntimeError: The response lacked a data object.
+    """
     origin = "https://" + settings["dashboard"]
     args = [settings["cloudflared"], "access", "curl", origin + PREFIX + suffix,
             "--silent", "--show-error", "--max-time", "60"]
@@ -106,7 +130,21 @@ def fingerprint(public):
 
 
 def wait_ready(settings, device, lease, public):
-    """Wait only for our lease and verify the zone, temporary key and pinned host."""
+    """Poll for the native reservation and verify both SSH identities.
+
+    Args:
+        settings: Installed profile settings (dict).
+        device: Enrolled device UUID (str).
+        lease: Reservation UUID returned by the launch (str).
+        public: Temporary Ed25519 public key offered by this proxy (str).
+
+    Returns:
+        A pair of strings containing the verified tunnel hostname and host key.
+
+    Raises:
+        RuntimeError: The session, permissions or keys changed, or the
+            390-second polling window elapsed without a ready route.
+    """
     deadline = time.monotonic() + 390
     while time.monotonic() < deadline:
         data = api(settings)
@@ -136,11 +174,26 @@ def interrupt(signum, frame):
 
 
 def proxy(alias):
-    """Offer one local key, bridge the approved tunnel and withdraw access on exit."""
+    """Bridge OpenSSH to one approved tunnel using a temporary local key.
+
+    The proxy removes the key and requests closure of its own reservation on
+    exit. If closure cannot be confirmed, the operator can stop access in Lite.
+
+    Args:
+        alias: One-use launch hostname from the dashboard (str).
+
+    Returns:
+        The integer exit status of the cloudflared SSH process.
+
+    Raises:
+        RuntimeError: The launch, route or SSH identities failed verification.
+        subprocess.SubprocessError: Key generation, sign-in or an API call failed.
+        OSError: The profile or a required executable was unavailable.
+    """
     match = re.fullmatch(rf"({UUID})\.lite-ssh\.invalid", alias)
     require(match, "Invalid launch alias.")
     settings = json.loads((ROOT / "settings.json").read_text())
-    require(domain(settings["dashboard"]) and domain(settings["zone"]), "Invalid local settings.")
+    require(domain(settings["dashboard"]) and domain(settings["zone"], 212), "Invalid local settings.")
     for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, interrupt)
     work = ROOT / alias

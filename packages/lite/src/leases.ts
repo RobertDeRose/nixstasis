@@ -224,13 +224,9 @@ export async function open(
 	const db = env.DB;
 	const now = Date.now();
 	const id = crypto.randomUUID();
-	check(
-		fqdn.test(env.TUNNEL_ZONE) && env.TUNNEL_ZONE.length + kind.length + id.length + 2 <= 253,
-		503,
-		"Tunnel zone missing",
-	);
-	const secret = await tunnelSecret(env, id);
 	const hostname = (browser ? "term" : kind) + "-" + id + "." + env.TUNNEL_ZONE;
+	check(fqdn.test(env.TUNNEL_ZONE) && hostname.length <= 253, 503, "Invalid tunnel zone");
+	const secret = await tunnelSecret(env, id);
 	// An operator key must differ from the pinned host key. Recheck the
 	// device capabilities inside the reservation to cover concurrent heartbeats.
 	const [result] = await db.batch([

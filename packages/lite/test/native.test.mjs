@@ -65,6 +65,9 @@ function fixture(t) {
 		0,
 	);
 	assert.notEqual(run(tool, ["--install", "other.example/arg", "example.test"]).status, 0);
+	const longest = ("a".repeat(63) + ".").repeat(3) + "b".repeat(20);
+	assert.equal(run(tool, ["--install", "find.example.test", longest]).status, 0);
+	assert.notEqual(run(tool, ["--install", "find.example.test", longest + "b"]).status, 0);
 	const setup = run(tool, ["--install", "find.example.test", "example.test"]);
 	assert.equal(setup.status, 0, setup.stderr);
 	const launch = (mode = "", host = alias) =>

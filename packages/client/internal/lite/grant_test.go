@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
@@ -22,7 +23,12 @@ func TestLocalPolicy(t *testing.T) {
 	if !validOrigin("https://[::1]:443") {
 		t.Error("IPv6 loopback rejected")
 	}
-	for _, zone := range []string{"", "com", ".example.test", "*.example.test", "example.test.", "example..test"} {
+	longZone := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("b", 20)
+	cfg.Zone = longZone
+	if err := validateLocal(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, zone := range []string{"", longZone + "a", "example.c", "example.42", "com", ".example.test", "*.example.test", "example.test.", "example..test"} {
 		bad := cfg
 		bad.Zone = zone
 		if validateLocal(bad) == nil {

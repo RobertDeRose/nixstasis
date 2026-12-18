@@ -350,3 +350,31 @@ it("keeps the browser key and the terminal ticket bound to a live owner and pin"
 	expect((await session())?.state).toBe("closing");
 	expect((await call(ticket, {}, sshOperator)).status).toBe(403);
 });
+
+it.each(["open", "ssh", "terminal"])(
+	"checks the complete %s hostname before reserving",
+	async (action) => {
+		const { path, beat, fingerprint } = await sshFixture();
+		await call(path + "/pin-ssh", { fingerprint }, admin);
+		await call(
+			beat,
+			{
+				...sshReport,
+				capabilities: [...sshReport.capabilities, "browser-ssh-v1"],
+				terminal_key: edKey(3),
+			},
+			runtime,
+		);
+		const open = () =>
+			call(path + "/" + action, action === "ssh" ? { publicKey: ephemeral } : {}, sshOperator);
+		const limit = action === "terminal" ? 211 : 212;
+		const prefix = ("a".repeat(63) + ".").repeat(3);
+		config.TUNNEL_ZONE = prefix + "b".repeat(limit + 1 - prefix.length);
+		expect((await open()).status).toBe(503);
+		expect(provision).not.toHaveBeenCalled();
+		expect((await devices(sshOperator))[0].session).toBeNull();
+		config.TUNNEL_ZONE = config.TUNNEL_ZONE.slice(1);
+		expect((await open()).status).toBe(200);
+		expect(vi.mocked(provision).mock.calls[0][1].hostname).toHaveLength(253);
+	},
+);

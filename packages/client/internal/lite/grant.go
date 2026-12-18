@@ -17,14 +17,18 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
-const maxLease = 65 * time.Minute // One hour plus the Worker renewal buffer.
+const (
+	maxLease     = 65 * time.Minute // One hour plus the Worker renewal buffer.
+	maxClockSkew = 5 * time.Second
+)
 
 var (
-	webPath  = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
-	label    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-	uuid     = regexp.MustCompile(`(?i)^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$`)
-	account  = regexp.MustCompile(`(?i)^[0-9a-f]{32}$`)
-	audience = regexp.MustCompile(`(?i)^[0-9a-f]{64}$`)
+	zoneSuffix = regexp.MustCompile(`\.[a-z]{2,63}$`)
+	webPath    = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
+	label      = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	uuid       = regexp.MustCompile(`(?i)^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$`)
+	account    = regexp.MustCompile(`(?i)^[0-9a-f]{32}$`)
+	audience   = regexp.MustCompile(`(?i)^[0-9a-f]{64}$`)
 )
 
 // Lite accepts nonzero provider UUIDs without the version and variant
@@ -40,8 +44,8 @@ func validateLocal(cfg config.LiteConfig) error {
 	if !label.MatchString(cfg.TeamName) {
 		return errors.New("lite.team_name must be an Access team slug")
 	}
-	if len(cfg.Zone) > 251 || !validDNSName(cfg.Zone) {
-		return errors.New("lite.zone must be a DNS zone")
+	if len(cfg.Zone) > 212 || !validDNSName(cfg.Zone) || !zoneSuffix.MatchString(cfg.Zone) {
+		return errors.New("lite.zone must be a lowercase DNS zone of at most 212 bytes with an alphabetic suffix")
 	}
 	if !validOrigin(cfg.Origin) {
 		return errors.New("lite.origin must be an HTTP(S) loopback IP and port")
@@ -84,7 +88,7 @@ func validOrigin(origin string) bool {
 }
 
 func (s *session) validGrant(grant transport.LiteGrant) bool {
-	if !validRoute(s.cfg, grant) || grant.ExpiresAtMS > time.Now().Add(maxLease).UnixMilli() {
+	if !validRoute(s.cfg, grant) || grant.ExpiresAtMS > time.Now().Add(maxLease+maxClockSkew).UnixMilli() {
 		return false
 	}
 	// A lease cannot change profiles, host pins or operator keys on retry.

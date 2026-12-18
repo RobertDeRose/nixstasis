@@ -52,7 +52,7 @@ interface Reply<T> {
 	success?: boolean;
 	errors?: unknown[];
 	result: T;
-	result_info?: { total_pages?: number; total_count?: number };
+	result_info?: { total_pages?: number; count?: number };
 }
 type Options = { method?: "GET" | "POST" | "DELETE"; body?: unknown; missingOK?: boolean };
 
@@ -207,7 +207,8 @@ function broker(env: Config, lease: BrokerLease) {
 				return resource === tunnel && value.deleted_at ? null : value;
 			}
 		}
-		// Access rejects the two-result page size. Still require a single exact match.
+		// Access requires at least five per page. Only count describes the
+		// filtered page. total_count may include unrelated account resources.
 		const query = new URLSearchParams({ ...filter, per_page: "5" });
 		const { result, result_info: info } = await api<ProviderObject[]>(
 			`${path}?${query.toString()}`,
@@ -216,7 +217,7 @@ function broker(env: Config, lease: BrokerLease) {
 			Array.isArray(result) &&
 				result.length <= 1 &&
 				(info?.total_pages ?? 0) <= 1 &&
-				(info?.total_count ?? 0) <= result.length,
+				(info?.count === undefined || info.count === result.length),
 			`Ambiguous Cloudflare ${key}`,
 		);
 		if (!result.length) return null;

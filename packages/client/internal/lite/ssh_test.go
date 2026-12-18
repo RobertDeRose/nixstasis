@@ -132,7 +132,9 @@ func TestSSHRejectsInvalidGrants(t *testing.T) {
 		},
 		"web on ssh hostname": func(g *transport.LiteGrant) { g.Profile.Name = "web"; g.SSHAuthorize = transport.LiteSSHAuthorize{} },
 		"expired":             func(g *transport.LiteGrant) { g.ExpiresAtMS = time.Now().UnixMilli() },
-		"too long":            func(g *transport.LiteGrant) { g.ExpiresAtMS = time.Now().Add(maxLease + time.Minute).UnixMilli() },
+		"too long": func(g *transport.LiteGrant) {
+			g.ExpiresAtMS = time.Now().Add(maxLease + maxClockSkew + time.Second).UnixMilli()
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := sshSession()

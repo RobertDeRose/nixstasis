@@ -33,6 +33,7 @@ it("reserves a single lease and shows the URL only to its owner after the matchi
 		await call(beat, present, runtime)
 	).json<{ data: { remote_access_lease_id: string; cloudflare: { tunnel_secret: string } } }>();
 	const lease = data.remote_access_lease_id;
+	expect(await results.find((r) => r.ok)?.json()).toEqual({ data: { ok: true, lease } });
 	expect(data.cloudflare.tunnel_secret).toBe(vi.mocked(provision).mock.calls[0][2]);
 	expect(data).toMatchObject({
 		commands: [],

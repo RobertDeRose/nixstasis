@@ -75,10 +75,10 @@ export function validSnapshot(data) {
 
 /**
  * @param {any} data Untrusted JSON payload.
- * @return {data is {ok: true}} Whether the operation was acknowledged.
+ * @return {data is {ok: true, lease?:string}} Whether the operation was acknowledged.
  */
 export function isAck(data) {
-	return data?.ok === true;
+	return data?.ok === true && (data.lease === undefined || typeof data.lease === "string");
 }
 
 /**
@@ -168,11 +168,11 @@ export function fetchDevices(signal) {
  * @param {string} id Device ID.
  * @param {Action} action Operator action.
  * @param {Record<string,string>} input Action-specific fields.
- * @return {Promise<void>} Resolves when the Worker accepts the request.
+ * @return {Promise<{ok:true, lease?:string}>} Acknowledgement and new browser reservation, if any.
  * @throws {Error} When the Worker rejects the request.
  */
 export async function postAction(id, action, input) {
-	await request(
+	return request(
 		"/" + encodeURIComponent(id) + "/" + action,
 		{
 			method: "POST",

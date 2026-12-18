@@ -300,10 +300,12 @@ it("keeps the browser key and the terminal ticket bound to a live owner and pin"
 	expect((await devices(sshOperator))[0].ssh?.terminal).toBe(true);
 	expect((await call(path + "/terminal", {}, admin)).status).toBe(403);
 	expect((await call(path + "/ssh", { publicKey: ephemeral }, sshOperator)).status).toBe(409);
-	expect((await openTerminal()).status).toBe(200);
+	const opened = await openTerminal();
+	expect(opened.status).toBe(200);
 	const session = async (who = sshOperator) => (await devices(who))[0].session;
 	const id = (await session())?.id;
 	if (!id) throw Error("No terminal");
+	expect(await opened.json()).toEqual({ data: { ok: true, lease: id } });
 	const ticket = "/api/operator/devices/" + id + "/ticket";
 	expect((await call(ticket, {}, sshOperator)).status).toBe(403);
 	const resp = await call(beat, offer, runtime);

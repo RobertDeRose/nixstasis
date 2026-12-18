@@ -1,6 +1,8 @@
 /** @fileoverview List, visit and device detail rendering with stable controls across polls. */
 
 import { deviceListLimit } from "../src/constants.ts";
+import { checkAccessMenu } from "./access-menu.js";
+import { browserUrl, launchChoice } from "./launch.js";
 import { actionStatus } from "./actions.js";
 import { child, el, message, text } from "./dom.js";
 import {
@@ -49,23 +51,38 @@ function updateAccess(root, d, view) {
 	const compact = root !== detail;
 	const action = view.pending.get(accessLock(d.id));
 	const web = child(root, ".web");
-	const url = view.fresh && action !== "close" ? readyUrl(d, view.now) : undefined;
+	const url =
+		view.fresh && !action
+			? compact
+				? browserUrl(view.model, d, view.now)
+				: readyUrl(d, view.now)
+			: undefined;
 	const link = child(web, "a", HTMLAnchorElement);
 	const open = child(web, '[data-action="open"]', HTMLButtonElement);
 	const close = child(web, '[data-action="close"]', HTMLButtonElement);
 	const busy = !!action;
 	const ssh = accessKind(d, action) === "ssh";
 	const status = accessStatus(d, view.now, action, url, view.fresh);
-	open.hidden = !canOpen(d) || busy;
+	const choice = compact ? launchChoice(view.model, d) : canOpen(d) ? "open" : undefined;
+	open.hidden = !choice || busy;
+	open.disabled = !view.fresh;
+	if (choice === "choose") open.setAttribute("popovertarget", "access-options");
+	else open.removeAttribute("popovertarget");
+	text(
+		child(open, "span"),
+		choice === "choose" ? "Open device" : choice === "terminal" ? "SSH terminal" : "Open device UI",
+	);
+	text(link, ssh ? "SSH terminal ↗" : "Open web UI ↗");
 	link.hidden = !url;
 	if (url) link.href = url;
 	else link.removeAttribute("href");
-	close.hidden = !canClose(d.session) || (ssh && compact);
+	close.hidden = !canClose(d.session) || (ssh && compact && !url);
 	close.disabled = busy;
 	web.setAttribute("aria-busy", String(busy));
 	const connection = child(web, ".connection");
 	text(connection, ssh && compact ? "SSH · " + status : status);
-	connection.hidden = !status || (compact && (!!url || (open.hidden && !d.session && !busy)));
+	const showProgress = !!d.session || busy || (d.failed && !!choice);
+	connection.hidden = !status || (compact && (!!url || !showProgress));
 	web.hidden = compact && open.hidden && link.hidden && connection.hidden && close.hidden;
 }
 
@@ -289,6 +306,7 @@ function clearLinks(root) {
 export function unavailable(reason) {
 	clearLinks(detail);
 	list.replaceChildren();
+	checkAccessMenu();
 	rows.clear();
 	detail.hidden = finder.hidden = el("confirmed").hidden = true;
 	for (const id of ["operator", "avatar", "scope"]) text(el(id), "");
@@ -318,6 +336,7 @@ export function render(view) {
 	}
 	if (selected) showDetail(selected, view);
 	else showList(view, mode, count);
+	checkAccessMenu();
 }
 
 /**

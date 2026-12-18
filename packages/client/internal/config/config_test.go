@@ -192,17 +192,18 @@ func TestLoadReadsLocalScriptArgumentAndFileCapabilities(t *testing.T) {
 	}
 }
 
-func TestMiniOptIn(t *testing.T) {
+func TestLiteOptIn(t *testing.T) {
 	cfg, err := GetDefaultConfig()
-	if err != nil || cfg.Mini.Enabled || cfg.Mini.SSHEnabled || cfg.Mini.IdentifyPath != "" || cfg.Mini.Label != "" || cfg.Mini.Host != "" {
-		t.Fatalf("Mini must default off: %v", err)
+	if err != nil || cfg.Lite.Enabled || cfg.Lite.SSHEnabled || len(cfg.Lite.Actions) != 0 || cfg.Lite.Label != "" || cfg.Lite.Host != "" {
+		t.Fatalf("Lite must default off: %v", err)
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	const settings = `mini:
+	const settings = `lite:
   enabled: true
   ssh_enabled: true
   actions:
     - {id: test, label: Run test, script: /opt/test.stary}
+    - {id: flash-leds, label: Flash LEDs, type: quick, script: /opt/flash.stary}
   label: Front panel
   host: box.local
   team_name: example
@@ -213,18 +214,17 @@ func TestMiniOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("NIXSTASIS_CONFIG_FILE", file)
-	t.Setenv("NIXSTASIS_MINI_CLOUDFLARED_PATH", "/opt/cloudflared")
-	t.Setenv("NIXSTASIS_MINI_IDENTIFY_PATH", "/opt/identify")
+	t.Setenv("NIXSTASIS_LITE_CLOUDFLARED_PATH", "/opt/cloudflared")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := MiniConfig{
-		Actions: []MiniAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary"}},
+	want := LiteConfig{
+		Actions: []LiteAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary"}, {ID: "flash-leds", Label: "Flash LEDs", Type: "quick", Script: "/opt/flash.stary"}},
 		Enabled: true, SSHEnabled: true, TeamName: "example", Zone: "example.test", Origin: "http://127.0.0.1:80",
-		CloudflaredPath: "/opt/cloudflared", IdentifyPath: "/opt/identify", Label: "Front panel", Host: "box.local",
+		CloudflaredPath: "/opt/cloudflared", Label: "Front panel", Host: "box.local",
 	}
-	if !reflect.DeepEqual(cfg.Mini, want) {
-		t.Errorf("Mini config = %+v", cfg.Mini)
+	if !reflect.DeepEqual(cfg.Lite, want) {
+		t.Errorf("Lite config = %+v", cfg.Lite)
 	}
 }

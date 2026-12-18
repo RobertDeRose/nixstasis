@@ -105,10 +105,10 @@ chown root:root /usr/libexec/nixstasis/ssh-authorized-keys \
   /etc/ssh/sshd_config.d/nixstasis-support.conf
 chmod 0755 /usr/libexec/nixstasis/ssh-authorized-keys
 chmod 0644 /etc/ssh/sshd_config.d/nixstasis-support.conf
-chown root:root /usr/libexec/nixstasis/mini-ssh-authorized-keys \
-  /etc/ssh/nixstasis-mini-sshd.conf
-chmod 0755 /usr/libexec/nixstasis/mini-ssh-authorized-keys
-chmod 0644 /etc/ssh/nixstasis-mini-sshd.conf
+chown root:root /usr/libexec/nixstasis/lite-ssh-authorized-keys \
+  /etc/ssh/nixstasis-lite-sshd.conf
+chmod 0755 /usr/libexec/nixstasis/lite-ssh-authorized-keys
+chmod 0644 /etc/ssh/nixstasis-lite-sshd.conf
 
 #######################################
 # Check the system SSH configuration and reload the active daemon.

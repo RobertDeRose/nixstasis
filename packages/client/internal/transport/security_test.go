@@ -160,10 +160,10 @@ func TestResponseErrorsOmitCredentials(t *testing.T) {
 	})
 	client.SetAPIKey("private-token")
 	_, pollErr := client.Poll(t.Context(), "device", telemetry.Payload{}, telemetry.ConnectionStatus{})
-	_, heartbeatErr := client.MiniHeartbeat(t.Context(), "device", MiniReport{})
+	_, heartbeatErr := client.LiteHeartbeat(t.Context(), "device", LiteReport{})
 	buttonErr := client.ButtonPressed(t.Context(), "device")
 	for name, err := range map[string]error{"poll": pollErr, "heartbeat": heartbeatErr, "button": buttonErr} {
-		if err == nil || errors.Is(err, ErrMiniUnavailable) || strings.Contains(err.Error(), "private-token") {
+		if err == nil || errors.Is(err, ErrLiteUnavailable) || strings.Contains(err.Error(), "private-token") {
 			t.Errorf("%s: expected a sanitized invalid response error, got %v", name, err)
 		}
 	}
@@ -190,11 +190,11 @@ func TestAPIRedirectsNeverForwardCredentials(t *testing.T) {
 				_, pollErr := client.Poll(context.Background(), "device", telemetry.Payload{}, telemetry.ConnectionStatus{})
 				resultsErr := client.SendCommandResults(context.Background(), "device", nil)
 				_, payloadErr := client.FetchCommandPayload(context.Background(), "device", "ref")
-				_, heartbeatErr := client.MiniHeartbeat(t.Context(), "device", MiniReport{})
+				_, heartbeatErr := client.LiteHeartbeat(t.Context(), "device", LiteReport{})
 				buttonErr := client.ButtonPressed(t.Context(), "device")
 				for name, err := range map[string]error{
 					"register": registerErr, "poll": pollErr, "results": resultsErr,
-					"payload": payloadErr, "MiniHeartbeat": heartbeatErr, "ButtonPressed": buttonErr,
+					"payload": payloadErr, "LiteHeartbeat": heartbeatErr, "ButtonPressed": buttonErr,
 				} {
 					if got, ok := errors.AsType[*HTTPStatusError](err); !ok || got.StatusCode != status {
 						t.Errorf("%s: expected redirect status %d, got %v", name, status, err)

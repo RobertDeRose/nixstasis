@@ -17,11 +17,11 @@ ROOT="$BUILD/root-dir"
 POSTINSTALL="$BUILD/debian/postinstall.sh"
 PREREMOVE="$BUILD/debian/preremove.sh"
 POLL_UNIT="$ROOT/lib/systemd/system/nixstasis-poll.service"
-MINI_UNIT="$ROOT/lib/systemd/system/nixstasis-mini-sshd.service"
+LITE_UNIT="$ROOT/lib/systemd/system/nixstasis-lite-sshd.service"
 HELPER="$ROOT/usr/libexec/nixstasis/ssh-authorized-keys"
-MINI_HELPER="$ROOT/usr/libexec/nixstasis/mini-ssh-authorized-keys"
+LITE_HELPER="$ROOT/usr/libexec/nixstasis/lite-ssh-authorized-keys"
 DROPIN="$ROOT/etc/ssh/sshd_config.d/nixstasis-support.conf"
-MINI_CONFIG="$ROOT/etc/ssh/nixstasis-mini-sshd.conf"
+LITE_CONFIG="$ROOT/etc/ssh/nixstasis-lite-sshd.conf"
 VERIFY="$BUILD/bin/verify_artifacts.sh"
 
 fail() {
@@ -43,7 +43,7 @@ require_mode() {
   [ "$mode" = "$2" ] || fail "$1 must be mode 0$2, got 0$mode"
 }
 
-for file in "$HELPER" "$MINI_HELPER" "$VERIFY"; do
+for file in "$HELPER" "$LITE_HELPER" "$VERIFY"; do
   require_mode "$file" 755
   sh -n "$file"
 done
@@ -51,7 +51,7 @@ for file in "$POSTINSTALL" "$PREREMOVE"; do
   require_mode "$file" 755
   bash -n "$file"
 done
-for file in "$DROPIN" "$MINI_CONFIG" "$POLL_UNIT" "$MINI_UNIT"; do
+for file in "$DROPIN" "$LITE_CONFIG" "$POLL_UNIT" "$LITE_UNIT"; do
   require_mode "$file" 644
 done
 
@@ -63,24 +63,24 @@ RuntimeDirectory=nixstasis
 RuntimeDirectoryMode=0750
 EOF
 
-require_lines "$MINI_UNIT" << 'EOF'
+require_lines "$LITE_UNIT" << 'EOF'
 Type=simple
 ExecStartPre=/usr/bin/install -d -o root -g root -m 0755 /run/sshd
-ExecStartPre=/usr/sbin/sshd -t -f /etc/ssh/nixstasis-mini-sshd.conf
-ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/nixstasis-mini-sshd.conf
+ExecStartPre=/usr/sbin/sshd -t -f /etc/ssh/nixstasis-lite-sshd.conf
+ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/nixstasis-lite-sshd.conf
 Restart=on-failure
 WantedBy=multi-user.target
 EOF
 
-require_lines "$MINI_CONFIG" << 'EOF'
+require_lines "$LITE_CONFIG" << 'EOF'
 ListenAddress 127.0.0.1:2222
-PidFile /run/nixstasis-mini-sshd.pid
+PidFile /run/nixstasis-lite-sshd.pid
 HostKey /etc/ssh/ssh_host_ed25519_key
 AllowUsers nixstasis-support
 AuthenticationMethods publickey
 PubkeyAcceptedAlgorithms ssh-ed25519
 AuthorizedKeysFile none
-AuthorizedKeysCommand /usr/libexec/nixstasis/mini-ssh-authorized-keys %u %t %k
+AuthorizedKeysCommand /usr/libexec/nixstasis/lite-ssh-authorized-keys %u %t %k
 AuthorizedKeysCommandUser nixstasis-ssh-authority
 DisableForwarding yes
 EOF
@@ -106,7 +106,7 @@ $2" ] || fail "unexpected authorization command or socket from $1: $invocation"
 }
 
 check_helper "$HELPER" default
-check_helper "$MINI_HELPER" /run/nixstasis/mini-ssh-authority.sock
+check_helper "$LITE_HELPER" /run/nixstasis/lite-ssh-authority.sock
 
 # Exercise both package managers without ever calling the host's systemctl.
 stub=$(mktemp -d "${TMPDIR:-/tmp}/nixstasis-preremove.XXXXXX")
@@ -142,12 +142,12 @@ EOF
 }
 
 mkdir -p "$stub/offline" "$stub/live/run/systemd/system" "$stub/live/lib/systemd/system"
-touch "$stub/live/lib/systemd/system/nixstasis-mini-sshd.service"
+touch "$stub/live/lib/systemd/system/nixstasis-lite-sshd.service"
 for action in remove 0; do
   calls=$(run_removal "$stub/live" "$action" 0)
   [ "$calls" = "disable --now nixstasis-registration.service
 disable --now nixstasis-poll.path
-disable --now nixstasis-mini-sshd.service
+disable --now nixstasis-lite-sshd.service
 is-active --quiet nixstasis-poll.service
 stop nixstasis-poll.service" ] || fail "unexpected live removal ($action): $calls"
 

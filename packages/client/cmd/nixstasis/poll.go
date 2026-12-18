@@ -21,7 +21,7 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/inventory"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/mini"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/lite"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/sshauth"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
@@ -45,7 +45,7 @@ func init() {
 }
 
 // enrolledClient binds the stored runtime credential to the API client used by
-// polling and the local Mini button handler.
+// polling and the local Lite button handler.
 func enrolledClient(cfg *config.Config, store *identity.Store) (*transport.Client, identity.Credentials, error) {
 	credentials, err := store.Load()
 	if err != nil {
@@ -81,8 +81,8 @@ func runPoll(cfg *config.Config) error {
 	}
 	uuid := credentials.UUID
 	slog.Info("Device identity loaded", "uuid", uuid)
-	if cfg.Mini.Enabled {
-		return mini.Run(ctx, cfg.Mini, pollInterval(cfg), client, uuid, localRuntime(cfg))
+	if cfg.Lite.Enabled {
+		return lite.Run(ctx, cfg.Lite, pollInterval(cfg), client, uuid, localRuntime(cfg))
 	}
 
 	// 2. Resolve the identity MAC once so heartbeats keep reporting the registered MAC.

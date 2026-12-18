@@ -48,17 +48,17 @@ for root in . packages/client packages/server; do
 done
 '''
 
-[tasks."mini:install"]
-description = "Install the Mini Worker dependencies from the npm lockfile"
-dir = "packages/mini"
+[tasks."lite:install"]
+description = "Install the Lite Worker dependencies from the npm lockfile"
+dir = "packages/lite"
 sources = ["package-lock.json", "package.json"]
 outputs = ["node_modules/.package-lock.json"]
 run = "npm ci --no-fund --no-audit"
 
-[tasks."mini:check"]
-description = "Validate the Mini Worker and dashboard locally"
-depends = ["mini:install"]
-dir = "packages/mini"
+[tasks."lite:check"]
+description = "Validate the Lite Worker and dashboard locally"
+depends = ["lite:install"]
+dir = "packages/lite"
 run = "npm run check && npm test && npm run build"
 
 [tasks."docs:install"]

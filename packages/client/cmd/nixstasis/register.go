@@ -39,14 +39,14 @@ func runRegister(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return runRegisterWithClient(client, cfg.Mini.Enabled, func(saved string) (string, error) {
+	return runRegisterWithClient(client, cfg.Lite.Enabled, func(saved string) (string, error) {
 		return identity.ResolveMAC(context.Background(), cfg.Identity.Interface, saved, cfg.API.URL)
 	})
 }
 
 // runRegisterWithClient registers with the MAC from resolveMAC, which receives
 // the MAC saved by an interrupted enrollment or an existing runtime identity.
-func runRegisterWithClient(client *transport.Client, miniMode bool, resolveMAC func(saved string) (string, error)) error {
+func runRegisterWithClient(client *transport.Client, liteMode bool, resolveMAC func(saved string) (string, error)) error {
 	slog.Info("Starting registration process")
 
 	// 1. Load any proof from an interrupted enrollment or an existing runtime
@@ -55,7 +55,7 @@ func runRegisterWithClient(client *transport.Client, miniMode bool, resolveMAC f
 	registrationPath := config.RegistrationPath()
 	identityStore := identity.NewStore(identityPath)
 	registrationStore := identity.NewStore(registrationPath)
-	enrollment, err := prepareRegistration(identityStore, registrationStore, miniMode, resolveMAC)
+	enrollment, err := prepareRegistration(identityStore, registrationStore, liteMode, resolveMAC)
 	if err != nil {
 		return err
 	}
@@ -115,9 +115,9 @@ func runRegisterWithClient(client *transport.Client, miniMode bool, resolveMAC f
 	// 5. Save runtime credentials and discard the one-time enrollment proof.
 	runtimeCredentials := identity.Credentials{UUID: credentials.UUID, Token: credentials.Token, MACAddress: mac}
 	if err := identityStore.Save(runtimeCredentials); err != nil {
-		if miniMode {
+		if liteMode {
 			// The durable pair from prepareRegistration remains valid after approval.
-			return fmt.Errorf("failed to save credentials: %w (Mini enrollment preserved for retry)", err)
+			return fmt.Errorf("failed to save credentials: %w (Lite enrollment preserved for retry)", err)
 		}
 		// The full server has already consumed the enrollment proof. Preserve the
 		// runtime token in the retry store so a later run can exchange it for a
@@ -180,7 +180,7 @@ func loadEnrollment(identityStore, registrationStore *identity.Store) (identity.
 
 // prepareRegistration resolves the identity MAC and persists the proof and proposed
 // runtime token before registration can send a request.
-func prepareRegistration(identityStore, registrationStore *identity.Store, miniMode bool, resolveMAC func(saved string) (string, error)) (identity.Enrollment, error) {
+func prepareRegistration(identityStore, registrationStore *identity.Store, liteMode bool, resolveMAC func(saved string) (string, error)) (identity.Enrollment, error) {
 	enrollment, err := loadEnrollment(identityStore, registrationStore)
 	if err != nil {
 		return identity.Enrollment{}, err
@@ -189,8 +189,8 @@ func prepareRegistration(identityStore, registrationStore *identity.Store, miniM
 	if err != nil {
 		return identity.Enrollment{}, fmt.Errorf("failed to detect MAC address: %w", err)
 	}
-	if miniMode {
-		if err := prepareMiniProposal(&enrollment, mac); err != nil {
+	if liteMode {
+		if err := prepareLiteProposal(&enrollment, mac); err != nil {
 			return identity.Enrollment{}, err
 		}
 	}
@@ -209,11 +209,11 @@ func prepareRegistration(identityStore, registrationStore *identity.Store, miniM
 	return enrollment, nil
 }
 
-// prepareMiniProposal binds retries to the original MAC and keeps the approved
+// prepareLiteProposal binds retries to the original MAC and keeps the approved
 // runtime token as the proposal. Only a fresh proof may accompany it on re-registration.
-func prepareMiniProposal(enrollment *identity.Enrollment, mac string) error {
+func prepareLiteProposal(enrollment *identity.Enrollment, mac string) error {
 	if enrollment.Token != "" && (mac == "" || !strings.EqualFold(mac, enrollment.MACAddress)) {
-		return errors.New("use the original device MAC address to retry Mini enrollment")
+		return errors.New("use the original device MAC address to retry Lite enrollment")
 	}
 	if enrollment.UUID != "" && enrollment.ReplacementToken == "" {
 		enrollment.ReplacementToken = enrollment.Token

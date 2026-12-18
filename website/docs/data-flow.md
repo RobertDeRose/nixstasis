@@ -2,7 +2,7 @@
 
 How data moves between devices, the server, and operators for each of the main jobs Nixstasis does. Each section
 pairs a sequence diagram with the steps in plain language. The Phoenix sequences describe Full.
-See [Mini](#mini) for the Worker deployment.
+See [Lite](#lite) for the Worker deployment.
 
 ## Device Registration
 
@@ -331,7 +331,7 @@ What can go wrong:
 - `422 seed_failed`: the seed script failed.
 - `410 log_unavailable`: the log is missing or has been pruned.
 
-## Mini
+## Lite
 
 ```mermaid
 sequenceDiagram
@@ -367,8 +367,8 @@ sequenceDiagram
 ```
 
 1. An administrator verifies the MAC and pairing code. The client retries with its saved secrets and
-   begins [Mini heartbeats](reference/mini.md#heartbeat) after approval.
+   begins [Lite heartbeats](reference/lite.md#heartbeat) after approval.
 2. The Worker checks the technician's scope and permissions. SSH also requires a pinned device key and
    a temporary public key. Only the owner receives connection details after the device confirms readiness.
 3. Closing the lease prevents further grants. The next heartbeat without a grant stops the connector.
-   Local deadlines protect a disconnected device. The Worker retries incomplete [cleanup](operations/mini.md#recovery-and-cleanup).
+   Local deadlines protect a disconnected device. The Worker retries incomplete [cleanup](operations/lite.md#recovery-and-cleanup).

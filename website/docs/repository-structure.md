@@ -1,6 +1,6 @@
 # Project Structure
 
-Full deploys the Phoenix server and gateway. [Mini](modules/mini.md) deploys a Worker and dashboard.
+Full deploys the Phoenix server and gateway. [Lite](modules/lite.md) deploys a Worker and dashboard.
 Both use the same Go client.
 
 ## Root
@@ -9,7 +9,7 @@ Both use the same Go client.
 |---------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------|
 | `packages/server`                                 | The server, written in Elixir with Phoenix.                                                                                  |
 | `packages/client`                                 | The client that runs on each device, written in Go.                                                                          |
-| `packages/mini`                                   | The optional Cloudflare Worker, D1 schema, technician dashboard and SSH helper.                                              |
+| `packages/lite`                                   | The optional Cloudflare Worker, D1 schema, technician dashboard and SSH helper.                                              |
 | `packages/caddy`                                  | The Caddy image with the AuthCrunch plugin.                                                                                  |
 | `packages/frp`                                    | The FRPS image, the pinned FRP download script, and the FRPS config renderer.                                                |
 | `packages/shared/e2e_log_viewer`                  | The E2E log viewer shared by the static report export and LiveDashboard.                                                     |
@@ -40,20 +40,21 @@ Both use the same Go client.
 | Path                      | Contents                                                                                                                                            |
 |---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
 | `cmd/nixstasis/`          | The Cobra command tree.                                                                                                                             |
-| `internal/`               | `config`, `identity`, `transport`, `mini`, `telemetry`, `inventory`, `script`, `commands`, `commandpolicy`, `sshauth`, `frp`, `logging`, and `e2e`. |
+| `internal/`               | `config`, `identity`, `transport`, `lite`, `telemetry`, `inventory`, `script`, `commands`, `commandpolicy`, `sshauth`, `frp`, `logging`, and `e2e`. |
 | `scripts/e2e/`            | The E2E entrypoints, journeys, and scaffolding.                                                                                                     |
 | `scripts/mock_api/`       | A mock server API for client tests.                                                                                                                 |
 | `build/`                  | Packaging: the installed file tree with systemd units and templates, plus packaging scripts.                                                        |
 | `Dockerfile`, `mise.toml` | The device simulator image, and the Go toolchain and client tasks.                                                                                  |
 
-## Mini (`packages/mini`)
+## Lite (`packages/lite`)
 
 | Path                                     | Contents                                                                       |
 |------------------------------------------|--------------------------------------------------------------------------------|
 | `src/`                                   | Worker handlers, Cloudflare resource management and shared operator contracts. |
 | `dashboard.js`, `dashboard/`             | Browser entry point, requests, state, controls and views.                      |
 | `index.html`, `dashboard.css`, `public/` | Dashboard markup, styles and static response headers.                          |
-| `migrations/0001_mini.sql`               | Initial D1 tables, indexes and lease cancellation trigger.                     |
+| `migrations/`                            | D1 schema for enrollment, access, button events, action requests and audit.    |
+| `examples/`                              | Stary scripts for device-registered actions.                                   |
 | `bin/`                                   | Technician SSH helper.                                                         |
 | `test/`                                  | Worker and dashboard tests plus Node tests for the broker and SSH helper.      |
 | `cloudflare.config.ts`                   | Worker entry point, assets, bindings, preview settings and cleanup schedule.   |

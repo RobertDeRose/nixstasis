@@ -23,7 +23,7 @@ set -euo pipefail
 #   Zero on success or skipped removal, nonzero on systemctl failure.
 preremove() {
   local root=$1
-  # Preserve the operator's Mini SSH choice on upgrade.
+  # Preserve the operator's Lite SSH choice on upgrade.
   case $2 in
     remove | 0) ;;
     *) return 0 ;;
@@ -35,8 +35,8 @@ preremove() {
 
   systemctl "${action[@]}" nixstasis-registration.service
   systemctl "${action[@]}" nixstasis-poll.path
-  if [[ -f "$root/lib/systemd/system/nixstasis-mini-sshd.service" ]]; then
-    systemctl "${action[@]}" nixstasis-mini-sshd.service
+  if [[ -f "$root/lib/systemd/system/nixstasis-lite-sshd.service" ]]; then
+    systemctl "${action[@]}" nixstasis-lite-sshd.service
   fi
 
   if systemctl is-active --quiet nixstasis-poll.service; then

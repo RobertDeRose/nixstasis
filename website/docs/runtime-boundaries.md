@@ -3,7 +3,7 @@
 Where each part of Nixstasis runs, what it trusts, and how it is kept apart from the rest. How each component works
 inside is covered in the [Module Reference](modules/index.md).
 
-The Full deployment uses Phoenix and FRP. See [Mini](#mini) for the Worker and its dedicated connector.
+The Full deployment uses Phoenix and FRP. See [Lite](#lite) for the Worker and its dedicated connector.
 
 ## Processes
 
@@ -67,13 +67,13 @@ Devices call the server at the configured `api.url`, normally `https://nixstasis
 reaches Phoenix and FRPS on the internal Compose network, and FRPS reaches Phoenix's `/internal/frp` plugin endpoint the
 same way.
 
-## Mini
+## Lite
 
-[Nixstasis Mini](modules/mini.md) runs a Worker, a static dashboard and D1. The Worker verifies the Access
+[Nixstasis Lite](modules/lite.md) runs a Worker, a static dashboard and D1. The Worker verifies the Access
 assertion and operator scope. Enrolled devices authenticate directly with a runtime token. Only the Worker
 holds the Cloudflare management token. The device receives credentials for one tunnel.
 
-The same Linux client can advertise [registered Stary actions](operations/mini.md#register-local-actions).
+The same Linux client can advertise [registered Stary actions](operations/lite.md#register-local-actions).
 The operator selects a name. The client loads the code locally and applies its own runtime policy.
 Only the outcome crosses back to the Worker.
 
@@ -81,11 +81,11 @@ The Linux poller starts a locally installed `cloudflared` child. It passes ingre
 in sealed, anonymous memory files (`memfd`) through `/proc/self/fd/3` and `/proc/self/fd/4`, respectively.
 The connector checks the Access team and audience and routes the lease hostname to the configured loopback
 web service or the dedicated SSH listener. The poller probes readiness on loopback and stops the child on
-withdrawal, expiry or [loss of authorization](reference/mini.md#polling-and-leases).
+withdrawal, expiry or [loss of authorization](reference/lite.md#polling-and-leases).
 
-For opt-in SSH, `nixstasis-mini-sshd.service` uses the standalone `/etc/ssh/nixstasis-mini-sshd.conf` and
+For opt-in SSH, `nixstasis-lite-sshd.service` uses the standalone `/etc/ssh/nixstasis-lite-sshd.conf` and
 listens only on `127.0.0.1:2222`. It accepts Ed25519 keys for `nixstasis-support` through the root-owned
-`/usr/libexec/nixstasis/mini-ssh-authorized-keys` wrapper. The wrapper runs as `nixstasis-ssh-authority` and
+`/usr/libexec/nixstasis/lite-ssh-authorized-keys` wrapper. The wrapper runs as `nixstasis-ssh-authority` and
 queries the poller's in-memory authority through the dedicated
-[Mini socket](reference/contracts.md#ssh-authority-sockets). The technician keeps the temporary
+[Lite socket](reference/contracts.md#ssh-authority-sockets). The technician keeps the temporary
 private key locally. The agent removes its public key authorization when the connector stops.

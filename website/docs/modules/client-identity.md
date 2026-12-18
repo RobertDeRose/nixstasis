@@ -30,15 +30,15 @@ Works out who the device is, and keeps its registration secrets and runtime cred
   interface identifies it. An interface without a MAC, such as a VPN tunnel carrying the route to the server, can never
   identify the device; set `identity.interface` on those devices.
 - **Saved MAC.** `register` stores the MAC with the initial secrets and later with the approved credentials.
-  Retries reuse the saved MAC across route changes. A configured interface overrides it in Full. Mini refuses
+  Retries reuse the saved MAC across route changes. A configured interface overrides it in Full. Lite refuses
   registration if that interface yields a different MAC. `poll` fills in a missing MAC on a saved identity.
 - **Registration secrets.** Before the first request the client saves a random proof and a distinct proposed
   runtime token atomically. After approval it saves the UUID and runtime token together and removes the pending
-  state. An approved [Mini device](../reference/mini.md#registration) registering again generates a fresh
+  state. An approved [Lite device](../reference/lite.md#registration) registering again generates a fresh
   proof and proposes its existing runtime token.
 - **Recovery.** Registration state takes precedence over the identity file. A damaged enrollment stops
   registration. Retries reuse saved secrets to recover the same token after a lost response. If saving the
-  identity fails, Full records the new credentials for retry. Mini preserves the original enrollment pair.
+  identity fails, Full records the new credentials for retry. Lite preserves the original enrollment pair.
 - **File format:** identity files are JSON, holding the UUID and the runtime token that approved devices need for
   heartbeats, results, and payloads.
 - This package uses only the Go standard library; [Client Transport](client-transport.md) and the `register` and `poll`

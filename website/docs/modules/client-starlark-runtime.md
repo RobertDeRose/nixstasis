@@ -1,9 +1,9 @@
 # Client Starlark Runtime
 
 The client's Stary script engine. It parses, checks, installs, finds, and runs `.stary` scripts, and turns what they
-return into heartbeat telemetry in Full mode. In Mini mode, `internal/mini/actions.go` loads explicitly
+return into heartbeat telemetry in Full mode. In Lite mode, `internal/lite/actions.go` loads explicitly
 configured scripts and uses the same runtime and schema validator. The device reports only success or
-failure. See [Register local actions](../operations/mini.md#register-local-actions).
+failure. See [Register local actions](../operations/lite.md#register-local-actions).
 
 ## Owns
 

@@ -1,14 +1,14 @@
 # Client Transport
 
-For both Phoenix and the [Nixstasis Mini](mini.md) Worker, the client requires HTTPS with a narrow loopback
+For both Phoenix and the [Nixstasis Lite](lite.md) Worker, the client requires HTTPS with a narrow loopback
 exception, rejects redirects and limits response sizes.
 
 ## Owns
 
 - `packages/client/internal/transport/client.go` defines `Client`, shared registration and the Full heartbeat,
   command result and deferred payload contracts.
-- `packages/client/internal/transport/mini.go` defines Mini heartbeat reports, route grants, identification
-  actions, registered action choices and results, and the authenticated button request.
+- `packages/client/internal/transport/lite.go` defines Lite heartbeat reports, route grants,
+  registered action choices and results, and the authenticated button request.
 - The HTTP client built by `NewHTTPClient` from the `api` configuration.
 
 ## Entry points
@@ -17,7 +17,7 @@ exception, rejects redirects and limits response sizes.
 |------------------------------------------------------------|----------------------------------------------------------------------------------------------------|
 | `RegisterDeviceCredentials`                                | `POST /api/v1/devices/register`                                                                    |
 | `PollWithInventoryAndHostKey`, `PollWithInventory`, `Poll` | `POST /api/v1/devices/{id}/heartbeat`                                                              |
-| `MiniHeartbeat`                                            | `POST /api/v1/devices/{id}/heartbeat`                                                              |
+| `LiteHeartbeat`                                            | `POST /api/v1/devices/{id}/heartbeat`                                                              |
 | `ButtonPressed`                                            | `POST /api/v1/devices/{id}/button`                                                                 |
 | `SendCommandResults`                                       | `POST /api/v1/devices/{id}/command_results`                                                        |
 | `FetchCommandPayload`                                      | `GET /api/v1/devices/{id}/command_payloads/{ref}`; `ValidatePayloadRef` checks the reference first |
@@ -26,9 +26,9 @@ exception, rejects redirects and limits response sizes.
 `PollWithInventoryAndHostKey`, which sends command inventory and the device's SSH host key. Request and
 response shapes for Full are in the Device API under [OpenAPI Contracts](../reference/openapi/index.md).
 
-The [Mini device API](../reference/mini.md#device-api) keeps identification independent of tunnel grants.
+The [Lite device API](../reference/lite.md#device-api) keeps identification independent of tunnel grants.
 The client confirms an SSH key only after the lease, connector and local key lookup are ready. A retry
-cannot extend the lease or change authorized keys. See [polling and leases](../reference/mini.md#polling-and-leases)
+cannot extend the lease or change authorized keys. See [polling and leases](../reference/lite.md#polling-and-leases)
 for withdrawal rules. `ButtonPressed` sends one event per invocation without queuing or retrying.
 
 ## Boundaries

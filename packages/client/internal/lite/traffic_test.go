@@ -53,6 +53,7 @@ func TestTrafficRenewal(t *testing.T) {
 				}
 				g.ExpiresAtMS = time.Now().Add(maxLease).UnixMilli()
 				exchange(t, s, g)
+				expected := g.ExpiresAtMS
 				p := s.process
 				used := false
 				p.traffic = func(context.Context) bool { return used }
@@ -61,10 +62,11 @@ func TestTrafficRenewal(t *testing.T) {
 					time.Sleep(activeInterval)
 					used = elapsed == 55*time.Minute
 					if used {
-						g.ExpiresAtMS = time.Now().Add(maxLease).UnixMilli()
+						expected = time.Now().Add(maxLease).UnixMilli()
+						g.ExpiresAtMS = expected + maxClockSkew.Milliseconds()
 					}
 					report := exchange(t, s, g)
-					if !report.Status.Active || report.InUse != used || !s.running() || s.process != p || s.active.expires != g.ExpiresAtMS {
+					if !report.Status.Active || report.InUse != used || !s.running() || s.process != p || s.active.expires != expected {
 						t.Fatalf("wrong renewal at %v", elapsed)
 					}
 				}

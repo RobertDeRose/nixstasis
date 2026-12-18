@@ -101,7 +101,7 @@ func (b *terminalIdentity) listen(ctx context.Context, host string, a transport.
 func (b *terminalBridge) claim(ticket string, now time.Time) bool {
 	stamp, mac, ok := strings.Cut(ticket, ".")
 	issued, err := strconv.ParseInt(stamp, 10, 64)
-	if !ok || err != nil || len(stamp) != 13 || issued < now.Add(-45*time.Second).UnixMilli() || issued > now.Add(5*time.Second).UnixMilli() {
+	if !ok || err != nil || len(stamp) != 13 || issued < now.Add(-45*time.Second).UnixMilli() || issued > now.Add(maxClockSkew).UnixMilli() {
 		return false
 	}
 	hash := hmac.New(sha256.New, []byte(b.secret))

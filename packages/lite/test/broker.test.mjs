@@ -81,6 +81,12 @@ function fixture(t) {
 		}
 		if (mock.lose === `${method} ${path}`) throw new Error(secret);
 		if (method === "DELETE" && path === record) return Response.json({ result });
+		if (Array.isArray(result))
+			return Response.json({
+				success: true,
+				result,
+				result_info: { count: result.length, total_count: 24, total_pages: 1 },
+			});
 		return Response.json({ success: true, result });
 	});
 	return mock;
@@ -210,6 +216,12 @@ void test("refuses broad, bypassed, incomplete or misdirected Access configurati
 			if (call.path !== app) return;
 			const result = structuredClone(mock.state.get(app));
 			change(result);
+			if (Array.isArray(result))
+				return Response.json({
+					success: true,
+					result,
+					result_info: { count: result.length, total_count: 24, total_pages: 1 },
+				});
 			return Response.json({ success: true, result });
 		};
 		await assert.rejects(mock.run(), /Unexpected Cloudflare/);
@@ -333,6 +345,8 @@ void test("ambiguous discovery and collection errors never count as absence", as
 	const mock = fixture(t);
 	mock.intercept = () =>
 		Response.json({ success: true, result: [], result_info: { total_pages: 2 } });
+	await assert.rejects(mock.close(), /Ambiguous/);
+	mock.intercept = () => Response.json({ success: true, result: [], result_info: { count: 1 } });
 	await assert.rejects(mock.close(), /Ambiguous/);
 	mock.intercept = () => Response.json({ success: false }, { status: 404 });
 	await assert.rejects(mock.close(), /HTTP 404/);

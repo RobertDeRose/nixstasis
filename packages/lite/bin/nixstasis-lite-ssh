@@ -14,33 +14,13 @@ set -eu
 umask 077
 export LC_ALL=C
 
-#######################################
-# Report a connection error and exit.
-# Globals:
-#   None
-# Arguments:
-#   Error message
-# Outputs:
-#   Message to stderr
-# Returns:
-#   Exits with status 1.
-#######################################
+# Report a connection error on stderr and exit with status 1.
 fail() {
   printf '%s\n' "$1" >&2
   exit 1
 }
 
-#######################################
-# Remove the private directory, including any partial key files.
-# Globals:
-#   work
-# Arguments:
-#   None
-# Outputs:
-#   Errors to stderr
-# Returns:
-#   Status of rm
-#######################################
+# Remove partial keys and the per-launch OpenSSH profile on every exit.
 cleanup() {
   if [ -n "$profile" ]; then
     rm -f -- "$profile/config" "$profile/key" "$profile/known_hosts"

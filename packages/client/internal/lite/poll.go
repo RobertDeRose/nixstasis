@@ -85,7 +85,10 @@ func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client 
 		if err := sshauth.NewServer(liteSocket, store).Start(ipcCtx); err != nil {
 			slog.Warn("Lite SSH unavailable", "error", err)
 		} else {
-			s.browser.origin = client.DashboardOrigin()
+			// The term- prefix takes one more byte than web- or ssh-.
+			if len(cfg.Zone) <= 211 {
+				s.browser.origin = client.DashboardOrigin()
+			}
 			s.access = sshAccess{store: store, loadHostKey: daemonHostKey, checkAuthority: authorityReady}
 		}
 	}
@@ -237,7 +240,9 @@ func (s *session) apply(ctx context.Context, grant transport.LiteGrant, requeste
 // boundLease accepts an extension only on the same live connector that
 // reported use. Remember a shorter ceiling even if it already expired.
 func (s *session) boundLease(grant transport.LiteGrant, renew bool) lease {
-	next := lease{leaseID: grant.LeaseID, expires: grant.ExpiresAtMS, authorization: grant.SSHAuthorize}
+	// Accept a slightly fast Worker clock without increasing local authority.
+	expires := min(grant.ExpiresAtMS, time.Now().Add(maxLease).UnixMilli())
+	next := lease{leaseID: grant.LeaseID, expires: expires, authorization: grant.SSHAuthorize}
 	if grant.LeaseID != s.last.leaseID {
 		return next
 	}

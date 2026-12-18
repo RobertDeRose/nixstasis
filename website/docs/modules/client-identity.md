@@ -5,7 +5,7 @@ Works out who the device is, and keeps its registration secrets and runtime cred
 ## Owns
 
 - `packages/client/internal/identity/`: identity detection (`detect.go` and `interface.go`), the credential store
-  (`store.go`), and enrollment state (`enrollment.go`).
+  (`store.go`), enrollment state (`enrollment.go`) and local icon preparation (`icon.go`).
 - The runtime identity file at `config.IdentityPath()` and the temporary registration state at
   `config.RegistrationPath()`, both owner-only.
 
@@ -14,6 +14,7 @@ Works out who the device is, and keeps its registration secrets and runtime cred
 - `ResolveMAC` settles which MAC identifies the device. It uses `ResolveInterface` and `DetectServerInterface` to pick
   the network interface, and `GetPrimaryMAC` to read that interface's MAC.
 - `GetPrimaryIP` and `GenerateDeviceName` fill in the rest of the device's details.
+- `LoadIcon` checks a local PNG and removes metadata for the [Lite dashboard](../operations/lite.md#set-a-device-icon).
 - `NewToken` generates the registration proof and the proposed runtime token.
 - `Store` loads and saves credentials: `LoadEnrollment` and `SaveEnrollment` for registration state, `Load` and `Save`
   for the UUID and runtime token, and `Remove` to clear state.

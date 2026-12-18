@@ -11,6 +11,7 @@ import {
 } from "./common.ts";
 import { actionGrant, actionView, catalogJSON, type ActionRow } from "./actions.ts";
 import { credential, credentialHash } from "./auth.ts";
+import { reportWithIcon } from "./icons.ts";
 import { networkHint } from "./identify.ts";
 import { publicKey } from "./keys.ts";
 import { fingerprint } from "./ssh.ts";
@@ -114,30 +115,29 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 	// A ready report must identify the waiting lease and prove the capability.
 	// SSH also requires the exact operator key and the pinned host key.
 	// After cleanup clears a used offer, only an idle poll may publish its replacement.
-	const device = await env.DB.prepare(`UPDATE devices SET last_seen=?1,web=?2,ssh_host=?3,
+	const report = env.DB.prepare(`UPDATE devices SET last_seen=?1,web=?2,ssh_host=?3,
     active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
       AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
     fault=?6,label=?7,host=?8,network=?9,action_catalog=?12,
     terminal_key=CASE WHEN ?14 IS NULL OR terminal_key IS NOT NULL THEN ?13 END
-    WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope,active_id`)
-		.bind(
-			Date.now(),
-			Number(web),
-			sshHost,
-			active,
-			publicKey(data.ssh_authorized_key),
-			connection?.error ? 1 : 0,
+    WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope,active_id`).bind(
+		Date.now(),
+		Number(web),
+		sshHost,
+		active,
+		publicKey(data.ssh_authorized_key),
+		connection?.error ? 1 : 0,
 
-			label,
-			host,
-			await networkHint(req, env),
-			id,
-			token,
-			catalog,
-			terminal === sshHost ? null : terminal,
-			typeof lease === "string" && lease ? lease : null,
-		)
-		.first<{ scope: string; active_id: string | null }>();
+		label,
+		host,
+		await networkHint(req, env),
+		id,
+		token,
+		catalog,
+		terminal === sshHost ? null : terminal,
+		typeof lease === "string" && lease ? lease : null,
+	);
+	const device = await reportWithIcon(env.DB, report, id, data.icon_png);
 	check(device, 403, "Device is not approved");
 	const used = connection?.in_use === true ? device.active_id : null;
 	const grant = await grantFor(env, id, device.scope, ctx, used);
@@ -238,6 +238,7 @@ export async function rename(
 
 type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash"> & {
 	pressed_at: number | null;
+	icon_digest: string | null;
 } & LeaseViewRow &
 	ActionRow;
 
@@ -253,11 +254,12 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 
 	const { results } =
 		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
-    d.action_catalog,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
+    d.action_catalog,i.digest AS icon_digest,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
     l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,l.native,
     json_extract(l.resources,'$.access_path') AS access_path
     FROM devices d LEFT JOIN leases l ON l.device_id=d.id
+    LEFT JOIN device_icons i ON i.device_id=d.id
     LEFT JOIN action_runs r ON r.device_id=d.id AND r.scope=d.scope
     WHERE (d.status='pending' AND ?=1) OR (d.status='approved' AND d.scope=?)
     ORDER BY pressed_at DESC,(l.id IS NOT NULL) DESC, (d.last_seen>=?) DESC,
@@ -287,6 +289,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 					name: d.name,
 					label: d.label,
 					displayName: d.display_name,
+					iconHash: d.icon_digest,
 					host: d.host,
 					pressedAt: d.pressed_at,
 					sharedIp: !!net && net === d.network,

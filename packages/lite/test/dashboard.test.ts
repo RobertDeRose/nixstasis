@@ -56,6 +56,7 @@ const device: Device = {
 	name: "unit",
 	label: "AP-0427",
 	displayName: null,
+	iconHash: null,
 	mac: "AA:BB:CC:DD:EE:FF",
 	host: "unit.local",
 	online: true,
@@ -95,6 +96,13 @@ const ssh: Session = {
 };
 
 describe("identification", () => {
+	it("accepts only a digest as a device icon reference", () => {
+		const check = (iconHash: string) =>
+			validSnapshot({ ...operator, devices: [{ ...device, iconHash }] });
+		expect(check("a".repeat(64))).toBe(true);
+		expect(check("https://images.example.com/icon.png")).toBe(false);
+		expect(check("../other")).toBe(false);
+	});
 	it("prefers the shared display name while keeping reported identifiers searchable", () => {
 		const renamed = { ...device, displayName: "Front entrance" };
 		expect(name(renamed)).toBe("Front entrance");

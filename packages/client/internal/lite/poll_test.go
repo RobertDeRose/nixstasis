@@ -230,6 +230,27 @@ func (f fakeHeartbeat) LiteHeartbeat(_ context.Context, _ string, r transport.Li
 	return f(r)
 }
 
+func TestIconUntilAcknowledged(t *testing.T) {
+	s := session{icon: []byte("icon")}
+	count := 0
+	send := fakeHeartbeat(func(r transport.LiteReport) (transport.LiteResponse, error) {
+		count++
+		if count <= 2 && string(r.IconPNG) != "icon" || count > 2 && r.IconPNG != nil {
+			t.Errorf("wrong icon on request %d", count)
+		}
+		if count == 1 {
+			return transport.LiteResponse{}, transport.ErrLiteUnavailable
+		}
+		return transport.LiteResponse{}, nil
+	})
+	for range 3 {
+		s.heartbeat(t.Context(), send, "device")
+	}
+	if count != 3 {
+		t.Fatal("missing heartbeat")
+	}
+}
+
 func TestLiteIdleDelay(t *testing.T) {
 	var s session
 	for input, want := range map[time.Duration]time.Duration{

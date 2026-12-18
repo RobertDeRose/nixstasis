@@ -125,6 +125,7 @@ export type Device = {
 	mac: string;
 	label: string | null;
 	displayName: string | null;
+	iconHash: string | null;
 	host: string | null;
 	lastSeen: number;
 	pressedAt: number | null;

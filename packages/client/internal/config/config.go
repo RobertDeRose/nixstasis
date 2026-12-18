@@ -42,6 +42,8 @@ type APIConfig struct {
 
 // IdentityConfig holds configuration for device identity detection.
 type IdentityConfig struct {
+	// IconPath optionally supplies a local 128 by 128 PNG for the device dashboard.
+	IconPath string `mapstructure:"icon_path"`
 	// Interface names the network interface whose MAC identifies the device.
 	// Empty detects the interface that routes to api.url, retrying with backoff.
 	Interface string `mapstructure:"interface"`
@@ -141,6 +143,7 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("api.url", "https://localhost:4000")
 	v.SetDefault("api.allow_loopback_http", false)
 	v.SetDefault("identity.interface", "")
+	v.SetDefault("identity.icon_path", "")
 	v.SetDefault("poll.interval", 10*time.Second)
 	v.SetDefault("lite.enabled", false)
 	v.SetDefault("lite.ssh_enabled", false)

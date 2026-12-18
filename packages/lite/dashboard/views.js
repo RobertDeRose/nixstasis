@@ -96,6 +96,15 @@ function updateAccess(root, d, view) {
 function updateUnit(root, d, view, page) {
 	const { model, found, pending, now } = view;
 	root.dataset.id = d.id;
+	const image = child(root, ".lamp img", HTMLImageElement);
+	const path = d.iconHash
+		? "/api/operator/devices/" + encodeURIComponent(d.id) + "/icon/" + d.iconHash
+		: null;
+	if (image.getAttribute("src") !== path) {
+		image.classList.remove("loaded");
+		if (path) image.src = path;
+		else image.removeAttribute("src");
+	}
 	const fresh = pressed(d, now);
 	root.classList.toggle("pressed", fresh);
 	root.classList.toggle("online", usable(d));
@@ -133,6 +142,10 @@ function setupUnit(root) {
 	child(root, ".illustration, .identity").prepend(
 		el("lamp", HTMLTemplateElement).content.cloneNode(true),
 	);
+	const image = child(root, ".lamp img", HTMLImageElement);
+	image.onload = () =>
+		image.classList.toggle("loaded", image.naturalWidth === 128 && image.naturalHeight === 128);
+	image.onerror = () => image.classList.remove("loaded");
 	child(root, ".actions").append(el("controls", HTMLTemplateElement).content.cloneNode(true));
 	const web = el("web-controls", HTMLTemplateElement).content.cloneNode(true);
 	if (root === detail) child(root, ".access").append(web);

@@ -82,7 +82,12 @@ func runPoll(cfg *config.Config) error {
 	uuid := credentials.UUID
 	slog.Info("Device identity loaded", "uuid", uuid)
 	if cfg.Lite.Enabled {
-		return lite.Run(ctx, cfg.Lite, pollInterval(cfg), client, uuid, localRuntime(cfg))
+		icon, err := identity.LoadIcon(cfg.Identity.IconPath)
+		if err != nil {
+			slog.Warn("Using the default device icon", "error", err)
+			icon = []byte{}
+		}
+		return lite.Run(ctx, cfg.Lite, pollInterval(cfg), client, uuid, localRuntime(cfg), icon)
 	}
 
 	// 2. Resolve the identity MAC once so heartbeats keep reporting the registered MAC.

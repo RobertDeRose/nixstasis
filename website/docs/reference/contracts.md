@@ -8,7 +8,7 @@ find each one. The command and authorization contracts that span several compone
 | Contract                                                  | Page                                                     |
 |-----------------------------------------------------------|----------------------------------------------------------|
 | Full request and response schemas                         | [OpenAPI Contracts](openapi/index.md)                    |
-| Mini heartbeat, grants and button events                  | [Mini reference](mini.md#device-api)                     |
+| Lite heartbeat, grants and button events                  | [Lite reference](lite.md#device-api)                     |
 | HTTP protocol behavior, rate limits, errors, and examples | [Client-Server Interface](../client-server-interface.md) |
 | Device, heartbeat, command, and E2E sequences             | [Data Flow](../data-flow.md)                             |
 | Trust boundaries                                          | [Runtime Boundaries](../runtime-boundaries.md)           |
@@ -141,8 +141,8 @@ running a root-owned `AuthorizedKeysCommand` wrapper as the locked `nixstasis-ss
 - The `nixstasis ssh-authorized-keys` helper reads `NIXSTASIS_SSH_AUTHORITY_SOCKET` from its local environment.
   An unset or blank value selects the Full socket, `/run/nixstasis/ssh-authority.sock`.
   The Full poller warns and ignores a different `runtime.ssh_authority_socket` setting.
-- The dedicated [Mini daemon](../runtime-boundaries.md#mini) invokes `mini-ssh-authorized-keys`, which sets
-  `NIXSTASIS_SSH_AUTHORITY_SOCKET=/run/nixstasis/mini-ssh-authority.sock` before starting the same helper.
+- The dedicated [Lite daemon](../runtime-boundaries.md#lite) invokes `lite-ssh-authorized-keys`, which sets
+  `NIXSTASIS_SSH_AUTHORITY_SOCKET=/run/nixstasis/lite-ssh-authority.sock` before starting the same helper.
 
 The helper accepts only the username, key type and key blob from OpenSSH. It reads no general client configuration.
 A failed lookup or a mismatched key yields no authorized key.

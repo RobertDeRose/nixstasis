@@ -280,9 +280,9 @@ func TestPrepareRegistrationReusesRuntimeIdentityMAC(t *testing.T) {
 	}
 }
 
-// TestMiniRegistrationRetryAfterSaveFailure checks the persisted pair across
+// TestLiteRegistrationRetryAfterSaveFailure checks the persisted pair across
 // an interrupted identity write, a restart and explicit re-registration.
-func TestMiniRegistrationRetryAfterSaveFailure(t *testing.T) {
+func TestLiteRegistrationRetryAfterSaveFailure(t *testing.T) {
 	const uuid = "550e8400-e29b-41d4-a716-446655440000"
 	dir := t.TempDir()
 	path := filepath.Join(dir, "id")
@@ -305,7 +305,7 @@ func TestMiniRegistrationRetryAfterSaveFailure(t *testing.T) {
 			t.Error(err)
 		}
 		if body["registration_token"] != pair.Token || body["replacement_token"] != pair.ReplacementToken {
-			t.Error("Mini changed the approved pair")
+			t.Error("Lite changed the approved pair")
 		}
 		w.WriteHeader(http.StatusCreated)
 		if err := json.MarshalWrite(w, map[string]any{"data": map[string]string{"id": uuid, "api_token": pair.ReplacementToken}}); err != nil {
@@ -332,17 +332,17 @@ func TestMiniRegistrationRetryAfterSaveFailure(t *testing.T) {
 	}
 	got, err := runtimeStore.Load()
 	if err != nil || got.UUID != uuid || got.Token != pair.ReplacementToken || got.MACAddress != firstMAC {
-		t.Fatal("failed to recover the committed Mini identity")
+		t.Fatal("failed to recover the committed Lite identity")
 	}
 	repeat, err := prepareRegistration(runtimeStore, recoveryStore, true, detectMAC(otherMAC))
 	if err != nil || repeat.Token == got.Token || repeat.ReplacementToken != got.Token {
-		t.Fatal("Mini attempted to rotate the approved credential")
+		t.Fatal("Lite attempted to rotate the approved credential")
 	}
 }
 
-// TestMiniRegistrationRejectsChangedMAC prevents saved Mini credentials
+// TestLiteRegistrationRejectsChangedMAC prevents saved Lite credentials
 // from being presented on a different configured interface.
-func TestMiniRegistrationRejectsChangedMAC(t *testing.T) {
+func TestLiteRegistrationRejectsChangedMAC(t *testing.T) {
 	for _, pending := range []bool{false, true} {
 		dir := t.TempDir()
 		runtimeStore := identity.NewStore(filepath.Join(dir, "id"))
@@ -356,7 +356,7 @@ func TestMiniRegistrationRejectsChangedMAC(t *testing.T) {
 		}
 		_, err := prepareRegistration(runtimeStore, retryStore, true, func(string) (string, error) { return otherMAC, nil })
 		if err == nil {
-			t.Fatal("reused saved Mini credentials for a different MAC")
+			t.Fatal("reused saved Lite credentials for a different MAC")
 		}
 	}
 }

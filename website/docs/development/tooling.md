@@ -41,7 +41,7 @@ files and may fix them while safely stashing unrelated unstaged work.
 - **Client:** from `packages/client`, run `mise run test` for the race-detected suite with coverage, or
   `mise x -- go test ./...` for a quick run. `TestRealSSHDIntegration` needs a root-owned helper path, so CI runs with
   `-tags no_sshd_integration`. `mise run test:packaging` checks the native packaging contracts and needs Linux.
-- For [Mini](../modules/mini.md), run `mise run mini:check` from the root. It installs locked dependencies,
+- For [Lite](../modules/lite.md), run `mise run lite:check` from the root. It installs locked dependencies,
   checks the code, runs local tests and builds the Worker and dashboard. The tests use local D1 and simulated
   Cloudflare API responses. Run the Go client suite separately for the device agent.
 - **SSH integration:** `test/nixstasis/devices/ssh_client_integration_test.exs` runs the real OpenSSH client against a

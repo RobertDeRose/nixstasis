@@ -88,7 +88,7 @@ const sidebars: SidebarsConfig = {
             doc('modules/client-starlark-runtime', 'Client Starlark Runtime'),
             doc('modules/client-command-handler', 'Client Command Handler'),
             doc('modules/client-frp-manager', 'Client FRP Manager'),
-            doc('modules/mini', 'Nixstasis Mini'),
+            doc('modules/lite', 'Nixstasis Lite'),
             doc('modules/gateway-caddy', 'Gateway Caddy'),
             doc('modules/gateway-frp', 'Gateway FRP'),
           ],
@@ -99,7 +99,7 @@ const sidebars: SidebarsConfig = {
     ),
     category('Operations', [
       doc('operations/deployment', 'Deployment'),
-      doc('operations/mini', 'Operate Nixstasis Mini'),
+      doc('operations/lite', 'Operate Nixstasis Lite'),
       doc('operations/client-installation', 'Client Installation'),
       doc('operations/backup-restore', 'Backup And Restore'),
       doc('operations/secret-rotation', 'Secret Rotation'),
@@ -137,7 +137,7 @@ const sidebars: SidebarsConfig = {
         category(
           'API & Runtime Contracts',
           [
-            doc('reference/mini', 'Mini Reference'),
+            doc('reference/lite', 'Lite Reference'),
             category(
               'OpenAPI Contracts',
               [

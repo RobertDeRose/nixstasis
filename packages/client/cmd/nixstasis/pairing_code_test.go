@@ -25,9 +25,9 @@ func TestPairingCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := cmd.RunE(&cmd, nil); err == nil || out.Len() != 0 {
-		t.Fatal("pairing code available outside Mini mode")
+		t.Fatal("pairing code available outside Lite mode")
 	}
-	cfg.Mini.Enabled = true
+	cfg.Lite.Enabled = true
 	if err := cmd.RunE(&cmd, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ Nixstasis lets operators manage Linux devices and reach them through outbound tu
 supports two deployments.
 
 - **Full** uses a Phoenix server for fleet management and a Caddy and FRPS gateway for sign-in and tunnels.
-- **[Mini](operations/mini.md)** uses a Cloudflare Worker, D1 and Access for field identification and
+- **[Lite](operations/lite.md)** uses a Cloudflare Worker, D1 and Access for field identification and
   temporary access to a device's web UI or native SSH service.
 
 ## Who it is for
@@ -36,7 +36,7 @@ Both deployments register devices and require approval. Full collects telemetry 
 raises alerts, groups devices, builds reports and delivers operator commands and policies. Operators
 can open SSH terminals in the browser.
 
-Mini technicians can locate devices by label, button press or light and request a temporary connection.
+Lite technicians can locate devices by label, button press or light and request a temporary connection.
 Administrators can pin host keys. The Worker checks SSH permission separately.
 
 ## What is supported
@@ -44,7 +44,7 @@ Administrators can pin host keys. The Worker checks SSH permission separately.
 - GoReleaser builds the Linux client packages for both deployments.
 - Full runs under Compose from `deploy/compose`. Caddy and AuthCrunch sign operators in. Phoenix checks
   permissions. End-to-end tests exercise the client against the server.
-- Mini runs a Worker and static dashboard with D1. Cloudflare Access signs operators in. The Worker checks
+- Lite runs a Worker and static dashboard with D1. Cloudflare Access signs operators in. The Worker checks
   scope and permissions. Install `cloudflared` separately on each device.
 
 ## Where to start
@@ -53,7 +53,7 @@ Administrators can pin host keys. The Worker checks SSH permission separately.
 |---|---|
 | Understand how the parts fit together | [Architecture Overview](architecture.md) |
 | Deploy, configure, or operate a server | [Production Operations](operations/index.md) |
-| Deploy Mini and connect to a device | [Operate Nixstasis Mini](operations/mini.md) |
+| Deploy Lite and connect to a device | [Operate Nixstasis Lite](operations/lite.md) |
 | Build, test, or release the code | [Development Overview](development.md) |
 | Integrate with the device, E2E, or report APIs | [API & Runtime Contracts](reference/contracts.md) |
 | See what a delivered feature provides | [Implemented Features](features/index.mdx) |

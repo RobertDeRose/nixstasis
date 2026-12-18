@@ -28,7 +28,7 @@ func TestButtonPressed(t *testing.T) {
 	if err := store.SaveUUID(device); err != nil {
 		t.Fatal(err)
 	}
-	cfg.Mini.Enabled = true
+	cfg.Lite.Enabled = true
 	if err := cmd.RunE(&cmd, nil); err == nil {
 		t.Fatal("accepted missing token")
 	}
@@ -65,11 +65,11 @@ func TestButtonPressed(t *testing.T) {
 			io.WriteString(w, tt.body)
 		}))
 		cfg.API = config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true}
-		cfg.Mini.Enabled = false
+		cfg.Lite.Enabled = false
 		if err := cmd.RunE(&cmd, nil); err == nil || calls.Load() != 0 {
-			t.Fatal("button press available outside Mini mode")
+			t.Fatal("button press available outside Lite mode")
 		}
-		cfg.Mini.Enabled = true
+		cfg.Lite.Enabled = true
 		err := cmd.RunE(&cmd, nil)
 		server.Close()
 		if (err == nil) != tt.ok || calls.Load() != 1 {

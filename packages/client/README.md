@@ -1,7 +1,7 @@
 # Nixstasis Client (Go)
 
 The Nixstasis client is a Linux agent written in Go. Full uses Phoenix, Starlark telemetry and FRP by default.
-[Nixstasis Mini](../mini/README.md) uses the same agent with a Cloudflare Worker and a separate polling loop.
+[Nixstasis Lite](../lite/README.md) uses the same agent with a Cloudflare Worker and a separate polling loop.
 
 The supported client runtime and release targets are Linux only. Native service,
 SSH packaging, and release-artifact validation require a Linux host. macOS and
@@ -12,15 +12,15 @@ Windows are not supported runtime or packaging platforms.
 - **Auto-Registration**: Registers with the Nixstasis server on first boot and persists a device UUID.
 - **Full telemetry** discovers and runs `stary` scripts.
 - **Full remote access** starts `frpc` tunnels on demand.
-- **Mini** supports pairing, physical identification, [local Stary actions](../../website/docs/operations/mini.md#register-local-actions)
+- **Lite** supports pairing, physical identification, [local Stary actions](../../website/docs/operations/lite.md#register-local-actions)
   and temporary web or native SSH access through `cloudflared`.
 - **Resilient**: Handles network interruptions and retries automatically.
 
 ## Project Layout
 
 - `cmd/nixstasis`: Source directory for the `nixstasis` CLI (`register`, `poll`, etc.).
-- `internal/` includes shared identity and transport, Full telemetry, scripts and FRP, and the Mini agent in
-  `internal/mini/`.
+- `internal/` includes shared identity and transport, Full telemetry, scripts and FRP, and the Lite agent in
+  `internal/lite/`.
 - `build/` contains packaging scripts and the installed file tree.
 
 ## Building
@@ -150,7 +150,7 @@ This executes Linux coverage and does not establish native support for the host 
 ## Configuration
 
 The client reads `/etc/nixstasis/config.yaml`. Follow the
-[Mini device setup](../../website/docs/operations/mini.md#configure-the-device) before registration.
+[Lite device setup](../../website/docs/operations/lite.md#configure-the-device) before registration.
 See [SSH authority sockets](../../website/docs/reference/contracts.md#ssh-authority-sockets) for helper selection.
 
 A typical Full configuration follows.
@@ -213,11 +213,11 @@ The generated archive and native packages install these client assets:
 - config template at `/usr/share/nixstasis/config.example.yaml`
 - systemd units `nixstasis-registration.service`, `nixstasis-poll.service`, and `nixstasis-poll.path`
 - Full SSH wrapper at `/usr/libexec/nixstasis/ssh-authorized-keys`
-- opt-in Mini SSH unit at `/lib/systemd/system/nixstasis-mini-sshd.service`, standalone configuration at
-  `/etc/ssh/nixstasis-mini-sshd.conf` and wrapper at `/usr/libexec/nixstasis/mini-ssh-authorized-keys`
+- opt-in Lite SSH unit at `/lib/systemd/system/nixstasis-lite-sshd.service`, standalone configuration at
+  `/etc/ssh/nixstasis-lite-sshd.conf` and wrapper at `/usr/libexec/nixstasis/lite-ssh-authorized-keys`
 
-The installer leaves the Mini SSH unit disabled.
-Follow [Native SSH](../../website/docs/operations/mini.md#native-ssh) to enable it.
+The installer leaves the Lite SSH unit disabled.
+Follow [Native SSH](../../website/docs/operations/lite.md#native-ssh) to enable it.
 
 On package install, the maintainer script seeds `/etc/nixstasis/config.yaml`
 from the example template if the host does not already have one. It also ensures
@@ -231,7 +231,7 @@ in `/etc/nixstasis/config.yaml` so the service can install scripts.
 Remote SSH access uses a separate `nixstasis-support` account with `/bin/bash` as its
 login shell and in-memory SSH keys handled via an OpenSSH `AuthorizedKeysCommand`
 helper backed by the client runtime over local IPC. Review the
-[support account privileges](../../website/docs/operations/mini.md#native-ssh) before granting access.
+[support account privileges](../../website/docs/operations/lite.md#native-ssh) before granting access.
 
 Install native packages with the host package manager:
 

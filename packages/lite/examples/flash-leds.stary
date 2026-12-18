@@ -1,0 +1,12 @@
+---
+name: flash-leds
+schema:
+  type: object
+  required: [accepted]
+  properties:
+    accepted: {type: boolean}
+---
+# The local adapter starts a finite pattern and returns once accepted.
+def main():
+    exec_cmd("nixstasis-identify", ["start"])
+    return {"accepted": True}

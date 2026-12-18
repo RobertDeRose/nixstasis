@@ -27,7 +27,7 @@ type Config struct {
 	API      APIConfig      `mapstructure:"api"`
 	Identity IdentityConfig `mapstructure:"identity"`
 	Poll     PollConfig     `mapstructure:"poll"`
-	Mini     MiniConfig     `mapstructure:"mini"`
+	Lite     LiteConfig     `mapstructure:"lite"`
 	Scripts  ScriptsConfig  `mapstructure:"scripts"`
 	FRP      FRPConfig      `mapstructure:"frp"`
 	Runtime  RuntimeConfig  `mapstructure:"runtime"`
@@ -52,18 +52,19 @@ type PollConfig struct {
 	Interval time.Duration `mapstructure:"interval"`
 }
 
-// MiniAction is an opt-in operator action backed by one local Stary file.
-type MiniAction struct {
+// LiteAction registers a named local Stary action on the Lite dashboard.
+type LiteAction struct {
+	Type   string `mapstructure:"type"`   // Optional "quick" button or "menu" entry (default).
 	ID     string `mapstructure:"id"`     // Stable lowercase slug, up to 32 characters.
 	Label  string `mapstructure:"label"`  // Short human-readable menu entry.
 	Script string `mapstructure:"script"` // Absolute path outside the periodic script directory.
 }
 
-// MiniConfig pins local web, SSH and identification policy and optional display metadata.
-type MiniConfig struct {
-	// Actions are advertised only by the Mini heartbeat. Empty disables custom actions.
-	Actions []MiniAction `mapstructure:"actions"`
-	// Enabled selects the Mini polling loop.
+// LiteConfig pins local web, SSH and action policy and optional display metadata.
+type LiteConfig struct {
+	// Actions are advertised only by the Lite heartbeat. Empty disables custom actions.
+	Actions []LiteAction `mapstructure:"actions"`
+	// Enabled selects the Lite polling loop.
 	Enabled bool `mapstructure:"enabled"`
 	// SSHEnabled opts into the dedicated loopback SSH service.
 	SSHEnabled bool `mapstructure:"ssh_enabled"`
@@ -75,8 +76,6 @@ type MiniConfig struct {
 	Origin string `mapstructure:"origin"`
 	// CloudflaredPath is the absolute path to the cloudflared executable.
 	CloudflaredPath string `mapstructure:"cloudflared_path"`
-	// IdentifyPath is the absolute path to the start/stop helper. Empty disables identification.
-	IdentifyPath string `mapstructure:"identify_path"`
 	// Label is optional display text. The Worker stores null unless it matches [a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}.
 	Label string `mapstructure:"label"`
 	// Host is an optional display name. The Worker stores null unless it matches [a-zA-Z0-9][a-zA-Z0-9.-]{0,126}.
@@ -133,15 +132,14 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("api.allow_loopback_http", false)
 	v.SetDefault("identity.interface", "")
 	v.SetDefault("poll.interval", 10*time.Second)
-	v.SetDefault("mini.enabled", false)
-	v.SetDefault("mini.ssh_enabled", false)
-	v.SetDefault("mini.identify_path", "")
-	v.SetDefault("mini.label", "")
-	v.SetDefault("mini.host", "")
-	v.SetDefault("mini.team_name", "")
-	v.SetDefault("mini.zone", "")
-	v.SetDefault("mini.origin", "")
-	v.SetDefault("mini.cloudflared_path", "/usr/bin/cloudflared")
+	v.SetDefault("lite.enabled", false)
+	v.SetDefault("lite.ssh_enabled", false)
+	v.SetDefault("lite.label", "")
+	v.SetDefault("lite.host", "")
+	v.SetDefault("lite.team_name", "")
+	v.SetDefault("lite.zone", "")
+	v.SetDefault("lite.origin", "")
+	v.SetDefault("lite.cloudflared_path", "/usr/bin/cloudflared")
 	v.SetDefault("scripts.dir", defaultScriptsDir)
 	v.SetDefault("frp.auth_token", "")
 	v.SetDefault("frp.server_addr", "nixstasis.example.com")

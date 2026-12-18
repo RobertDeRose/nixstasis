@@ -1,12 +1,12 @@
 # Operations
 
-Choose the deployment that matches the Linux client configuration. The Mini guide covers its full
+Choose the deployment that matches the Linux client configuration. The Lite guide covers its full
 lifecycle. The remaining sections cover the Full deployment under Compose.
 
-## Mini
+## Lite
 
-- [Operate Nixstasis Mini](mini.md) covers Cloudflare setup, enrollment, identification, access and recovery.
-- [Mini reference](../reference/mini.md) lists bindings, permissions, device settings and API contracts.
+- [Operate Nixstasis Lite](lite.md) covers Cloudflare setup, enrollment, identification, access and recovery.
+- [Lite reference](../reference/lite.md) lists bindings, permissions, device settings and API contracts.
 
 ## Set up
 

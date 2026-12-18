@@ -1,7 +1,7 @@
 # Client Installation
 
 Install the Linux [client](../modules/client-cli.md) and choose a control plane before registration.
-Full uses Phoenix and FRP by default. For [Nixstasis Mini](mini.md), prepare the device configuration
+Full uses Phoenix and FRP by default. For [Nixstasis Lite](lite.md), prepare the device configuration
 before installing a package that starts registration automatically.
 
 ## Choose an install method
@@ -24,7 +24,7 @@ The packages install:
 - `nixstasis` at `/usr/bin/nixstasis`
 - `frpc` at `/usr/libexec/nixstasis/frpc`
 - templates under `/usr/share/nixstasis/`
-- the optional [Mini SSH daemon configuration, wrapper and service](../runtime-boundaries.md#mini)
+- the optional [Lite SSH daemon configuration, wrapper and service](../runtime-boundaries.md#lite)
 
 If the device has no `/etc/nixstasis/config.yaml` yet, the package creates one from
 `/usr/share/nixstasis/config.example.yaml`. An existing config is left alone.
@@ -81,11 +81,11 @@ The build uses Go's standard JSON v2 packages and vendors Go modules with a fixe
 Unlike the other methods, the flake package does not touch `/etc`, create `/etc/nixstasis/config.yaml`, or install
 systemd units. Manage the config and services with NixOS, Home Manager, or your own deployment tooling.
 
-## Configure Mini
+## Configure Lite
 
-Follow [Configure the device](mini.md#configure-the-device) for the Mini configuration and approval
-procedure. Set `mini.team_name` to `ACCESS_TEAM` and `mini.zone` to `TUNNEL_ZONE` (up to 212 characters).
-See [Native SSH](mini.md#native-ssh) for the optional dedicated daemon and host key verification.
+Follow [Configure the device](lite.md#configure-the-device) for the Lite configuration and approval
+procedure. Set `lite.team_name` to `ACCESS_TEAM` and `lite.zone` to `TUNNEL_ZONE` (up to 212 characters).
+See [Native SSH](lite.md#native-ssh) for the optional dedicated daemon and host key verification.
 
 ## Point the client at the server
 

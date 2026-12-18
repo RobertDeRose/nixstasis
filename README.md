@@ -9,14 +9,14 @@
 <p align="center"><strong>State synchronization</strong></p>
 
 Nixstasis is an IoT monitoring and remote access platform. The Linux agent uses the Full deployment by default,
-with Phoenix and FRP running under Compose. [Nixstasis Mini](website/docs/operations/mini.md) pairs the same agent with
+with Phoenix and FRP running under Compose. [Nixstasis Lite](website/docs/operations/lite.md) pairs the same agent with
 a Cloudflare Worker for enrollment, device identification and time-limited web or native SSH access.
 
 ## Key Components
 
-- **Client (Go)** registers Linux devices and runs the Full or Mini polling loop.
+- **Client (Go)** registers Linux devices and runs the Full or Lite polling loop.
 - **Server (Elixir/Phoenix + LiveView)** provides the Full API and dashboard for monitoring, approvals and reporting.
-- **Mini (Cloudflare)** provides a technician dashboard, D1 enrollment records and temporary tunnels.
+- **Lite (Cloudflare)** provides a technician dashboard, D1 enrollment records and temporary tunnels.
 - **Releases** publish OCI images for the server, Caddy, and FRPS to GHCR, and GoReleaser
   client packages (`.deb`, `.rpm`, `.run`, and archives) to GitHub Releases.
 - **Full remote access** uses [FRP](https://gofrp.org/en/), [Caddy](https://caddyserver.com/) and
@@ -25,7 +25,7 @@ a Cloudflare Worker for enrollment, device identification and time-limited web o
 ## Repository Structure
 
 - `packages/client` contains the Go agent.
-- `packages/mini` contains the Worker, D1 migrations, technician dashboard and SSH helper.
+- `packages/lite` contains the Worker, D1 migrations, technician dashboard and SSH helper.
 - `packages/server` contains the Phoenix application.
 - `deploy/compose` contains the Full deployment assets.
 - `packages/caddy` builds the Caddy image.
@@ -42,14 +42,14 @@ mise install --locked
 bd ready --json
 ```
 
-Check and build Mini locally with `mise run mini:check`. Build the documentation with `mise run docs:build`
+Check and build Lite locally with `mise run lite:check`. Build the documentation with `mise run docs:build`
 and run repository checks with `mise run check`.
 See `AGENTS.md` for contribution rules and `website/docs/development/releasing.md` for releases.
 
 ## Package READMEs
 
 - [Client](packages/client/README.md)
-- [Mini](packages/mini/README.md)
+- [Lite](packages/lite/README.md)
 - [Server](packages/server/README.md)
 
 ## Deployment

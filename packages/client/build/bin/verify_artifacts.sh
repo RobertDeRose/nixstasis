@@ -103,12 +103,12 @@ verify_members() {
 exec usr/bin/nixstasis
 exec usr/libexec/nixstasis/frpc
 exec usr/libexec/nixstasis/ssh-authorized-keys
-exec usr/libexec/nixstasis/mini-ssh-authorized-keys
+exec usr/libexec/nixstasis/lite-ssh-authorized-keys
 file usr/share/nixstasis/frpc.toml
 file usr/share/nixstasis/config.example.yaml
-file etc/ssh/nixstasis-mini-sshd.conf
+file etc/ssh/nixstasis-lite-sshd.conf
 file etc/ssh/sshd_config.d/nixstasis-support.conf
-file lib/systemd/system/nixstasis-mini-sshd.service
+file lib/systemd/system/nixstasis-lite-sshd.service
 file lib/systemd/system/nixstasis-poll.service
 file lib/systemd/system/nixstasis-poll.path
 file lib/systemd/system/nixstasis-registration.service

@@ -3,13 +3,13 @@
 The Linux client initiates outbound connections in both deployments. Its configuration selects the
 registration endpoint and poll loop. Each deployment has its own enrollment and authorization records.
 
-## Mini
+## Lite
 
-The [Mini Worker](modules/mini.md) serves a static dashboard and checks operator identities through
+The [Lite Worker](modules/lite.md) serves a static dashboard and checks operator identities through
 Cloudflare Access. D1 holds enrollment, identification and lease state. The Worker creates a tunnel,
 Access policy and DNS record for each lease. The client starts `cloudflared` with the lease credential
 and routes traffic to a locally selected web service or dedicated SSH listener. The technician connects
-through Access. See [Mini data flow](data-flow.md#mini) and the [API reference](reference/mini.md).
+through Access. See [Lite data flow](data-flow.md#lite) and the [API reference](reference/lite.md).
 
 ## Full
 

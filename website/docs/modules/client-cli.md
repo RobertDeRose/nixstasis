@@ -1,14 +1,14 @@
 # Client CLI
 
 The `nixstasis` executable registers a Linux device and runs its polling loop. Full uses Phoenix by default.
-[Nixstasis Mini](mini.md) uses a Cloudflare Worker. See [Client Installation](../operations/client-installation.md).
+[Nixstasis Lite](lite.md) uses a Cloudflare Worker. See [Client Installation](../operations/client-installation.md).
 
 ## Owns
 
 - The command tree under `packages/client/cmd/nixstasis/`, rooted in `main.go`.
-- Selection of the poll loop in `poll.go`. With `mini.enabled`, it calls `mini.Run` in `internal/mini` and
+- Selection of the poll loop in `poll.go`. With `lite.enabled`, it calls `lite.Run` in `internal/lite` and
   skips Full script discovery, command handling and FRP. Both modes share the local Stary runtime.
-  Mini runs only [explicitly registered actions](../operations/mini.md#register-local-actions).
+  Lite runs only [explicitly registered actions](../operations/lite.md#register-local-actions).
 - Configuration loading through Viper (`internal/config`): `config.yaml` from `/etc/nixstasis`, then
   `$HOME/.config/nixstasis`, then the working directory, or the file named by `NIXSTASIS_CONFIG_FILE`, overridden by
   `NIXSTASIS_*` environment variables.
@@ -19,10 +19,10 @@ The `nixstasis` executable registers a Linux device and runs its polling loop. F
 
 | Command                           | Purpose                                                                                                                                           |
 |-----------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
-| `nixstasis register`              | Registers with Phoenix or the Mini Worker using the detected device identity (`register.go`).                                                     |
-| `nixstasis pairing-code`          | Prints the local code for a pending Mini enrollment (`pairing_code.go`).                                                                          |
-| `nixstasis button-pressed`        | Sends one authenticated event from the local Mini button handler (`button_pressed.go`).                                                           |
-| `nixstasis poll`                  | Runs Full telemetry, commands and FRP by default. Mini uses a separate heartbeat for web, SSH and identification.                                 |
+| `nixstasis register`              | Registers with Phoenix or the Lite Worker using the detected device identity (`register.go`).                                                     |
+| `nixstasis pairing-code`          | Prints the local code for a pending Lite enrollment (`pairing_code.go`).                                                                          |
+| `nixstasis button-pressed`        | Sends one authenticated event from the local Lite button handler (`button_pressed.go`).                                                           |
+| `nixstasis poll`                  | Runs Full telemetry, commands and FRP by default. Lite uses a separate heartbeat for web, SSH and identification.                                 |
 | `nixstasis script install <path>` | Installs a Stary script in the invoking user's `$HOME/.config/nixstasis/scripts`.                                                                 |
 | `nixstasis script list`           | Lists installed scripts.                                                                                                                          |
 | `nixstasis script remove <name>`  | Removes an installed script.                                                                                                                      |
@@ -34,5 +34,5 @@ The `nixstasis` executable registers a Linux device and runs its polling loop. F
 ## Boundaries
 
 - The commands delegate device state and runtime behavior to the `internal/` packages.
-- `register`, `poll` and Mini's `button-pressed` use [Client Transport](client-transport.md) for device API requests.
-  `pairing-code` reads the pending Mini enrollment locally.
+- `register`, `poll` and Lite's `button-pressed` use [Client Transport](client-transport.md) for device API requests.
+  `pairing-code` reads the pending Lite enrollment locally.

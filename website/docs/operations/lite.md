@@ -112,7 +112,8 @@ the database you initialized.
 ## Configure the device
 
 Install a trusted Linux `cloudflared` binary. Allow [outbound connectivity](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/)
-including HTTPS on TCP 443 and Tunnel on TCP or UDP 7844. Use a fresh identity when changing control planes.
+including HTTPS on TCP 443 and Tunnel on TCP or UDP 7844. When changing control planes,
+[reset the device identity](#reset-the-device-identity) before registering.
 Prepare `/etc/nixstasis/config.yaml` **before** [installing a package](client-installation.md#choose-an-install-method)
 that starts registration automatically.
 
@@ -133,8 +134,8 @@ lite:
 ```
 
 Set `lite.team_name` exactly to `ACCESS_TEAM` and `lite.zone` exactly to `TUNNEL_ZONE`. Keep the bare zone
-within 212 characters. A mismatch causes the device to reject the grant. Choose the loopback IP and port
-of your web application. For HTTPS use a trusted certificate valid for that IP. Keep the application's
+within 211 characters for browser SSH or 212 for native SSH and web access. A mismatch causes the
+device to reject the grant. Choose the loopback IP and port of your web application. For HTTPS use a trusted certificate valid for that IP. Keep the application's
 own authentication and check its host, origin, redirect and WebSocket rules.
 
 If the UI uses a separate listener for a WebSocket, add the exact path under `lite.web_routes`.
@@ -179,6 +180,25 @@ use one image again. Remove `icon_path` to restore the built-in illustration in 
 If the poller cannot load the dark image, it logs a warning and uses the main image. If it cannot
 load the main image, it logs a warning and restores the built-in illustration.
 
+### Reset the device identity
+
+Use this procedure after rejection or revocation and when switching between Full and Lite or
+changing installations. A saved identity skips packaged registration. A saved enrollment can
+send credentials from the previous installation to the new endpoint.
+
+1. Stop access and retire the old enrollment at its original control plane. Preserve the pending code
+   until rejection. If the pending proof is gone, follow [abandoned enrollment recovery](#recover-an-abandoned-pending-enrollment).
+2. Stop `nixstasis-poll.path`, `nixstasis-poll.service` and `nixstasis-registration.service`.
+   For an unmanaged installation stop both client commands.
+3. Confirm the paths in the service environment. Securely remove the retired identity
+   (`NIXSTASIS_IDENTITY_PATH`, default `/etc/nixstasis/id`) and enrollment
+   (`NIXSTASIS_REGISTRATION_PATH`, default `/etc/nixstasis/registration`). Clear a shared file once.
+4. Set the new endpoint and mode. The packaged registration condition and poll path watcher both
+   check `/etc/nixstasis/id` even with environment overrides. Use separate default paths with these
+   units or adjust the units for your actual identity path and reload systemd.
+5. Start the path unit and registration service, or run `nixstasis register` manually. Complete
+   approval on the target installation before polling. For Lite, verify the new pairing code below.
+
 ### Enroll and approve
 
 1. Start `nixstasis-registration.service` if needed. It runs `nixstasis register`. Keep the pending
@@ -219,7 +239,9 @@ leaves approvals and active connections unchanged.
 
 Choose **Open device** on a device row, then **Web UI** or **SSH terminal**. If only one destination
 is available, the row opens it directly. A new tab waits for the device and Cloudflare Access, then
-opens the destination. Sign in if prompted. The list stays open in the original tab.
+opens only the reservation it requested. Sign in if prompted. The list stays open in the original tab.
+The new tab polls for up to six minutes and 30 seconds to allow for a slow idle heartbeat.
+If it times out, open the device details to resume or stop the existing reservation.
 
 Select the device name for details, host key verification or native SSH. If you close the new tab
 during setup, return to the list and use the ready link. Choose **Stop access** when finished.
@@ -230,8 +252,8 @@ After the last use, expect 60 to 65 minutes before expiry. Background web pollin
 shell count as use, even if you are away. Choose **Stop access** when finished. You can close
 the Lite dashboard while working. Cloudflare Access can still ask you to sign in again.
 
-Upgrade the Lite client and Worker together. Older clients cannot renew sessions and reject SSH
-grants longer than ten minutes. See [polling and leases](../reference/lite.md#polling-and-leases)
+Deploy matching versions of the Lite client and Worker. Keep the device clock synchronized.
+See [polling and leases](../reference/lite.md#polling-and-leases)
 for deadlines and withdrawal rules.
 
 ## Register local actions
@@ -410,10 +432,10 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
 
 - **Registration stalls.** Check `journalctl -u nixstasis-registration.service` for the original MAC,
   endpoint or persistence error. Restore the correct interface and file permissions before retrying.
-  **Reject** requires the pending code. **Revoke device** withdraws an approved enrollment. After either
-  decision, stop `nixstasis-poll.path`, `nixstasis-poll.service` and `nixstasis-registration.service`.
-  Securely clear the rejected identity and enrollment files. Start the path unit and registration service
-  again for a fresh approval.
+  **Reject** requires the pending code. If the proof was lost, use the
+  [pending enrollment recovery procedure](#recover-an-abandoned-pending-enrollment).
+  **Revoke device** withdraws an approved enrollment. After rejection or revocation,
+  [reset the device identity](#reset-the-device-identity).
 - **Access never becomes ready.** Check `journalctl -u nixstasis-poll.service`, the team and zone,
   local service, connector path and outbound connectivity. For SSH check the dedicated daemon and pin.
 - **Waiting for Cloudflare Access persists.** Check the lease hostname, proxied DNS record, Access
@@ -437,3 +459,35 @@ retry. During cleanup, a scoped administrator can still choose **Revoke device**
 enrollment. The Worker continues cleanup after revocation. Leave the lease row intact so the Worker
 can find the remaining resources. Allow a second pass after interrupted creation. Confirm the lease row
 disappears and `closed` appears in the audit log.
+
+### Recover an abandoned pending enrollment
+
+If a device loses its pending file and code, a retry with new secrets cannot claim that MAC.
+Only a trusted database administrator should retire the abandoned row. Never approve by MAC alone.
+
+1. Stop registration on the device. Verify physical ownership, the MAC and the installation
+   independently against the inventory. Record the operator and reason in the change log.
+2. In the bound D1 database, select `id, mac, last_seen` from `devices` for that exact lowercase MAC
+   and `status = 'pending'`. Confirm the UUID and last retry time. Stop if the device is active,
+   already approved or ambiguous.
+3. From a trusted administrative environment with the installation's D1 binding `db`, run this
+   batch once. Bind the verified `id`, `mac` and numeric `lastSeen` from the same row. Keep the
+   batch outside public request handlers. The audit insert depends on the preceding update.
+
+```js
+const [retired] = await db.batch([
+  db.prepare(
+    "UPDATE devices SET status='rejected' WHERE id=? AND mac=? AND last_seen=? " +
+    "AND status='pending' AND runtime_hash IS NULL RETURNING id"
+  ).bind(id, mac, lastSeen),
+  db.prepare(
+    "INSERT INTO audit(at,device_id,actor,action) SELECT ?,?,'system','rejected' WHERE changes()=1"
+  ).bind(Date.now(), id),
+]);
+```
+
+4. Require exactly one returned row in `retired.results` with the expected ID and confirm the
+   `rejected` audit event. If nothing changed, recheck the enrollment before taking any action.
+   Keep the old row and hashes to prevent reuse.
+5. [Reset the local files](#reset-the-device-identity) and start a fresh enrollment. Confirm the
+   new UUID in the dashboard and compare the pairing code on the device before approving it.

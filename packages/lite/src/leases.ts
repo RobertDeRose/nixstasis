@@ -427,14 +427,15 @@ export async function terminalTicket(env: Env, user: Operator, id: string) {
 	check(user.ssh, 403, "SSH permission required");
 	const now = Date.now();
 	const hostname = "term-" + id + "." + env.TUNNEL_ZONE;
-	const row = await env.DB.prepare(`SELECT d.id,d.name,d.label,d.host,l.expires FROM leases l
+	const row =
+		await env.DB.prepare(`SELECT d.id,coalesce(d.display_name,d.label,d.name) AS name,d.host,l.expires FROM leases l
  JOIN devices d ON d.id=l.device_id
  WHERE ${ownerMatch} AND l.id=? AND l.hostname=? AND l.kind='ssh' AND l.phase='waiting'
  AND l.expires>? AND d.status='approved' AND d.scope=? AND d.active_id=l.id
  AND d.last_seen>=? AND d.ssh_pin=d.ssh_host AND l.ssh_key=d.terminal_key
  AND json_extract(l.resources,'$.access_path')='/'`)
-		.bind(user.subject, user.email, id, hostname, now, user.scope, now - readyWindow)
-		.first<Pick<Device, "id" | "name" | "label" | "host"> & { expires: number }>();
+			.bind(user.subject, user.email, id, hostname, now, user.scope, now - readyWindow)
+			.first<Pick<Device, "id" | "name" | "host"> & { expires: number }>();
 	check(
 		row && fqdn.test(hostname),
 		403,
@@ -443,7 +444,7 @@ export async function terminalTicket(env: Env, user: Operator, id: string) {
 	const mac = await hmacSha256(await terminalSecret(env, id), "join:" + now);
 	return {
 		device: row.id,
-		name: row.label || row.name,
+		name: row.name,
 		host: row.host,
 		expires: row.expires,
 		hostname,

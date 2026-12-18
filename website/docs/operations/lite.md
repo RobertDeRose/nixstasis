@@ -162,9 +162,13 @@ Open **Devices** in the sidebar or the phone's bottom navigation. **Review visit
 you have selected in this tab. The appearance controls follow the system by default. Choose light or
 dark to override it for this dashboard in the current browser.
 
-Search by full label, the four digits after AP or the MAC. A debounced button press can move the device
-to the top of the list. A shared public IP is only a hint, especially on VPNs or mobile networks.
+Search by display name, full label, the four digits after AP or the MAC. A debounced button press can
+move the device to the top of the list. A shared public IP is only a hint, especially on VPNs or mobile networks.
 If the device offers **Flash LEDs**, press it once and look for the pattern.
+
+Administrators can rename an approved device for everyone in their scope. Open the device, tap the
+pencil beside its name, enter a display name and choose **Save**. To undo a rename, tap the pencil and
+choose **Use reported name**. The device keeps its hostname and active connections.
 
 Choose **Add to visit** on the same device row as soon as you identify it. The control changes to
 **In visit** and the review count updates without leaving the list. Tap **In visit** to undo the selection.

@@ -335,9 +335,13 @@ it("keeps the browser key and the terminal ticket bound to a live owner and pin"
 	});
 	expect((await session(support))?.terminalUrl).toBeUndefined();
 	expect((await call(ticket, {}, support)).status).toBe(403);
+	expect((await call(path + "/rename", { name: "East counter", previous: "" }, admin)).status).toBe(
+		200,
+	);
 	const join = await call(ticket, {}, sshOperator);
 	expect(await join.json()).toMatchObject({
 		data: {
+			name: "East counter",
 			ticket: expect.stringMatching(/^\d{13}\.[0-9a-f]{64}$/),
 			hostname: "term-" + id + ".example.com",
 		},

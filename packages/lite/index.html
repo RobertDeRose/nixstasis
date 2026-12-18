@@ -153,7 +153,33 @@
 					<div class="hero">
 						<div class="illustration"></div>
 						<div>
-							<h1 tabindex="-1"></h1>
+							<div id="device-heading" class="flex">
+								<h1 tabindex="-1"></h1>
+								<button
+									type="button"
+									id="rename"
+									class="link"
+									aria-label="Rename device"
+									title="Rename device"
+									hidden
+								>
+									<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+										<path d="M15 5l4 4M4 16 17 3a2.83 2.83 0 0 1 4 4L8 20l-5 1 1-5Z" />
+									</svg>
+								</button>
+							</div>
+							<form id="rename-form" hidden>
+								<label for="display-name">Display name</label>
+								<input id="display-name" autocomplete="off" maxlength="64" required />
+								<p id="rename-error" role="alert" hidden></p>
+								<div class="flex">
+									<button type="submit" id="rename-save" class="primary">Save</button>
+									<button type="button" id="rename-cancel">Cancel</button>
+									<button type="button" id="rename-reset" class="link" hidden>
+										Use reported name
+									</button>
+								</div>
+							</form>
 							<p class="hint"></p>
 							<div class="actions flex"></div>
 						</div>

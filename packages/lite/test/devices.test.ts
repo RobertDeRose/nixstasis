@@ -156,3 +156,60 @@ it("flags a truncated operator snapshot only when another device exists", async 
 	expect(full.devices).toHaveLength(deviceListLimit);
 	expect(full.limited).toBe(false);
 });
+
+it("persists a scoped name across check-ins and resets to the latest reported label", async () => {
+	const { path, beat, id } = await enroll();
+	const rename = path + "/rename";
+	const name = "R&D – West entrance";
+	expect((await call(rename, { name: "  " + name + " ", previous: "" }, admin)).status).toBe(200);
+	await call(beat, { ...present, label: "AP-1234", host: "board.local" }, runtime);
+	expect((await devices(support))[0]).toMatchObject({
+		displayName: name,
+		label: "AP-1234",
+		name: payload.product_name,
+		host: "board.local",
+	});
+	expect(await devices(other)).toHaveLength(0);
+	expect((await call(rename, { name: "Lost update", previous: "" }, admin)).status).toBe(409);
+	expect((await devices(admin))[0].displayName).toBe(name);
+	expect(
+		await config.DB.prepare(
+			"SELECT actor, action FROM audit WHERE action='renamed' AND device_id=?",
+		)
+			.bind(id)
+			.all(),
+	).toMatchObject({ results: [{ actor: "sub-" + admin, action: "renamed" }] });
+	expect((await call(rename, { name: "", previous: name }, admin)).status).toBe(200);
+	expect((await devices(support))[0]).toMatchObject({ displayName: null, label: "AP-1234" });
+});
+
+it("requires a scoped administrator and an approved enrollment to rename", async () => {
+	const request = { name: "Checkout", previous: "" };
+	await call(registration, payload);
+	const id = (await devices(admin))[0].id;
+	const path = api + "/" + id;
+	expect((await call(path + "/rename", request, admin)).status).toBe(409);
+	await call(path + "/approve", { scope: "lab", code: "66d34fba71f8" }, admin);
+	config.OPERATORS = JSON.stringify({
+		...JSON.parse(config.OPERATORS),
+		[other]: { scope: "store", admin: true },
+	});
+	expect((await call(path + "/rename", request, support)).status).toBe(403);
+	expect((await call(path + "/rename", request, other)).status).toBe(409);
+	expect(
+		(await call(path + "/rename", request, admin, { origin: "https://other.example.test" })).status,
+	).toBe(403);
+	expect((await devices(admin))[0].displayName).toBeNull();
+	expect(
+		await config.DB.prepare("SELECT count(*) n FROM audit WHERE action='renamed'").first("n"),
+	).toBe(0);
+});
+
+it("rejects malformed, empty-looking and multiline display names", async () => {
+	const { path } = await enroll();
+	for (const name of [null, 42, "   ", "\u200b", "hidden\u202eRTL", "A\nB", "X".repeat(65)]) {
+		expect((await call(path + "/rename", { name, previous: "" }, admin)).status).toBe(400);
+	}
+	expect((await call(path + "/rename", { name: "Front" }, admin)).status).toBe(400);
+	expect((await devices(admin))[0].displayName).toBeNull();
+});

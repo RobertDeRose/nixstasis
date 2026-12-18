@@ -22,7 +22,7 @@ import {
 	ownerMatch,
 	type LeaseViewRow,
 } from "./leases.ts";
-import type { Snapshot } from "./operator.ts";
+import { validDisplayName, type Snapshot } from "./operator.ts";
 import { deviceListLimit, minute, onlineWindow, uuid } from "./constants.ts";
 
 /**
@@ -210,6 +210,32 @@ export async function decide(
 	if (lease) await cleanup(env, lease.id);
 }
 
+/**
+ * Set a scoped display name, or clear the override with an empty string.
+ * @param previous Override shown when editing began, empty if the device supplied the name.
+ * @throws Problem for unauthorized requests, invalid input or a conflicting change.
+ */
+export async function rename(
+	env: Env,
+	user: Operator,
+	id: string,
+	name: unknown,
+	previous: unknown,
+) {
+	check(user.admin, 403, "Administrator required");
+	check(name === "" || validDisplayName(name), 400, "Enter a display name of up to 64 characters.");
+	check(previous === "" || validDisplayName(previous), 400, "Missing or invalid previous name.");
+	const db = env.DB;
+	const [result] = await db.batch([
+		db
+			.prepare(`UPDATE devices SET display_name = NULLIF(?, '')
+			WHERE id = ? AND scope = ? AND status = 'approved' AND display_name IS NULLIF(?, '')`)
+			.bind(name.trim(), id, user.scope, previous),
+		audit(db, id, user.subject, "renamed"),
+	]);
+	check(result.meta.changes === 1, 409, "The device changed. Cancel and check the current name.");
+}
+
 type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash"> & {
 	pressed_at: number | null;
 } & LeaseViewRow &
@@ -226,7 +252,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 	const now = Date.now();
 
 	const { results } =
-		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
+		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
     d.action_catalog,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
     l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,l.native,
@@ -235,7 +261,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
     LEFT JOIN action_runs r ON r.device_id=d.id AND r.scope=d.scope
     WHERE (d.status='pending' AND ?=1) OR (d.status='approved' AND d.scope=?)
     ORDER BY pressed_at DESC,(l.id IS NOT NULL) DESC, (d.last_seen>=?) DESC,
-       coalesce(d.label,d.name) COLLATE NOCASE,d.mac LIMIT ?`)
+       coalesce(d.display_name,d.label,d.name) COLLATE NOCASE,d.mac LIMIT ?`)
 			.bind(
 				now - minute,
 				user.subject,
@@ -260,6 +286,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 					id: d.id,
 					name: d.name,
 					label: d.label,
+					displayName: d.display_name,
 					host: d.host,
 					pressedAt: d.pressed_at,
 					sharedIp: !!net && net === d.network,

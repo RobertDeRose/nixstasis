@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"net/url"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -19,6 +20,7 @@ import (
 const maxLease = 65 * time.Minute // One hour plus the Worker renewal buffer.
 
 var (
+	webPath  = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
 	label    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 	uuid     = regexp.MustCompile(`(?i)^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$`)
 	account  = regexp.MustCompile(`(?i)^[0-9a-f]{32}$`)
@@ -38,19 +40,38 @@ func validateLocal(cfg config.LiteConfig) error {
 	if !label.MatchString(cfg.TeamName) {
 		return errors.New("lite.team_name must be an Access team slug")
 	}
-	zone := strings.Split(cfg.Zone, ".")
-	if len(zone) < 2 || len(cfg.Zone) > 251 {
+	if len(cfg.Zone) > 251 || !validDNSName(cfg.Zone) {
 		return errors.New("lite.zone must be a DNS zone")
-	}
-	for _, part := range zone {
-		if !label.MatchString(part) {
-			return errors.New("invalid lite.zone label")
-		}
 	}
 	if !validOrigin(cfg.Origin) {
 		return errors.New("lite.origin must be an HTTP(S) loopback IP and port")
 	}
+	seen := make(map[string]bool)
+	for _, route := range cfg.WebRoutes {
+		if !webPath.MatchString(route.Path) || path.Clean(route.Path) != route.Path || seen[route.Path] {
+			return errors.New("lite.web_routes requires distinct, exact non-root paths")
+		}
+		seen[route.Path] = true
+		if !validOrigin(route.Origin) {
+			return errors.New("lite.web_routes requires loopback HTTP(S) origins")
+		}
+		if route.ServerName != "" && (!strings.HasPrefix(route.Origin, "https://") || !validDNSName(route.ServerName)) {
+			return errors.New("lite.web_routes server_name requires HTTPS and a DNS name")
+		}
+	}
 	return nil
+}
+
+func validDNSName(name string) bool {
+	if len(name) > 253 || !strings.Contains(name, ".") {
+		return false
+	}
+	for part := range strings.SplitSeq(name, ".") {
+		if !label.MatchString(part) {
+			return false
+		}
+	}
+	return true
 }
 
 func validOrigin(origin string) bool {
@@ -116,21 +137,29 @@ func validRoute(cfg config.LiteConfig, grant transport.LiteGrant) bool {
 
 // ingress encodes only the pinned rules as JSON, a subset of YAML.
 func ingress(cfg config.LiteConfig, cf transport.CloudflareGrant) ([]byte, error) {
+	// Every origin must verify the same Access audience, including WebSocket upgrades.
+	access := map[string]any{"required": true, "teamName": cf.TeamName, "audTag": []string{cf.AUD}}
+	rules := make([]map[string]any, 0, len(cfg.WebRoutes)+2)
+	if strings.HasPrefix(cf.Hostname, "web-") {
+		for _, route := range cfg.WebRoutes {
+			request := map[string]any{"access": access}
+			if route.ServerName != "" {
+				request["originServerName"] = route.ServerName
+			}
+			rules = append(rules, map[string]any{
+				"hostname": cf.Hostname, "path": "^" + regexp.QuoteMeta(route.Path) + "$",
+				"service": route.Origin, "originRequest": request,
+			})
+		}
+	}
+	rules = append(rules,
+		map[string]any{"hostname": cf.Hostname, "service": cfg.Origin, "originRequest": map[string]any{"access": access}},
+		map[string]any{"service": "http_status:404"},
+	)
 	return json.Marshal(map[string]any{ // #nosec G101 -- credentials-file names an inherited descriptor.
 		"tunnel":           cf.TunnelID,
 		"credentials-file": "/proc/self/fd/4",
 		"warp-routing":     map[string]bool{"enabled": false},
-		"ingress": []map[string]any{
-			{
-				"hostname": cf.Hostname,
-				"service":  cfg.Origin,
-				"originRequest": map[string]any{"access": map[string]any{
-					"required": true,
-					"teamName": cfg.TeamName,
-					"audTag":   []string{cf.AUD},
-				}},
-			},
-			{"service": "http_status:404"},
-		},
+		"ingress":          rules,
 	})
 }

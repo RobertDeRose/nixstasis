@@ -68,6 +68,12 @@ also apply to explicitly configured intervals.
   for the zone so the full lease hostname fits in 253 characters.
 - `lite.origin` requires `http` or `https`, a loopback IP and an explicit nonzero port. Omit credentials,
   path, trailing slash, query and fragment.
+- Optional `lite.web_routes` entries match a unique, exact `path` before falling back to `lite.origin`.
+  Use a non-root absolute path with letters, digits, underscores, dots, hyphens and single slashes.
+  Omit trailing slashes and dot segments. Each `origin` follows the loopback rules above. For HTTPS,
+  optional `server_name` sets the lowercase DNS name for TLS certificate verification. The connection
+  still goes to the configured IP. Each route requires the same Access audience as the default origin.
+  SSH and browser terminal sessions never use these routes.
 - `lite.label` and `lite.host` are optional display values. The Go client accepts them and the Worker ignores
   malformed values. Both start with an ASCII letter or digit. Labels allow up to 48 characters including
   letters, digits, spaces, underscores, dots and hyphens. Hosts allow up to 127 letters, digits, dots and hyphens.

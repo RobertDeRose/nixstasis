@@ -60,6 +60,14 @@ type LiteAction struct {
 	Script string `mapstructure:"script"` // Absolute path outside the periodic script directory.
 }
 
+// LiteWebRoute pins an exact web path to a second loopback listener.
+type LiteWebRoute struct {
+	Path   string `mapstructure:"path"`
+	Origin string `mapstructure:"origin"`
+	// ServerName selects the certificate name for HTTPS without changing the dial address.
+	ServerName string `mapstructure:"server_name"`
+}
+
 // LiteConfig pins local web, SSH and action policy and optional display metadata.
 type LiteConfig struct {
 	// Actions are advertised only by the Lite heartbeat. Empty disables custom actions.
@@ -74,6 +82,8 @@ type LiteConfig struct {
 	Zone string `mapstructure:"zone"`
 	// Origin is an HTTP(S) URL with a literal loopback IP, explicit nonzero port and no path, query or fragment.
 	Origin string `mapstructure:"origin"`
+	// WebRoutes apply to web sessions only, before the default origin.
+	WebRoutes []LiteWebRoute `mapstructure:"web_routes"`
 	// CloudflaredPath is the absolute path to the cloudflared executable.
 	CloudflaredPath string `mapstructure:"cloudflared_path"`
 	// Label is optional display text. The Worker stores null unless it matches [a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}.

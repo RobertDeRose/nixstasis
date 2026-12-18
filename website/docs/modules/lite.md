@@ -63,7 +63,7 @@ The Worker decides who can connect. The agent controls which local service the t
   publishing DNS. Ownership requires matching Access subject and email for disclosure and closing.
   Scoped administrators can also stop other leases. Only the owner receives connection details after a
   matching readiness report and Access check. SSH requires the pinned device key and the exact temporary operator key.
-- The agent limits routes to a configured loopback web origin, the dedicated SSH listener or its browser
+- The agent limits routes to locally configured loopback web origins, the dedicated SSH listener or its browser
   bridge. It enforces deadlines independently of the Worker. Browser renewal requires a connected shell. `traffic.go` samples the connector's local
   counters for renewal without reading request logs. See [Runtime Boundaries](../runtime-boundaries.md#lite).
 - Cleanup removes DNS and disconnects the tunnel before retiring Access. A failed cleanup holds the reservation

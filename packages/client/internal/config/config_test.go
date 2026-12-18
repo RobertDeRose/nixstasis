@@ -209,6 +209,8 @@ func TestLiteOptIn(t *testing.T) {
   team_name: example
   zone: example.test
   origin: http://127.0.0.1:80
+  web_routes:
+    - {path: /events, origin: "https://127.0.0.1:443", server_name: unit.example.test}
 `
 	if err := os.WriteFile(file, []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
@@ -222,6 +224,7 @@ func TestLiteOptIn(t *testing.T) {
 	want := LiteConfig{
 		Actions: []LiteAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary"}, {ID: "flash-leds", Label: "Flash LEDs", Type: "quick", Script: "/opt/flash.stary"}},
 		Enabled: true, SSHEnabled: true, TeamName: "example", Zone: "example.test", Origin: "http://127.0.0.1:80",
+		WebRoutes:       []LiteWebRoute{{Path: "/events", Origin: "https://127.0.0.1:443", ServerName: "unit.example.test"}},
 		CloudflaredPath: "/opt/cloudflared", Label: "Front panel", Host: "box.local",
 	}
 	if !reflect.DeepEqual(cfg.Lite, want) {

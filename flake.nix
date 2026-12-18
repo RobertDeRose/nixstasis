@@ -54,7 +54,7 @@
 
           src = ./packages/client;
           modRoot = ".";
-          vendorHash = "sha256-YcSImzcTNhVLNq9vFnDA0PIgQJYZm+HqMxHGHqW3CH4=";
+          vendorHash = "sha256-VMCYOdISB10qK68L9ShWknp7/LxbgThYl4s82/qKN4I=";
 
           env.CGO_ENABLED = "0";
 

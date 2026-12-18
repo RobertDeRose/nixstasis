@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"runtime"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -97,13 +96,11 @@ func startConnector(ctx context.Context, cfg config.LiteConfig, cf transport.Clo
 	if err := <-started; err != nil {
 		return nil, err
 	}
-	return &connector{done: done, ready: func(ctx context.Context) bool { return probe(ctx, addr) }}, nil
-}
-
-var metricsClient = &http.Client{
-	Transport:     &http.Transport{DisableKeepAlives: true},
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	Timeout:       time.Second,
+	return &connector{
+		done:    done,
+		ready:   func(ctx context.Context) bool { return probe(ctx, addr) },
+		traffic: trafficProbe(addr, cfg.Origin == sshOrigin),
+	}, nil
 }
 
 func probe(ctx context.Context, addr string) bool {

@@ -55,8 +55,11 @@ func fakeCloudflared() {
 		return
 	}
 	http.ListenAndServe(os.Args[6], http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/ready" {
+		switch r.URL.Path {
+		case "/ready":
 			io.WriteString(w, readyBody)
+		case "/metrics":
+			io.WriteString(w, "cloudflared_tunnel_total_requests 1\ncloudflared_tunnel_concurrent_requests_per_tunnel 0\n")
 		}
 	}))
 }
@@ -107,7 +110,7 @@ func TestLiteRun(t *testing.T) {
 			}
 			w.Write(raw)
 		case 2:
-			if !bytes.Contains(body, []byte(`"active":true`)) || !bytes.Contains(body, []byte(grant.LeaseID)) {
+			if !bytes.Contains(body, []byte(`"active":true`)) || !bytes.Contains(body, []byte(`"in_use":true`)) || !bytes.Contains(body, []byte(grant.LeaseID)) {
 				t.Errorf("missing readiness: %s", body)
 			}
 			io.WriteString(w, `{"data":{"commands":[]}}`)

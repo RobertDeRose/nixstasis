@@ -53,10 +53,12 @@ Allow the client to mark one action as `quick` for direct access on the list and
 actions in the detail menu. The same request and authorization rules apply to both. An LED helper owns
 its own cutoff. Only explicit technician confirmation adds a device to the visit.
 
-A lease has one operator, device, hostname and fixed expiry. Match both Access subject and email to
+A lease has one operator, device, hostname and renewable expiry. Match both Access subject and email to
 identify the owner. Reserve the device atomically and save each Cloudflare resource ID. Verify the exact
 Entra policy before publishing DNS and return only the tunnel credential for that lease.
 The connector uses a locally selected loopback service and validates the application audience.
+Use the dedicated connector's request and stream metrics for renewal. Require a fresh authorization
+and a matching active lease. Keep the same connector and keys so renewal preserves open streams.
 The lifecycle must survive lost responses and partial creation. Remove DNS and disconnect the connector before
 retiring the Access policy. Preserve an interrupted creation for a second reconciliation pass.
 

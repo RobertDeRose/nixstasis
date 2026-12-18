@@ -28,8 +28,10 @@ const (
 )
 
 type connector struct {
-	done  <-chan struct{}
-	ready func(context.Context) bool
+	done    <-chan struct{}
+	ready   func(context.Context) bool
+	traffic func(context.Context) bool
+	inUse   bool
 }
 
 type heartbeatClient interface {
@@ -39,6 +41,7 @@ type heartbeatClient interface {
 type lease struct {
 	leaseID       string
 	expires       int64
+	shortened     bool
 	authorization transport.LiteSSHAuthorize
 }
 
@@ -120,6 +123,17 @@ func (s *session) delay(idle time.Duration) time.Duration {
 	return delay
 }
 
+// observeUse retains a traffic sample until a successful heartbeat acknowledges
+// it, but discards the observation if the connector is no longer ready.
+func (s *session) observeUse(ctx context.Context, ready bool) bool {
+	p := s.process
+	if p == nil || p.traffic == nil {
+		return false
+	}
+	p.inUse = ready && (p.inUse || p.traffic(ctx)) && s.running()
+	return p.inUse
+}
+
 func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id string) {
 	s.access.hostKey = ""
 	if s.cfg.SSHEnabled {
@@ -134,6 +148,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		SSHHostKey:       s.access.hostKey,
 		SSHAuthorizedKey: s.active.authorization.PublicKey,
 	}
+	report.InUse = s.observeUse(ctx, report.Status.Active)
 	requested := time.Now()
 	requestCtx, cancel := context.WithTimeout(ctx, heartbeatTimeout)
 	defer cancel()
@@ -173,21 +188,6 @@ func (s *session) apply(ctx context.Context, grant transport.LiteGrant, requeste
 		return
 	}
 
-	// Keep the retry ceiling independent of the active credentials. Even an
-	// already expired shortening must prevent a later retry from restoring access.
-	if grant.LeaseID == s.last.leaseID {
-		grant.ExpiresAtMS = min(grant.ExpiresAtMS, s.last.expires)
-		s.last.expires = grant.ExpiresAtMS
-	}
-	deadline := time.UnixMilli(grant.ExpiresAtMS)
-	// Measure loss from dispatch, so time waiting on the API cannot buy time.
-	cutoff := minDeadline(requested.Add(maxLoss), deadline)
-	if ctx.Err() != nil || !cutoff.After(time.Now()) {
-		s.fail("invalid or expired Lite grant")
-		return
-	}
-
-	// Compare all route and credential fields without retaining the secret.
 	data, err := json.Marshal(grant.Cloudflare)
 	if err != nil {
 		s.fail("invalid Lite grant")
@@ -195,6 +195,15 @@ func (s *session) apply(ctx context.Context, grant transport.LiteGrant, requeste
 	}
 	digest := sha256.Sum256(data)
 	renew := s.pauseForRenewal(grant.LeaseID, digest)
+	next := s.boundLease(grant, renew)
+	deadline := time.UnixMilli(next.expires)
+	// Measure loss from dispatch, so time waiting on the API cannot buy time.
+	cutoff := minDeadline(requested.Add(maxLoss), deadline)
+	if ctx.Err() != nil || !cutoff.After(time.Now()) {
+		s.fail("invalid or expired Lite grant")
+		return
+	}
+
 	if !renew {
 		s.stop()
 		// Waiting for the old connector to exit can consume the remaining lease.
@@ -203,16 +212,34 @@ func (s *session) apply(ctx context.Context, grant transport.LiteGrant, requeste
 			return
 		}
 	}
-	s.active = lease{leaseID: grant.LeaseID, expires: grant.ExpiresAtMS, authorization: grant.SSHAuthorize}
+	s.active = next
 	s.last = s.active
 	if renew {
+		s.process.inUse = false
 		s.watchdog.Reset(time.Until(cutoff))
 	} else {
-		s.launch(ctx, grant.Cloudflare, digest, deadline, cutoff)
+		s.launch(ctx, grant.Cloudflare, digest, cutoff)
 	}
 	if s.active.ssh() && !s.access.authorize(s.active.authorization, cutoff, s.running) {
 		s.fail("SSH authorization failed")
 	}
+}
+
+// boundLease accepts an extension only on the same live connector that
+// reported use. Remember a shorter ceiling even if it already expired.
+func (s *session) boundLease(grant transport.LiteGrant, renew bool) lease {
+	next := lease{leaseID: grant.LeaseID, expires: grant.ExpiresAtMS, authorization: grant.SSHAuthorize}
+	if grant.LeaseID != s.last.leaseID {
+		return next
+	}
+	if next.expires < s.last.expires {
+		s.last.expires = next.expires
+		s.last.shortened = true
+	}
+	if !renew || !s.process.inUse || s.last.shortened || s.last.expires <= time.Now().UnixMilli() {
+		return s.last
+	}
+	return next
 }
 
 // pauseForRenewal stops the watchdog only for the same live connector.
@@ -221,8 +248,10 @@ func (s *session) pauseForRenewal(id string, digest [sha256.Size]byte) bool {
 	return id == s.active.leaseID && digest == s.current && s.running() && s.watchdog.Stop()
 }
 
-func (s *session) launch(ctx context.Context, cf transport.CloudflareGrant, digest [sha256.Size]byte, deadline, cutoff time.Time) {
-	runCtx, cancel := context.WithDeadline(ctx, deadline)
+func (s *session) launch(ctx context.Context, cf transport.CloudflareGrant, digest [sha256.Size]byte, cutoff time.Time) {
+	// The watchdog always fires at the earlier of lease expiry and heartbeat
+	// loss. A fixed context deadline would kill an extended SSH stream.
+	runCtx, cancel := context.WithCancel(ctx)
 	s.watchdog = time.AfterFunc(time.Until(cutoff), cancel)
 	s.cancel, s.canceled = cancel, runCtx.Done()
 	cfg := s.cfg

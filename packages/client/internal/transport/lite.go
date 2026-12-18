@@ -63,6 +63,7 @@ type LiteReport struct {
 	Actions          *ActionCatalog
 	Result           *ActionResult
 	Status           telemetry.ConnectionStatus
+	InUse            bool // Traffic through this lease, distinct from connector readiness.
 	LeaseID          string
 	Label, Host      string
 	SSHHostKey       string
@@ -127,6 +128,7 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 		Capabilities []string       `json:"capabilities"`
 		Status       struct {
 			Active bool   `json:"active"`
+			InUse  bool   `json:"in_use,omitzero"`
 			Error  string `json:"error,omitempty"`
 		} `json:"connection_status"`
 		LeaseID          string `json:"remote_access_lease_id,omitempty"`
@@ -139,6 +141,7 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 		Label: report.Label, Host: report.Host,
 	}
 	body.Status.Active, body.Status.Error = report.Status.Active, report.Status.Error
+	body.Status.InUse = report.InUse && report.Status.Active && report.LeaseID != ""
 	if report.SSHHostKey != "" {
 		body.Capabilities = append(body.Capabilities, "cloudflare-ssh-v1")
 		body.SSHHostKey = report.SSHHostKey

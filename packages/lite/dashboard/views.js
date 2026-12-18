@@ -6,6 +6,7 @@ import { browserUrl, launchChoice } from "./launch.js";
 import { actionStatus } from "./actions.js";
 import { child, el, message, text } from "./dom.js";
 import {
+	operatorLabels,
 	accessKind,
 	accessLock,
 	accessStatus,
@@ -284,15 +285,17 @@ function showList(view, mode, count) {
 /**
  * Show the current operator and scope, including any device list limit.
  * @param {Snapshot} model Current operator and scope.
+ * @param {import("../src/operator.ts").Profile|null} profile Optional display labels.
  * @return {void}
  */
-export function showOperator(model) {
-	text(el("operator"), model.email);
-	text(el("avatar"), model.email.slice(0, 2).toUpperCase());
+export function showOperator(model, profile) {
+	const { user, initials, scope } = operatorLabels(model, profile);
+	text(el("operator"), user);
+	text(el("avatar"), initials);
 	text(
 		el("scope"),
 		[
-			model.scope + (model.limited ? " (first " + deviceListLimit + ")" : ""),
+			scope + (model.limited ? " (first " + deviceListLimit + ")" : ""),
 			model.admin ? "Admin" : "Operator",
 		].join(" · "),
 	);

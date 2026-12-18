@@ -19,6 +19,8 @@ export default defineConfig(({ mode }) => ({
 			ENROLL: bindings.rateLimit({ namespace: "1001", simple: { limit: 120, period: 60 } }),
 			// Map approved device UUIDs to relative web UI paths rooted at /.
 			WEB_PATHS: bindings.json<Record<string, string>>({}),
+			// Optional display labels for Lite scopes without directory group names.
+			SCOPE_NAMES: bindings.json<Record<string, string>>({}),
 			ACCESS_TEAM: bindings.secret(),
 			ACCESS_AUD: bindings.secret(),
 			OPERATORS: bindings.secret(),

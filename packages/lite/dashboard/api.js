@@ -8,9 +8,9 @@ import {
 	SESSION_STATES,
 } from "../src/operator.ts";
 
-/** @import {Action, Device, Snapshot} from "../src/operator.ts" */
+/** @import {Action, Device, Profile, Snapshot} from "../src/operator.ts" */
 
-const DEVICES = "/api/operator/devices";
+const OPERATOR = "/api/operator";
 const READ_TIMEOUT = 15_000;
 const WRITE_TIMEOUT = 60_000;
 const INVALID = "Unexpected response. Reload to check your sign-in.";
@@ -148,7 +148,7 @@ export async function request(path, options, validate) {
 	const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 	let response, text;
 	try {
-		response = await fetch(DEVICES + path, {
+		response = await fetch(OPERATOR + path, {
 			redirect: "error",
 			cache: "no-store",
 			credentials: "same-origin",
@@ -164,12 +164,30 @@ export async function request(path, options, validate) {
 }
 
 /**
+ * @param {any} data Display labels from the verified operator profile.
+ * @return {data is Profile} Whether the fields have the expected shape.
+ */
+function validProfile(data) {
+	return (
+		typeof data?.email === "string" &&
+		typeof data.scope === "string" &&
+		nullableText(data.fullName) &&
+		nullableText(data.scopeName)
+	);
+}
+
+/** @return {Promise<Profile|null>} Presentation-only details, if available. */
+export function fetchProfile() {
+	return request("/profile", {}, validProfile).catch(() => null);
+}
+
+/**
  * Fetch and validate the operator's device list.
  * @param {AbortSignal} signal Cancel a superseded read.
  * @return {Promise<Snapshot>} Latest operator snapshot.
  */
 export function fetchDevices(signal) {
-	return request("", { signal }, validSnapshot);
+	return request("/devices", { signal }, validSnapshot);
 }
 
 /**
@@ -182,7 +200,7 @@ export function fetchDevices(signal) {
  */
 export async function postAction(id, action, input) {
 	return request(
-		"/" + encodeURIComponent(id) + "/" + action,
+		"/devices/" + encodeURIComponent(id) + "/" + action,
 		{
 			method: "POST",
 			headers: { "Content-Type": "application/json", "X-Lite-Action": "1" },

@@ -13,6 +13,9 @@ apply to Lite. The [Full device API](openapi/index.md) runs on Phoenix.
   exclusively for this limiter in the account, or choose an unused namespace. Registration uses the client IP
   (fallback `unknown`), pairing attempts use `pair:<Access subject>` and button events use
   `press:<runtime token hash>`. Exceeding the limit returns HTTP 429.
+- `SCOPE_NAMES` is an optional JSON map from Lite scope IDs to display names. The default is `{}`.
+  A configured label takes precedence over a matching directory group's display name. Labels have
+  no effect on permissions, group membership or enrollment.
 - `WEB_PATHS` is a JSON object keyed by enrollment UUID. The default `{}` opens every web UI at `/`.
   A configured path starts with `/` and contains at most 1,024 characters. Segments use ASCII letters,
   digits, underscores, hyphens and dots. Segments cannot start with a dot or be empty. A single trailing
@@ -160,6 +163,17 @@ The Worker verifies `Cf-Access-Jwt-Assertion` using RS256, the team issuer
 `https://<ACCESS_TEAM>.cloudflareaccess.com` and `ACCESS_AUD`. It requires `exp`, `sub` and `email`.
 Lease ownership requires **both** the original subject and lowercase email. Only the owner can receive
 connection details. The owner and scoped administrators can close the lease.
+
+### Account labels
+
+`GET /api/operator/profile` returns the verified `email` and `scope` plus nullable `fullName` and
+`scopeName`. The dashboard requests these labels separately from device polling. It uses the part
+of the email before `@` when there is no full name, and the scope ID when there is no group label.
+
+The Worker checks the email returned by [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/#user-identity)
+against the verified operator. It reads the profile name or OIDC `name` and looks for a group whose
+ID, mail nickname, name or display name matches the scope, ignoring case. Other memberships stay
+out of the response. A failed identity lookup leaves the device list and authorization unchanged.
 
 ### Device list
 

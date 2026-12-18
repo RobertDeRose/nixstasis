@@ -1,6 +1,12 @@
 /** @fileoverview Same-origin dashboard requests and operator response validation. */
 
-import { validCatalog, RUN_STATES, SESSION_KINDS, SESSION_STATES } from "../src/operator.ts";
+import {
+	validDisplayName,
+	validCatalog,
+	RUN_STATES,
+	SESSION_KINDS,
+	SESSION_STATES,
+} from "../src/operator.ts";
 
 /** @import {Action, Device, Snapshot} from "../src/operator.ts" */
 
@@ -33,6 +39,7 @@ function validDevice(d) {
 		typeof d.mac !== "string" ||
 		!nullableText(d.host) ||
 		!nullableText(d.label) ||
+		(d.displayName !== null && !validDisplayName(d.displayName)) ||
 		!Number.isFinite(d.lastSeen) ||
 		!(d.pressedAt === null || Number.isFinite(d.pressedAt)) ||
 		![d.online, d.pending, d.sharedIp, d.web, d.failed].every((v) => typeof v === "boolean")

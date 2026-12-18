@@ -30,6 +30,7 @@ export type Device = {
 	web: number;
 	action_catalog: string | null;
 	label: string | null;
+	display_name: string | null;
 	host: string | null;
 	/** Daily digest of the device's public egress address. */
 	network: string | null;

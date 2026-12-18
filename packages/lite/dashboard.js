@@ -5,6 +5,7 @@ import { fetchDevices, postAction } from "./dashboard/api.js";
 import { bindActions, updateActions } from "./dashboard/actions.js";
 import { bindControls } from "./dashboard/controls.js";
 import { bindDialog, closeDialog, revalidateDecision } from "./dashboard/dialog.js";
+import { bindRename, updateRename } from "./dashboard/rename.js";
 import { bindSsh, updateSsh } from "./dashboard/ssh.js";
 import { announce, el, message } from "./dashboard/dom.js";
 import { deviceHash, lockKey, name, nextExpiry } from "./dashboard/state.js";
@@ -67,6 +68,7 @@ function redraw() {
 	if (!view) return;
 	expiry = nextExpiry(view.model.devices, view.now);
 	render(view);
+	updateRename(view);
 	updateSsh(view);
 	updateActions(view);
 	revalidateDecision(view);
@@ -106,11 +108,11 @@ function updateVisit(edit, status) {
  * @param {Action} action Requested operation.
  * @param {Record<string,string>} input Operation-specific fields.
  * @param {(reason:string) => void} [report] Override the page error destination.
- * @return {Promise<void>} Resolves after requesting a replacement snapshot.
+ * @return {Promise<boolean>} Whether the server accepted this write for the same visit.
  */
 async function change(d, action, input, report = (reason) => message("error", reason)) {
 	const key = lockKey(d.id, action);
-	if (pending.has(key)) return;
+	if (pending.has(key)) return false;
 	pending.set(key, action);
 	const owner = visit;
 
@@ -125,6 +127,7 @@ async function change(d, action, input, report = (reason) => message("error", re
 	completed.add(key);
 	await refresh();
 	if (failure && visit === owner) report(failure);
+	return !failure && visit === owner;
 }
 
 /**
@@ -160,6 +163,7 @@ async function refresh() {
 		model = null;
 		fresh = false;
 		updateSsh(null);
+		updateRename(null);
 		updateActions(null);
 		closeDialog();
 		unavailable(error instanceof Error ? error.message : "Service unavailable");
@@ -174,6 +178,7 @@ async function refresh() {
 bindTheme();
 bindDialog(getView, change);
 bindSsh(getView, change);
+bindRename(getView, change);
 bindActions(getView, change);
 bindControls(getView, mark, change, redraw);
 el("clear-visit").onclick = () => {

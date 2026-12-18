@@ -621,6 +621,35 @@ summary .icon {
 	margin-top: 8px;
 	font-size: 0.875rem;
 }
+#device-heading {
+	gap: 0.125rem;
+}
+#rename {
+	flex: none;
+	width: 2.75rem;
+	min-height: 2.75rem;
+	border-radius: 0.375rem;
+}
+#rename:hover:not(:disabled) {
+	background: var(--selected);
+}
+#rename-form {
+	max-width: 30rem;
+}
+#display-name {
+	display: block;
+	width: 100%;
+	margin: 0.375rem 0 0.625rem;
+	font-size: 1rem;
+}
+#rename-form .flex {
+	flex-wrap: wrap;
+}
+#rename-error {
+	color: var(--color-error);
+	margin-bottom: 0.5rem;
+	font-size: 0.875rem;
+}
 .hero .actions {
 	margin-top: 20px;
 	flex-wrap: wrap;

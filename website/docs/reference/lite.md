@@ -160,12 +160,14 @@ connection details. The owner and scoped administrators can close the lease.
 `GET /api/operator/devices` returns `now`, `email`, `scope`, `admin`, `ssh`, `limited` and `devices` in
 `data`. The list includes approved devices in scope and, for administrators, pending candidates. It returns
 up to 250 entries and sets `limited` when more match. Recent presses sort first, followed by reservations,
-online status, label or name, and MAC.
+online status, display name (falling back to label then registered name) and MAC.
 
 Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `lastSeen`, `online`, `web`, `failed`,
 `pressedAt` and `sharedIp`. The last field compares daily digests of public client IPs. The
 following fields can be null.
 
+- `displayName` holds the administrator's override or null. Heartbeats update the reported `label`
+  independently. The dashboard searches both values.
 - `actions` contains the public registration or null. `run` contains the last action label and state
   or null. The states are `queued`, `sent`, `succeeded`, `failed`, `cancelled`, `expired` and `unconfirmed`.
 - `ssh` contains `fingerprint`, `pinned` and `changed` when a host key is available to an administrator or SSH operator.
@@ -190,6 +192,7 @@ scope or enrollment state has changed. A rejection with pairing fields cannot re
 |------------|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
 | `approve`  | `code`, `scope`            | Administrator matches the pending device's pairing code and assigns the displayed scope.                                                |
 | `reject`   | `code`, `scope` if pending | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
+| `rename`   | `name`, `previous`         | Administrator changes or clears the display name of an approved device in scope.                                                        |
 | `run`      | `action`, `revision`       | Request one advertised ID on an online device in scope. Only one request can be pending per device.                                     |
 | `open`     | None                       | Reserve web access on an online device advertising web support.                                                                         |
 | `pin-ssh`  | `fingerprint`              | Administrator supplies the reported key's `SHA256:…` fingerprint. Requires an online device, a new pin and no lease, including cleanup. |
@@ -197,7 +200,11 @@ scope or enrollment state has changed. A rejection with pairing fields cannot re
 | `terminal` | None                       | SSH operator reserves the device's advertised temporary key for the browser terminal on a pinned device.                                |
 | `close`    | `lease`                    | Owner or scoped administrator stops the matching lease by UUID.                                                                         |
 
-A request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
+For `rename`, send the previous `displayName` in `previous`, using an empty string for null. Send a
+single line of up to 64 characters in `name` or an empty string to restore the reported name. HTTP 409
+means the previous value, scope or enrollment state no longer matches. Refresh before editing again.
+
+A `run` request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
 A changed catalog, device revocation or lost scope cancels pending work. The Worker marks a selection
 sent before returning it once, with a 30-second execution deadline. If no result arrives within 90
 seconds of dispatch the outcome is unconfirmed. A new operator request is required to try again.
@@ -280,9 +287,10 @@ authenticated [button event](#button) and never retries.
 
 D1 `audit` rows contain `id`, `at`, `device_id`, `actor` (Access subject or `system`), `action` and
 `lease_id`. The last field holds the lease UUID for access, the corresponding request UUID for a
-custom action, or null for enrollment and pinning.
+custom action, or null for enrollment, renaming and pinning.
 
 - Enrollment and pinning record `approved`, `rejected` (including revocation) and `ssh-host-pinned`.
+- Setting or clearing a display name records `renamed`.
 - Custom actions record `action:<id>`, then `action-sent` or `action-cancelled` on a delivery decision
   and `action-succeeded` or `action-failed` for an accepted result.
 - Access records `requested`, `ssh-requested` or `terminal-requested`, `provisioned`, `failed`, `stopped`, `withdrawn` and `closed`.

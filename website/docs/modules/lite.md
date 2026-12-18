@@ -27,7 +27,8 @@ The Worker decides who can connect. The agent controls which local service the t
 - `dashboard.js` coordinates the browser modules in `dashboard/`. `api.js` sends requests and validates
   responses. `state.js` holds pure display and action rules. `controls.js` handles navigation, filters and
   actions. `visit.js` keeps visit selections in this tab. `views.js`, `ssh.js` and `dialog.js` render the
-  device views, SSH controls and dialogs using `dom.js`.
+  device views, SSH controls and dialogs using `dom.js`. `rename.js` keeps display name edits tied to
+  the selected device and operator through dashboard refreshes.
 - The dashboard bundles Full's logo and Noto Sans font. `dashboard/theme.js` manages the browser's
   appearance preference. `dashboard.css` follows Full's default Coherent Current colors in both modes.
   `test/theme.test.mjs` checks them against the server's `assets/css/app.css`.

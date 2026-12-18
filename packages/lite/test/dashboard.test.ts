@@ -16,6 +16,7 @@ import {
 import { editVisit, loadVisit, saveVisit } from "../dashboard/visit.js";
 import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboard/api.js";
 import {
+	name,
 	nativeTarget,
 	terminalUrl,
 	accessKind,
@@ -54,6 +55,7 @@ const device: Device = {
 	id: "a",
 	name: "unit",
 	label: "AP-0427",
+	displayName: null,
 	mac: "AA:BB:CC:DD:EE:FF",
 	host: "unit.local",
 	online: true,
@@ -93,6 +95,14 @@ const ssh: Session = {
 };
 
 describe("identification", () => {
+	it("prefers the shared display name while keeping reported identifiers searchable", () => {
+		const renamed = { ...device, displayName: "Front entrance" };
+		expect(name(renamed)).toBe("Front entrance");
+		expect(name(device)).toBe("AP-0427");
+		for (const text of ["entrance", "0427", "unit.local", device.mac])
+			expect(matchesFilter(renamed, text, "all")).toBe(true);
+		expect(lockKey(device.id, "rename")).toBe(adminLock(device.id));
+	});
 	it("combines text and status and excludes pending devices from online", () => {
 		expect(matchesFilter(device, " LOCAL ", "online")).toBe(true);
 		expect(matchesFilter({ ...device, pending: true }, "", "online")).toBe(false);

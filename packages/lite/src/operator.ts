@@ -77,6 +77,7 @@ export function validCatalog(value: unknown): value is Catalog {
 
 /** Actions accepted by the operator API. */
 export const ACTIONS = [
+	"rename",
 	"approve",
 	"reject",
 	"open",
@@ -107,12 +108,23 @@ export type Session = {
 	terminalUrl?: string;
 	native?: boolean;
 };
+/** Accept a single line of display text without control or bidi override characters. */
+export function validDisplayName(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		value.length <= 64 &&
+		/[^\s\p{Cf}]/u.test(value) &&
+		!/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(value)
+	);
+}
+
 /** Dashboard device projection. Times are server epoch milliseconds. */
 export type Device = {
 	id: string;
 	name: string;
 	mac: string;
 	label: string | null;
+	displayName: string | null;
 	host: string | null;
 	lastSeen: number;
 	pressedAt: number | null;

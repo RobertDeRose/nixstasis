@@ -3,7 +3,7 @@ import { operator } from "./auth.ts";
 import { body, check, json, problem } from "./common.ts";
 import { ACTIONS } from "./operator.ts";
 import { uuid } from "./constants.ts";
-import { register, heartbeat, decide, listDevices } from "./devices.ts";
+import { register, heartbeat, decide, rename, listDevices } from "./devices.ts";
 import { button, prunePresses } from "./identify.ts";
 import { prepareNative, connectNative, pruneNative } from "./native.ts";
 import { pinHost } from "./ssh.ts";
@@ -45,6 +45,9 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	check(op, 404, "Not found");
 	const input = await body(req);
 	switch (op) {
+		case "rename":
+			await rename(env, user, id, input.name, input.previous);
+			break;
 		case "approve":
 		case "reject":
 			await decide(env, user, id, op === "approve", input.code, input.scope);

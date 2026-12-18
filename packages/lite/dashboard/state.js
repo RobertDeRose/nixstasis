@@ -40,6 +40,7 @@ export function lockKey(id, action) {
 	switch (action) {
 		case "run":
 			return "run:" + id;
+		case "rename":
 		case "approve":
 		case "reject":
 			return adminLock(id);
@@ -63,7 +64,7 @@ export function canRun(d) {
  * @return {string} Operator-facing name.
  */
 export function name(d) {
-	return d.label || d.name || d.mac;
+	return d.displayName || d.label || d.name || d.mac;
 }
 
 /**
@@ -106,7 +107,7 @@ export function canOpen(d) {
 export function matchesFilter(d, query, filter) {
 	const term = query.trim().toLowerCase();
 	return (
-		[d.name, d.mac, d.label, d.host].some((v) => v?.toLowerCase().includes(term)) &&
+		[d.displayName, d.name, d.mac, d.label, d.host].some((v) => v?.toLowerCase().includes(term)) &&
 		(filter === "all" ||
 			(filter === "online" && usable(d)) ||
 			(filter === "pending" && d.pending) ||

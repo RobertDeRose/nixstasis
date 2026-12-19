@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -70,6 +77,7 @@ exit ${sshStatus}
 				readFileSync(join(root, "known_hosts"), "utf8").trim(),
 				hostname + " " + hostKey,
 			);
+			appendFileSync(config, "  ForwardAgent yes\n  ForwardX11 yes\n");
 			const result = execFileSync(
 				"ssh",
 				["-G", "-F", config, "ssh://nixstasis-support@" + hostname],
@@ -77,6 +85,8 @@ exit ${sshStatus}
 			);
 			assert.match(result, /stricthostkeychecking (yes|true)/);
 			assert.match(result, /identityagent none/);
+			assert.match(result, /forwardagent (no|false)/);
+			assert.match(result, /forwardx11 (no|false)/);
 			assert.ok(result.includes("identityfile ~/.ssh/nixstasis-lite/" + lease + "/key"));
 			assert.match(result, /proxycommand cloudflared access ssh --hostname %h/);
 			child.stdin.end("\n");

@@ -143,7 +143,11 @@ async function connect() {
 				state("Connected", true);
 				ws.send(JSON.stringify(size()));
 				if (!stop.disabled) terminal.focus();
-			} else if (event.data instanceof ArrayBuffer) terminal.write(new Uint8Array(event.data));
+			} else if (event.data instanceof ArrayBuffer) {
+				terminal.write(new Uint8Array(event.data), () => {
+					if (ws === socket && ws.readyState === WebSocket.OPEN) ws.send("ack");
+				});
+			}
 		};
 		ws.onclose = (event) => {
 			clearTimeout(timeout);

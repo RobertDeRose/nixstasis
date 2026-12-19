@@ -268,8 +268,11 @@ The response data contains `device`, `name`, `host`, `expires`, `hostname` and a
 The page opens `wss://<hostname>/socket`. The poller checks the exact hostname and dashboard origin.
 The first message carries the ticket and `size` with `cols` and `rows`. The poller checks the signature
 and timestamp, accepting tickets up to 45 seconds old with at most five seconds of forward clock skew.
-One shell may run at a time. After `ready`, binary messages carry terminal bytes, and text messages
-from the browser update the size. Reconnecting requires a new ticket and starts a new shell.
+One shell may run at a time. After `ready`, binary messages carry terminal bytes. The browser
+sends text messages with the JSON size or the literal `ack` after xterm.js parses each output
+frame. The bridge allows 16 unacknowledged frames of up to 32 KiB each. It closes the socket
+if the window stays full for 75 seconds while output is waiting or if the 64-message SSH input
+queue overflows. Reconnecting requires a new ticket and starts a new shell.
 
 ## Polling and leases
 
@@ -296,7 +299,8 @@ from the browser update the size. Reconnecting requires a new ticket and starts 
   the local deadline to 65 minutes from receipt. Longer grants are rejected. This tolerance
   never extends the heartbeat loss deadline.
 - For browser SSH, only a connected shell counts as use. Loading the page or checking readiness does
-  not extend the reservation. The poller discards the private key on teardown.
+  not extend the reservation. A connector retry for the same unexpired lease, route and authorization
+  retains the private key and ticket replay guard. The poller discards both when the lease ends.
 - For web and native SSH, the client samples the dedicated connector's loopback `/metrics` endpoint. An increase in
   `cloudflared_tunnel_total_requests` counts for web. A positive
   `cloudflared_tunnel_concurrent_requests_per_tunnel` counts for web and native SSH, including

@@ -117,6 +117,8 @@ Host $host
   StrictHostKeyChecking yes
   UpdateHostKeys no
   BatchMode yes
+  ForwardAgent no
+  ForwardX11 no
   ClearAllForwardings yes
   ProxyCommand cloudflared access ssh --hostname %h
 Host *

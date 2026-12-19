@@ -339,6 +339,9 @@ during the session persist.
 1. Install OpenSSH server and ensure the device has a unique Ed25519 host key. Run
    `sudo systemctl enable --now nixstasis-lite-sshd.service`. Keep its
    [standalone configuration](../runtime-boundaries.md#lite) separate from the system daemon.
+   The `nixstasis` service user must be able to read `/run/nixstasis-lite-sshd.pid` and the
+   root-owned listener's `comm`, `status` and `cmdline` files under `/proc/<pid>/`.
+   The poller uses them to verify the dedicated listener before advertising SSH.
 2. Set `lite.ssh_enabled: true` and run `sudo systemctl restart nixstasis-poll.service`. The device
    advertises SSH when its dedicated daemon and [key authority](../reference/contracts.md#ssh-authority-sockets)
    are available.
@@ -414,7 +417,8 @@ Keep the installed Python and Cloudflare executables available. Repeat the insta
 #### Optional links for the manual exchange
 
 Run `packages/lite/bin/nixstasis-lite-ssh --links example.com` for the same exchange. After Access
-sign-in the helper waits with a temporary OpenSSH profile for this lease. Keep it open while connecting.
+sign-in the helper waits with a temporary OpenSSH profile for this lease. The profile disables agent,
+X11 and port forwarding. Keep the helper open while connecting.
 
 - **Copy SSH command** selects the profile explicitly with `ssh -F`. Paste it into another local terminal.
 - **Open in Terminal** sends `ssh://nixstasis-support@ssh-<lease>.<zone>` to the registered SSH app.
@@ -441,6 +445,9 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
 - **Waiting for Cloudflare Access persists.** Check the lease hostname, proxied DNS record, Access
   application and team sign-in page. Lite expects the team page to name the application before any
   identity provider redirect. The check retries automatically within the original lease deadline.
+- **SSH is missing on an online device.** Check the dedicated unit and [listener files](#enable-a-device)
+  as the poller's service user. A restricted procfs mount such as `hidepid=2` or a systemd process
+  visibility policy can hide the root-owned listener. Keep SSH disabled if the poller cannot verify it.
 - **SSH sign-in failed.** Choose **Stop access**, restart the helper and request SSH with its new key.
 - **Operator access changes.** Have a scoped administrator stop outstanding leases, remove the operator
   from the map and revoke their Access session. If a bad map disabled access, correct and republish the

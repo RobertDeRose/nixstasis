@@ -53,7 +53,7 @@ type Route = Pick<Lease, "id" | "kind" | "hostname" | "aud">;
  * A redirect alone can precede the Access application reaching the login service.
  * @param env Team and DNS zone for the deployment.
  * @param lease Existing reservation with the expected Access audience.
- * @param path Exact destination used by the dashboard or SSH helper.
+ * @param path Exact destination used by the dashboard or SSH client.
  * @return False on propagation delays, malformed redirects or network errors.
  */
 export async function accessReady(

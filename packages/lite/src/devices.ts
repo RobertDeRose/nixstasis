@@ -260,7 +260,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
     d.action_catalog,i.digest AS icon_digest,i.dark_digest,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
-    l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,l.native,
+    l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,
     json_extract(l.resources,'$.access_path') AS access_path
     FROM devices d LEFT JOIN leases l ON l.device_id=d.id
     LEFT JOIN device_icons i ON i.device_id=d.id
@@ -316,7 +316,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 								}
 							: null,
 					failed: !!d.fault,
-					session: await leaseView(d, user, now, env.WEB_PATHS),
+					session: leaseView(d, user, now, env.WEB_PATHS),
 				};
 			}),
 		),

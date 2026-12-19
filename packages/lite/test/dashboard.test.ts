@@ -19,7 +19,6 @@ import {
 	name,
 	operatorLabels,
 	deviceIconHash,
-	nativeTarget,
 	terminalUrl,
 	accessKind,
 	accessLock,
@@ -91,11 +90,14 @@ const web: Session = {
 	url: "https://unit.example.test/",
 	sshConnection: null,
 };
+const sshId = crypto.randomUUID();
+const hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A".repeat(43);
 const ssh: Session = {
 	...web,
+	id: sshId,
 	kind: "ssh",
 	url: null,
-	sshConnection: "unit.example.test host-key fingerprint",
+	sshConnection: { hostname: "ssh-" + sshId + ".example.test", hostKey },
 };
 
 describe("identification", () => {
@@ -383,7 +385,9 @@ describe("SSH", () => {
 	});
 	it("withdraws the copyable line on stale state, access changes and mismatches", () => {
 		const d = { ...device, session: ssh };
-		expect(connectionLine(operator, d, 30_999, true, false)).toBe(ssh.sshConnection);
+		expect(connectionLine(operator, d, 30_999, true, false)).toContain(
+			"ProxyCommand=cloudflared access ssh --hostname %h",
+		);
 		expect(connectionLine(operator, d, 31_000, true, false)).toBe("");
 		expect(connectionLine(operator, d, 1000, false, false)).toBe("");
 		expect(connectionLine(operator, d, 1000, true, true)).toBe("");
@@ -396,10 +400,7 @@ describe("SSH", () => {
 			{ ...d, session: { ...ssh, kind: "web" as const } },
 			{ ...d, session: { ...ssh, expires: 1000 } },
 			{ ...d, ssh: { pinned: false, changed: false, fingerprint: "other" } },
-			...[null, "first\nsecond", "line\r", "a\u2028b", "a\u2029b"].map((sshConnection) => ({
-				...d,
-				session: { ...ssh, sshConnection },
-			})),
+			{ ...d, session: { ...ssh, sshConnection: null } },
 			{ ...d, ssh: { pinned: true, changed: true, fingerprint: "other" } },
 		])
 			expect(connectionLine(operator, invalid, 1000, true, false)).toBe("");
@@ -487,6 +488,7 @@ describe("device panel handlers", () => {
 			visitKey: "visit",
 		};
 		const change = vi.fn<Parameters<typeof panel.bindSsh>[1]>();
+		panel.updateSsh(null);
 		panel.bindSsh(() => view, change);
 		panel.updateSsh(view);
 		return { view, change };
@@ -567,7 +569,7 @@ describe("device panel handlers", () => {
 		panel.updateSsh(view);
 		writeText.mockResolvedValueOnce(undefined);
 		await copy();
-		expect(writeText).toHaveBeenCalledWith(ssh.sshConnection);
+		expect(writeText).toHaveBeenCalledWith(connectionLine(operator, selected, 1000, true, false));
 		expect(control("#ssh-result").textContent).toBe("Copied.");
 		writeText.mockImplementationOnce(async () => {
 			view.fresh = false;
@@ -611,10 +613,18 @@ describe("device panel handlers", () => {
 		await control("#terminal-open").onclick();
 		panel.updateSsh(view);
 		expect(assign.mock.calls).toEqual(same ? [[terminalUrl]] : []);
+		expect(control("#terminal-options").hidden).toBe(false);
+		expect(control("#native-toggle").disabled).toBe(true);
+		expect(control("#ssh-note").textContent).toContain("Stop access");
+		view.selected = selected;
+		panel.updateSsh(view);
+		expect(control("#native-toggle").disabled).toBe(false);
+		await control("#native-toggle").onclick();
+		expect(control("#ssh-form").hidden).toBe(false);
 	});
 	it("rejects a stale form and routes errors according to the current selection", () => {
 		const { view, change } = setup(device);
-		void control("#manual-toggle").onclick();
+		void control("#native-toggle").onclick();
 		const submit = () => control("#ssh-form").onsubmit({ preventDefault: vi.fn() });
 		const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A".repeat(43);
 		control("#ssh-input").value = key;
@@ -715,22 +725,37 @@ describe("operator responses", () => {
 it("confines browser and native launch targets to their own ready SSH leases", () => {
 	const id = crypto.randomUUID();
 	const h = "ssh-" + id + ".example.test";
-	const line = h + " key fp";
 	const d = {
 		...device,
 		ssh: { ...device.ssh!, terminal: true },
-		session: { ...ssh, id, sshConnection: line },
+		session: { ...ssh, id, sshConnection: { hostname: h, hostKey } },
 	};
-	expect(nativeTarget(d, line)?.url).toBe("ssh://nixstasis-support@" + h);
-	expect(nativeTarget(d, line)?.command).toContain("nixstasis-support@" + h);
+	const command = connectionLine(operator, d, 1000, true, false);
+	expect(command).toContain("nixstasis-support@" + h);
+	expect(command).toContain("KnownHostsCommand=/bin/echo %h " + hostKey);
+	expect(command).toContain("StrictHostKeyChecking=yes");
+	expect(command).toContain("IdentityAgent=none");
+	expect(command).toContain(
+		"cloudflared access login --quiet https://" + h + "/ >/dev/null && ssh",
+	);
+	const render = (hostname: string, key: string) =>
+		connectionLine(
+			operator,
+			{ ...d, session: { ...d.session, sshConnection: { hostname, hostKey: key } } },
+			1000,
+			true,
+			false,
+		);
+	for (const key of [hostKey + "\n", hostKey + "' bad", "bad"]) expect(render(h, key)).toBe("");
 	for (const bad of [
 		h + "/path",
 		h + ";other",
+		h + "\n",
 		h + "@evil.test",
 		"ssh-" + crypto.randomUUID() + ".example.test",
 		h + ":22",
 	])
-		expect(nativeTarget(d, bad)).toBeNull();
+		expect(render(bad, hostKey)).toBe("");
 	const url = "https://term-" + id + ".example.test/";
 	const ready = { ...d, session: { ...d.session, sshConnection: null, terminalUrl: url } };
 	expect(terminalUrl(operator, ready, 1000)).toBe(url);

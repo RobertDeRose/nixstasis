@@ -9,7 +9,7 @@ Both use the same Go client.
 |---------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------|
 | `packages/server`                                 | The server, written in Elixir with Phoenix.                                                                                  |
 | `packages/client`                                 | The client that runs on each device, written in Go.                                                                          |
-| `packages/lite`                                   | The optional Cloudflare Worker, D1 schema, technician dashboard and SSH helper.                                              |
+| `packages/lite`                                   | The optional Cloudflare Worker, D1 schema and technician dashboard.                                                          |
 | `packages/caddy`                                  | The Caddy image with the AuthCrunch plugin.                                                                                  |
 | `packages/frp`                                    | The FRPS image, the pinned FRP download script, and the FRPS config renderer.                                                |
 | `packages/shared/e2e_log_viewer`                  | The E2E log viewer shared by the static report export and LiveDashboard.                                                     |
@@ -55,8 +55,7 @@ Both use the same Go client.
 | `index.html`, `dashboard.css`, `public/` | Dashboard markup, styles, initial theme and static response headers.           |
 | `migrations/`                            | D1 schema for enrollment, access, button events, action requests and audit.    |
 | `examples/`                              | Stary scripts for device-registered actions.                                   |
-| `bin/`                                   | Technician SSH helper.                                                         |
-| `test/`                                  | Worker and dashboard tests plus Node tests for the broker and SSH helper.      |
+| `test/`                                  | Worker and dashboard tests plus Node tests for the broker and theme.           |
 | `cloudflare.config.ts`                   | Worker entry point, assets, bindings, preview settings and cleanup schedule.   |
 
 Each package's architecture is described in the [Module Reference](modules/index.md).

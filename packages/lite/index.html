@@ -235,44 +235,32 @@
 							<button
 								id="native-toggle"
 								type="button"
-								aria-controls="native-launch"
+								aria-controls="ssh-form"
 								aria-expanded="false"
 							>
 								Native SSH
 							</button>
 						</div>
 						<a class="button primary" id="terminal-link" href="/" hidden>Connect to terminal ↗</a>
-						<div id="native-launch" hidden>
-							<div id="launch-options" hidden>
-								<div class="flex">
-									<a id="launch-open" class="button primary">Open in Terminal ↗</a>
-									<button id="launch-copy" type="button">Copy SSH command</button>
-								</div>
-								<p>
-									Use once within two minutes on a computer with the Lite SSH helper. Sign in with
-									the same account when prompted.
-								</p>
-							</div>
-							<output id="launch-result" role="status"></output>
-						</div>
-						<button
-							type="button"
-							id="manual-toggle"
-							class="link"
-							aria-controls="ssh-form"
-							aria-expanded="false"
-							hidden
-						>
-							Use a public key manually
-						</button>
 						<form id="ssh-form" hidden>
 							<p id="pin-guide">
 								Obtain the host fingerprint independently from the device or a trusted admin. Enter
 								it here to verify the reported key before pinning.
 							</p>
 							<p id="key-guide">
-								Run <code>nixstasis-lite-ssh --links</code> on your computer. Paste its temporary
-								public key below. Never paste a private key.
+								On macOS or Linux, use OpenSSH 8.5+ and
+								<a
+									href="https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/"
+									target="_blank"
+									rel="noopener noreferrer"
+									>download cloudflared</a
+								>
+								if needed. Run this in your local terminal and keep it open.
+								<code
+									>lite_dir=$(mktemp -d) &amp;&amp; ssh-keygen -q -t ed25519 -N '' -C '' -f
+									"$lite_dir/key" &amp;&amp; awk '{print $1, $2}' "$lite_dir/key.pub"</code
+								>
+								Paste only the public key below. Never paste a private key.
 							</p>
 							<label for="ssh-input" id="ssh-label"></label>
 							<textarea
@@ -286,42 +274,24 @@
 							<button type="submit" class="primary" id="ssh-submit"></button>
 						</form>
 						<div id="ssh-ready" hidden>
+							<label for="ssh-line"
+								>Run in the same terminal and sign in to Cloudflare Access when prompted.</label
+							>
+							<textarea
+								id="ssh-line"
+								rows="4"
+								readonly
+								autocomplete="off"
+								spellcheck="false"
+							></textarea>
 							<div class="flex">
-								<a class="button primary" id="native-open">Open in Terminal ↗</a
-								><button type="button" id="native-copy">Copy SSH command</button>
+								<button type="button" id="ssh-copy">Copy SSH command</button>
+								<span id="ssh-result" role="status"></span>
 							</div>
 							<p>
-								First paste the connection line into the waiting helper. When it says Ready, use the
-								SSH command or a configured terminal app.
+								When finished, choose Stop access and delete the temporary key pair from
+								<code>"$lite_dir"</code>.
 							</p>
-							<code id="native-pin"></code>
-							<output id="native-result" role="status"></output>
-							<details>
-								<summary>Set up SSH links</summary>
-								<p>
-									To use Open in Terminal, put
-									<code>Include ~/.ssh/nixstasis-lite/*/config</code> at the top of
-									<code>~/.ssh/config</code> once. Copy SSH command works without this change. Press
-									Enter in the helper when finished to delete the key.
-								</p>
-							</details>
-							<details open>
-								<summary>Connection for the helper</summary>
-								<label for="ssh-line"
-									>Paste this line into the waiting nixstasis-lite-ssh helper.</label
-								>
-								<textarea
-									id="ssh-line"
-									rows="3"
-									readonly
-									autocomplete="off"
-									spellcheck="false"
-								></textarea>
-								<div class="flex">
-									<button type="button" id="ssh-copy">Copy connection</button>
-									<span id="ssh-result" role="status"></span>
-								</div>
-							</details>
 						</div>
 					</section>
 				</article>

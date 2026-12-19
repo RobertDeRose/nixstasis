@@ -378,60 +378,30 @@ allow up to 75 seconds for the old connection to clear.
 
 ### Connect from a technician machine
 
-#### Set up automatic native SSH
+Use a macOS or Linux terminal with OpenSSH 8.5 or later and
+[cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)
+on your path. The [browser terminal](#open-a-browser-terminal) needs no local installation.
+Only one reservation can be active per device. To switch from a browser terminal, choose **Stop access**
+and wait for cleanup.
 
-Install OpenSSH, Python 3.9 or newer and [client-side cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/use-cases/ssh/ssh-cloudflared-authentication/)
-on macOS or Linux. From the repository root run the installer with the dashboard hostname and
-the tunnel zone. Use bare names without paths or URL schemes.
+1. Choose **Native SSH** in device details. In a local shell, generate a temporary key pair and
+   display its public key. Keep this shell open.
 
-```sh
-packages/lite/bin/nixstasis-lite-native --install console.example.com example.com
-```
+   ```bash
+   lite_dir=$(mktemp -d) && ssh-keygen -q -t ed25519 -N '' -C '' -f "$lite_dir/key" &&
+     awk '{print $1, $2}' "$lite_dir/key.pub"
+   ```
 
-For **Open in Terminal**, put `Include ~/.ssh/nixstasis-lite/openssh.conf` at the top of
-`~/.ssh/config` once. Use a registered `ssh://` handler that honors OpenSSH configuration.
-The helper's profile matches only `*.lite-ssh.invalid`. The installer leaves your main configuration
-untouched. **Copy SSH command** selects the same profile with `ssh -F` and works without the Include.
-Keep the installed Python and Cloudflare executables available. Repeat the installer if their paths change.
+2. Paste only the displayed `ssh-ed25519` line into Lite and choose **Request SSH**.
+3. Once ready, choose **Copy SSH command** and run it in the same shell. Sign in to Cloudflare
+   Access as the same operator. The command uses the reservation hostname, the pinned device key
+   and `cloudflared` as the OpenSSH proxy. It leaves your SSH configuration and agent unchanged.
+4. When finished, exit SSH and choose **Stop access**. Disconnecting alone leaves the device reserved.
+   Even if setup failed, remove the temporary files from the shell where you created them.
 
-#### Start a native session
-
-1. Choose **Native SSH** on the device. This prepares a one-use link for two minutes without reserving the board.
-2. Choose **Open in Terminal** and accept the browser's prompt, or choose **Copy SSH command** and
-   run it in a local terminal. Both choices use the same link. Sign in with the same operator account.
-3. Wait for the helper to request access and verify the pinned host. It generates a fresh Ed25519 key
-   on the computer and registers the public key automatically.
-4. Exit the shell normally. The helper removes the temporary files and requests closure of this lease.
-   If interrupted, check the device and use **Stop access** if needed. Get a new link for a new shell.
-
-#### Connect with a manually supplied key
-
-1. Install OpenSSH and [client-side cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/use-cases/ssh/ssh-cloudflared-authentication/)
-   on macOS or Linux. From the repository root run `packages/lite/bin/nixstasis-lite-ssh example.com`
-   with your bare zone. The helper also accepts `NIXSTASIS_LITE_ZONE` or prompts for the zone.
-2. Leave the helper running. Choose **Use a public key manually**. Paste only the temporary **public**
-   key into the device detail page and choose **Request SSH**.
-3. Once the device and Access are ready, choose **Copy connection**. Paste the line into the waiting
-   helper. It checks the zone and temporary key fingerprint, pins the approved host key and starts
-   `cloudflared access login` at the lease's HTTPS root. Complete browser sign-in when prompted.
-   The helper discards the printed token and starts OpenSSH only after sign-in succeeds.
-4. Choose **Stop access** after disconnecting. The helper removes temporary key files on normal exit.
-   The lease stays open until stopped, withdrawn or expired. Use a fresh key for each request.
-
-#### Optional links for the manual exchange
-
-Run `packages/lite/bin/nixstasis-lite-ssh --links example.com` for the same exchange. After Access
-sign-in the helper waits with a temporary OpenSSH profile for this lease. The profile disables agent,
-X11 and port forwarding. Keep the helper open while connecting.
-
-- **Copy SSH command** selects the profile explicitly with `ssh -F`. Paste it into another local terminal.
-- **Open in Terminal** sends `ssh://nixstasis-support@ssh-<lease>.<zone>` to the registered SSH app.
-  Use an app that honors OpenSSH configuration. Put `Include ~/.ssh/nixstasis-lite/*/config` at
-  the top of `~/.ssh/config` once to enable links. The URL contains only the account and host.
-  The app must be able to run `cloudflared`.
-
-Press Enter in the helper to delete the temporary profile and private key. The helper leaves
-`~/.ssh/config` and the SSH agent untouched. Choose **Stop access** in Lite.
+   ```bash
+   rm -- "${lite_dir:?}/key" "$lite_dir/key.pub" && rmdir "$lite_dir" && unset lite_dir
+   ```
 
 To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll service and run
 `sudo systemctl disable --now nixstasis-lite-sshd.service`.
@@ -452,7 +422,9 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
 - **SSH is missing on an online device.** Check the dedicated unit and [listener files](#enable-a-device)
   as the poller's service user. A restricted procfs mount such as `hidepid=2` or a systemd process
   visibility policy can hide the root-owned listener. Keep SSH disabled if the poller cannot verify it.
-- **SSH sign-in failed.** Choose **Stop access**, restart the helper and request SSH with its new key.
+- **Native SSH failed.** Check `ssh -V` and `cloudflared --version`. Use the same terminal where
+  you generated the key. If the session expired or you lost the key, stop access and start again.
+  If host verification fails, verify the device fingerprint independently before reconnecting.
 - **Operator access changes.** Have a scoped administrator stop outstanding leases, remove the operator
   from the map and revoke their Access session. If a bad map disabled access, correct and republish the
   secrets. Request fresh leases for withdrawn sessions. Rotate `TUNNEL_SEED` only after closing all leases.

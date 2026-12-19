@@ -61,9 +61,9 @@ The Worker decides who can connect. The agent controls which local service the t
   requesting access. Both this page and the device detail panel follow only the acknowledged
   reservation for the same operator and scope. Visiting the connection URL alone starts nothing.
   The browser obtains a short-lived [ticket](../reference/lite.md#browser-terminal) from the Worker.
-  For native SSH, `dashboard/native.js` requests a short-lived launch from `src/native.ts`.
-  `packages/lite/bin/nixstasis-lite-native` handles the local key and Access sign-in for OpenSSH.
-  `packages/lite/bin/nixstasis-lite-ssh` supports the manual key exchange.
+  For native SSH, `dashboard/ssh.js` submits a temporary public key. Once the device confirms it,
+  `dashboard/state.js` validates the lease hostname and pinned host key before building the OpenSSH
+  command. The private key stays on the technician's computer.
 - The scheduled Worker calls `sweep` to withdraw expired or unauthorized leases and retry unfinished cleanup.
 
 ## Boundaries

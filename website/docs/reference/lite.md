@@ -304,9 +304,12 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
   precedence. The client tolerates up to five seconds of positive Worker clock skew and clamps
   the local deadline to 65 minutes from receipt. Longer grants are rejected. This tolerance
   never extends the heartbeat loss deadline.
-- For browser SSH, only a connected shell counts as use. Loading the page or checking readiness does
-  not extend the reservation. A connector retry for the same unexpired lease, route and authorization
-  retains the private key and ticket replay guard. The poller discards both when the lease ends.
+- For browser SSH, use starts once SSH authentication and shell setup succeed and the bridge sends
+  `ready`. Claiming a ticket reserves the tab during setup without extending the lease. An idle
+  heartbeat can offer a new terminal key. Only a report for the current waiting browser lease can
+  change its offer while reporting a lease ID. A connector retry for the same unexpired lease, route
+  and authorization retains the private key and ticket replay guard. The poller discards both when
+  the lease ends.
 - For web and native SSH, the client samples the dedicated connector's loopback `/metrics` endpoint. An increase in
   `cloudflared_tunnel_total_requests` counts for web. A positive
   `cloudflared_tunnel_concurrent_requests_per_tunnel` counts for web and native SSH, including

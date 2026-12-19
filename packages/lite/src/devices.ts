@@ -111,12 +111,16 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 		connection?.active === true && typeof lease === "string" && uuid.test(lease) ? lease : null;
 	// A ready report must identify the waiting lease and prove the capability.
 	// SSH also requires the exact operator key and the pinned host key.
-	// After cleanup clears a used offer, only an idle poll may publish its replacement.
+	// An idle poll can offer a new key. A delayed lease report must never
+	// replace the next terminal's key and trigger its withdrawal.
 	const report = env.DB.prepare(`UPDATE devices SET last_seen=?1,web=?2,ssh_host=?3,
     active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
       AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
     fault=?6,label=?7,host=?8,network=?9,action_catalog=?12,
-    terminal_key=CASE WHEN ?14 IS NULL OR terminal_key IS NOT NULL THEN ?13 END
+    terminal_key=CASE WHEN ?14 IS NULL OR EXISTS (
+      SELECT 1 FROM leases WHERE id=?14 AND device_id=devices.id AND kind='ssh'
+        AND hostname LIKE 'term-%' AND phase='waiting'
+    ) THEN ?13 ELSE terminal_key END
     WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope,active_id`).bind(
 		Date.now(),
 		Number(web),

@@ -77,7 +77,8 @@ type terminalBridge struct {
 
 // The shell slot and replay guard outlive individual connector processes.
 type terminalClaims struct {
-	active    atomic.Bool
+	claimed   atomic.Bool // Reserve the single tab during SSH setup and teardown.
+	active    atomic.Bool // Only a working shell may renew the lease.
 	mu        sync.Mutex
 	lastIssue int64
 }
@@ -125,7 +126,7 @@ func (b *terminalBridge) claim(ticket string, now time.Time) bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.ctx.Err() != nil || issued <= b.lastIssue || !b.active.CompareAndSwap(false, true) {
+	if b.ctx.Err() != nil || issued <= b.lastIssue || !b.claimed.CompareAndSwap(false, true) {
 		return false
 	}
 	b.lastIssue = issued
@@ -182,14 +183,14 @@ func (b *terminalBridge) accept(ctx context.Context, ws *websocket.Conn) {
 		return
 	}
 	if !b.claim(hello.Ticket, time.Now()) {
-		if b.active.Load() {
+		if b.claimed.Load() {
 			if err := ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4009, "Terminal already open"), time.Now().Add(time.Second)); err != nil {
 				slog.Debug("Terminal tab closed")
 			}
 		}
 		return
 	}
-	defer b.active.Store(false)
+	defer b.claimed.Store(false)
 	// Expire an abandoned tab even if the underlying edge connection is still alive.
 	if ws.SetReadDeadline(time.Now().Add(terminalIdleTimeout)) != nil {
 		return
@@ -274,7 +275,9 @@ func (b *terminalBridge) shell(ctx context.Context, ws *websocket.Conn, size ter
 			}
 		}
 	})
+	b.active.Store(true)
 	out.read(queue)
+	b.active.Store(false)
 	cancel()
 	// Interrupt SSH window waits and WebSocket writes before joining both
 	// directions. A blocked peer must never retain the lease's shell slot.

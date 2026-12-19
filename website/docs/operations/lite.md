@@ -207,7 +207,9 @@ send credentials from the previous installation to the new endpoint.
    `/etc/nixstasis/registration` file private and intact across retries.
 2. Run `sudo -u nixstasis nixstasis pairing-code` locally. An administrator matches the MAC in the
    dashboard, enters the twelve hexadecimal digits and selects **Approve**. Verify factory identity
-   separately when required.
+   separately when required. If the list is limited, choose **All devices** and type the full MAC
+   (for example, `aa:bb:cc:dd:ee:ff`) into **Search devices** to find a pending enrollment
+   outside the displayed list.
 3. Let registration retry with the same MAC and secrets. The client saves its approved UUID and token
    in `/etc/nixstasis/id`. Keep this file private. The packaged `nixstasis-poll.path` starts
    `nixstasis-poll.service` when the identity appears. Confirm the device comes online in the dashboard.

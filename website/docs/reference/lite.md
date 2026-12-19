@@ -188,6 +188,9 @@ out of the response. A failed identity lookup leaves the device list and authori
 `data`. The list includes approved devices in scope and, for administrators, pending candidates. It returns
 up to 250 entries and sets `limited` when more match. Recent presses sort first, followed by reservations,
 online status, display name (falling back to label then registered name) and MAC.
+Administrators may supply `pendingMac` as a complete colon-separated MAC address. The Worker
+places that exact pending match first before applying the limit. Partial addresses and requests
+from non-administrators leave the order unchanged. The same visibility and pairing rules apply.
 
 Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `lastSeen`, `online`, `web`, `failed`,
 `pressedAt` and `sharedIp`. The last field compares daily digests of public client IPs. The

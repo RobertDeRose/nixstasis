@@ -1,5 +1,6 @@
 /** @fileoverview Dashboard entry point. Coordinate polling, writes and local expiry. */
 
+import { macAddress } from "./src/constants.ts";
 import { bindTheme } from "./dashboard/theme.js";
 import { fetchDevices, fetchProfile, postAction } from "./dashboard/api.js";
 import { bindActions, updateActions } from "./dashboard/actions.js";
@@ -19,6 +20,7 @@ import { render, showOperator, unavailable, updateTimes } from "./dashboard/view
 /** @import {Pending, View} from "./dashboard/state.js" */
 /** @import {Visit, VisitEdit} from "./dashboard/visit.js" */
 
+const search = el("search", HTMLInputElement);
 const POLL_MS = 5000;
 const TICK_MS = 1000;
 /** @type {Pending} */
@@ -146,7 +148,7 @@ async function refresh() {
 	const sent = performance.now();
 	el("refresh").setAttribute("aria-busy", "true");
 	try {
-		const data = await fetchDevices(controller.signal);
+		const data = await fetchDevices(controller.signal, pendingLookup());
 		if (controller.signal.aborted) return;
 		for (const key of completed) pending.delete(key);
 		completed.clear();
@@ -193,6 +195,15 @@ async function refresh() {
 	}
 }
 
+/** Only send a complete MAC when the local list can omit an approval candidate. */
+function pendingLookup() {
+	const query = search.value.trim();
+	return model?.admin && model.limited && macAddress.test(query) ? query : "";
+}
+
+search.addEventListener("input", () => {
+	if (pendingLookup()) void refresh();
+});
 bindTheme((next) => {
 	if (next === dark) return;
 	dark = next;

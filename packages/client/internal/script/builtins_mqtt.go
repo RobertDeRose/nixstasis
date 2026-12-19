@@ -111,26 +111,34 @@ func (r *Runtime) pubAndGetBuiltin(thread *starlark.Thread, _ *starlark.Builtin,
 		}
 	}
 
-	if ctx.Err() != nil {
-		return nil, ErrTimeout
-	}
-	subscription := client.Subscribe(replyTopic, 0, handler)
+	// A timed-out operation may still complete. Only reuse a clean session
+	// after a confirmed unsubscribe, never after an interrupted submission.
+	published := false
 	defer func() {
-		// A late acknowledgement can still install the subscription.
-		if err := awaitToken(ctx, client.Unsubscribe(replyTopic), "unsubscribe", 2*time.Second); err != nil && ctx.Err() == nil {
-			slog.Debug("MQTT unsubscribe failed", "error", err)
+		if published {
+			err := r.mqttOperation(ctx, "unsubscribe", 2*time.Second, func() mqtt.Token {
+				return client.Unsubscribe(replyTopic)
+			})
+			if err == nil {
+				return
+			}
+			if ctx.Err() == nil {
+				slog.Debug("MQTT unsubscribe failed", "error", err)
+			}
 		}
+		r.discardMQTT(client)
 	}()
-	if err := awaitToken(ctx, subscription, "subscribe", 3*time.Second); err != nil {
+	if err := r.mqttOperation(ctx, "subscribe", 3*time.Second, func() mqtt.Token {
+		return client.Subscribe(replyTopic, 0, handler)
+	}); err != nil {
 		return nil, err
 	}
-	if ctx.Err() != nil {
-		return nil, ErrTimeout
-	}
-	if err := awaitToken(ctx, client.Publish(topic, 0, false, msg), "publish", 3*time.Second); err != nil {
+	if err := r.mqttOperation(ctx, "publish", 3*time.Second, func() mqtt.Token {
+		return client.Publish(topic, 0, false, msg)
+	}); err != nil {
 		return nil, err
 	}
-
+	published = true
 	select {
 	case response := <-responseCh:
 		if response.err != nil {
@@ -270,18 +278,50 @@ func mqttTopicNameIsConcrete(topic string) bool {
 	return topic != "" && !strings.ContainsAny(topic, "+#")
 }
 
-// awaitToken observes both the script deadline and the per-operation limit.
-func awaitToken(ctx context.Context, token mqtt.Token, operation string, timeout time.Duration) error {
-	select {
-	case <-ctx.Done():
+// mqttOperation includes synchronous queueing and token completion in one
+// deadline. Paho cannot cancel a blocked submission, so allow at most one
+// outstanding submitter per runtime, even after its caller times out.
+func (r *Runtime) mqttOperation(ctx context.Context, operation string, timeout time.Duration, submit func() mqtt.Token) error {
+	if ctx.Err() != nil {
 		return ErrTimeout
-	case <-time.After(timeout):
-		return fmt.Errorf("%s timed out after %s", operation, timeout)
-	case <-token.Done():
-		if err := token.Error(); err != nil {
+	}
+	r.mqttSubmitting.Store(true)
+	wait, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		if wait.Err() != nil {
+			r.mqttSubmitting.Store(false)
+			return
+		}
+		token := submit()
+		r.mqttSubmitting.Store(false)
+		select {
+		case <-token.Done():
+			result <- token.Error()
+		case <-wait.Done():
+		}
+	}()
+	select {
+	case err := <-result:
+		if err != nil {
 			return fmt.Errorf("%s failed: %w", operation, err)
 		}
 		return nil
+	case <-wait.Done():
+	}
+	if ctx.Err() != nil {
+		return ErrTimeout
+	}
+	return fmt.Errorf("%s timed out after %s", operation, timeout)
+}
+
+func (r *Runtime) discardMQTT(client mqtt.Client) {
+	r.mqttMu.Lock()
+	defer r.mqttMu.Unlock()
+	if r.mqttClient == client {
+		r.mqttClient = nil
+		client.Disconnect(0)
 	}
 }
 
@@ -293,19 +333,27 @@ func (r *Runtime) connectMQTT(ctx context.Context) (mqtt.Client, error) {
 		return r.mqttClient, nil
 	}
 
+	// A previous call is still unwinding locally. Do not count this as
+	// a failed attempt to reach the broker.
+	if r.mqttSubmitting.Load() {
+		return nil, fmt.Errorf("previous MQTT submission still pending")
+	}
 	if r.mqttFailures >= maxMQTTConnectAttempts {
 		return nil, fmt.Errorf("mqtt connect circuit open: %d consecutive failures, skipping until next poll cycle", r.mqttFailures)
 	}
 
 	opts := mqtt.NewClientOptions()
 	opts.AddBroker(r.config.MQTTBroker)
+	opts.SetAutoReconnect(false)
+	opts.SetConnectTimeout(5 * time.Second)
+	opts.SetWriteTimeout(3 * time.Second)
 	opts.SetClientID(fmt.Sprintf("nixstasis-stary-%d-%d", time.Now().UnixNano(), r.mqttSeq.Add(1)))
 
 	client := mqtt.NewClient(opts)
 	if ctx.Err() != nil {
 		return nil, ErrTimeout
 	}
-	if err := awaitToken(ctx, client.Connect(), "mqtt connect", 5*time.Second); err != nil {
+	if err := r.mqttOperation(ctx, "mqtt connect", 5*time.Second, client.Connect); err != nil {
 		client.Disconnect(0)
 		if ctx.Err() == nil {
 			r.mqttFailures++

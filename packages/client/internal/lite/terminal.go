@@ -25,12 +25,17 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
+const (
+	terminalFrameLimit  = 32 << 10
+	terminalIdleTimeout = 75 * time.Second
+)
+
 // terminalIdentity keeps one in-memory SSH key offer until the lease ends.
 // Neither the Worker nor the browser handles the private key.
 type terminalIdentity struct {
 	origin, public string
 	signer         ssh.Signer
-	active         *atomic.Bool
+	claims         *terminalClaims
 }
 
 func (b *terminalIdentity) reset() { *b = terminalIdentity{origin: b.origin} }
@@ -59,15 +64,22 @@ func (b *terminalIdentity) matches(a transport.LiteSSHAuthorize) bool {
 	return b.signer != nil && b.public == a.PublicKey && len(a.TerminalSecret) == 64 && err == nil
 }
 
-func (b *terminalIdentity) connected(context.Context) bool { return b.active != nil && b.active.Load() }
+func (b *terminalIdentity) connected(context.Context) bool {
+	return b.claims != nil && b.claims.active.Load()
+}
 
 type terminalBridge struct {
 	ctx                         context.Context
 	origin, host, lease, secret string
 	config                      *ssh.ClientConfig
-	active                      atomic.Bool
-	mu                          sync.Mutex
-	lastIssue                   int64
+	*terminalClaims
+}
+
+// The shell slot and replay guard outlive individual connector processes.
+type terminalClaims struct {
+	active    atomic.Bool
+	mu        sync.Mutex
+	lastIssue int64
 }
 
 func (b *terminalIdentity) listen(ctx context.Context, host string, a transport.LiteSSHAuthorize) (string, error) {
@@ -79,13 +91,15 @@ func (b *terminalIdentity) listen(ctx context.Context, host string, a transport.
 		return "", err
 	}
 	cfg := &ssh.ClientConfig{User: a.TargetUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(b.signer)}, HostKeyCallback: ssh.FixedHostKey(pin), HostKeyAlgorithms: []string{ssh.KeyAlgoED25519}}
-	bridge := &terminalBridge{ctx: ctx, origin: b.origin, host: host, lease: a.SessionRef, secret: a.TerminalSecret, config: cfg}
+	if b.claims == nil {
+		b.claims = &terminalClaims{}
+	}
+	bridge := &terminalBridge{terminalClaims: b.claims, ctx: ctx, origin: b.origin, host: host, lease: a.SessionRef, secret: a.TerminalSecret, config: cfg}
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp4", "127.0.0.1:0")
 	if err != nil {
 		return "", err
 	}
-	b.active = &bridge.active
 	server := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: bridge, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16384}
 	context.AfterFunc(ctx, func() { closeTerminal(server) })
 	go func() {
@@ -152,11 +166,11 @@ func (b *terminalBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer closeTerminal(ws)
 	stop := context.AfterFunc(r.Context(), func() { closeTerminal(ws) })
 	defer stop()
-	b.accept(ws)
+	b.accept(r.Context(), ws)
 }
 
-func (b *terminalBridge) accept(ws *websocket.Conn) {
-	ws.SetReadLimit(32 << 10)
+func (b *terminalBridge) accept(ctx context.Context, ws *websocket.Conn) {
+	ws.SetReadLimit(terminalFrameLimit)
 	if ws.SetReadDeadline(time.Now().Add(10*time.Second)) != nil {
 		return
 	}
@@ -177,14 +191,14 @@ func (b *terminalBridge) accept(ws *websocket.Conn) {
 	}
 	defer b.active.Store(false)
 	// Expire an abandoned tab even if the underlying edge connection is still alive.
-	if ws.SetReadDeadline(time.Now().Add(75*time.Second)) != nil {
+	if ws.SetReadDeadline(time.Now().Add(terminalIdleTimeout)) != nil {
 		return
 	}
-	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(75 * time.Second)) })
+	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(terminalIdleTimeout)) })
 	done := make(chan struct{})
 	defer close(done)
 	go pingTerminal(ws, done)
-	b.shell(ws, hello.Size)
+	b.shell(ctx, ws, hello.Size)
 }
 
 func pingTerminal(ws *websocket.Conn, done <-chan struct{}) {
@@ -205,15 +219,15 @@ func pingTerminal(ws *websocket.Conn, done <-chan struct{}) {
 
 // shell always connects to the pinned, dedicated local sshd with a PTY.
 // The browser cannot supply a destination, account, program or forwarding target.
-func (b *terminalBridge) shell(ws *websocket.Conn, size terminalSize) {
+func (b *terminalBridge) shell(ctx context.Context, ws *websocket.Conn, size terminalSize) {
 	const target = "127.0.0.1:2222"
 	var dial net.Dialer
-	conn, err := dial.DialContext(b.ctx, "tcp4", target)
+	conn, err := dial.DialContext(ctx, "tcp4", target)
 	if err != nil {
 		return
 	}
 	defer closeTerminal(conn)
-	stop := context.AfterFunc(b.ctx, func() { closeTerminal(conn) })
+	stop := context.AfterFunc(ctx, func() { closeTerminal(conn) })
 	defer stop()
 	if conn.SetDeadline(time.Now().Add(10*time.Second)) != nil {
 		return
@@ -233,7 +247,9 @@ func (b *terminalBridge) shell(ws *websocket.Conn, size terminalSize) {
 	if err != nil {
 		return
 	}
-	out := &terminalOutput{ws: ws}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	out := newTerminalStream(ctx, ws)
 	sess.Stdout = out
 	sess.Stderr = out
 	if sess.RequestPty("xterm-256color", size.Rows, size.Cols, ssh.TerminalModes{}) != nil || sess.Shell() != nil {
@@ -242,13 +258,30 @@ func (b *terminalBridge) shell(ws *websocket.Conn, size terminalSize) {
 	if conn.SetDeadline(time.Time{}) != nil || out.send(websocket.TextMessage, []byte("ready")) != nil {
 		return
 	}
-	go func() {
+	var workers sync.WaitGroup
+	workers.Go(func() {
 		if err := sess.Wait(); err != nil {
 			slog.Debug("Terminal session ended")
 		}
 		closeTerminal(ws)
-	}()
-	terminalInput(ws, sess, input)
+	})
+	queue := make(chan terminalEvent, 64)
+	workers.Go(func() {
+		defer closeTerminal(ws)
+		for event := range queue {
+			if err := event.apply(sess, input); err != nil {
+				return
+			}
+		}
+	})
+	out.read(queue)
+	cancel()
+	// Interrupt SSH window waits and WebSocket writes before joining both
+	// directions. A blocked peer must never retain the lease's shell slot.
+	closeTerminal(conn)
+	closeTerminal(ws)
+	close(queue)
+	workers.Wait()
 }
 
 func closeTerminal(c io.Closer) {
@@ -257,31 +290,63 @@ func closeTerminal(c io.Closer) {
 	}
 }
 
-func terminalInput(ws *websocket.Conn, sess *ssh.Session, input io.Writer) {
+type terminalEvent struct {
+	data []byte
+	size terminalSize
+}
+
+func (e terminalEvent) apply(sess *ssh.Session, input io.Writer) error {
+	if e.size.valid() {
+		return sess.WindowChange(e.size.Rows, e.size.Cols)
+	}
+	_, err := input.Write(e.data)
+	return err
+}
+
+type terminalStream struct {
+	ws      *websocket.Conn
+	mu      sync.Mutex
+	pending chan struct{}
+	done    <-chan struct{}
+}
+
+func newTerminalStream(ctx context.Context, ws *websocket.Conn) *terminalStream {
+	return &terminalStream{ws: ws, pending: make(chan struct{}, 16), done: ctx.Done()}
+}
+
+// read must keep processing pongs, disconnects and output acknowledgements
+// even while the SSH peer has stopped consuming input.
+func (w *terminalStream) read(queue chan<- terminalEvent) {
 	for {
-		kind, data, err := ws.ReadMessage()
+		kind, data, err := w.ws.ReadMessage()
 		if err != nil {
 			return
 		}
-		if kind == websocket.BinaryMessage {
-			if _, err = input.Write(data); err != nil {
+		var event terminalEvent
+		switch {
+		case kind == websocket.BinaryMessage:
+			event.data = data
+		case string(data) == "ack":
+			select {
+			case <-w.pending:
+				continue
+			default:
 				return
 			}
-		} else {
-			var next terminalSize
-			if json.Unmarshal(data, &next, json.RejectUnknownMembers(true)) != nil || !next.valid() || sess.WindowChange(next.Rows, next.Cols) != nil {
+		default:
+			if json.Unmarshal(data, &event.size, json.RejectUnknownMembers(true)) != nil || !event.size.valid() {
 				return
 			}
+		}
+		select {
+		case queue <- event:
+		default:
+			return
 		}
 	}
 }
 
-type terminalOutput struct {
-	ws *websocket.Conn
-	mu sync.Mutex
-}
-
-func (w *terminalOutput) send(kind int, p []byte) error {
+func (w *terminalStream) send(kind int, p []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.ws.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
@@ -290,9 +355,26 @@ func (w *terminalOutput) send(kind int, p []byte) error {
 	return w.ws.WriteMessage(kind, p)
 }
 
-func (w *terminalOutput) Write(p []byte) (int, error) {
-	if err := w.send(websocket.BinaryMessage, p); err != nil {
-		return 0, err
+// Write caps unparsed output at 16 frames of 32 KiB across stdout and stderr.
+// Only xterm's parse callback returns a slot, so a slow tab backpressures SSH.
+func (w *terminalStream) Write(p []byte) (int, error) {
+	written := 0
+	for len(p) > 0 {
+		select {
+		case w.pending <- struct{}{}:
+		case <-w.done:
+			return written, io.ErrClosedPipe
+		case <-time.After(terminalIdleTimeout):
+			closeTerminal(w.ws)
+			return written, io.ErrClosedPipe
+		}
+		n := min(len(p), terminalFrameLimit)
+		if err := w.send(websocket.BinaryMessage, p[:n]); err != nil {
+			closeTerminal(w.ws)
+			return written, err
+		}
+		p = p[n:]
+		written += n
 	}
-	return len(p), nil
+	return written, nil
 }

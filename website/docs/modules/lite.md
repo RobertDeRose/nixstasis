@@ -42,7 +42,10 @@ The Worker decides who can connect. The agent controls which local service the t
 - In `packages/client/internal/lite`, `poll.go` coordinates grants, `grant.go` validates routes,
   `connector_linux.go` supervises `cloudflared` and `ssh.go` checks SSH readiness.
   `terminal.go` manages the in-memory browser key, validates join tickets and bridges one WebSocket
-  to a pinned local SSH shell. The separately bundled `packages/lite/terminal/` page runs xterm.js.
+  to a pinned local SSH shell. A bounded queue separates SSH writes from WebSocket reads so the
+  poller can detect disconnects even if SSH stops reading. The separately bundled
+  `packages/lite/terminal/` page acknowledges [output frames](../reference/lite.md#browser-terminal)
+  after xterm.js parses them.
 
 ## Entry points
 

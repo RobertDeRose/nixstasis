@@ -206,7 +206,8 @@ func (s *session) apply(ctx context.Context, grant transport.LiteGrant, requeste
 		return
 	}
 	digest := sha256.Sum256(data)
-	renew := s.pauseForRenewal(grant.LeaseID, digest)
+	same := grant.LeaseID == s.active.leaseID && digest == s.current
+	renew := same && s.pauseForRenewal()
 	next := s.boundLease(grant, renew)
 	deadline := time.UnixMilli(next.expires)
 	// Measure loss from dispatch, so time waiting on the API cannot buy time.
@@ -217,10 +218,16 @@ func (s *session) apply(ctx context.Context, grant transport.LiteGrant, requeste
 	}
 
 	if !renew {
-		s.stop()
+		// A stopped connector may retry the same grant. Keep the key offer
+		// and spent tickets only while its authorization and route still match.
+		if same {
+			s.stopConnector()
+		} else {
+			s.stop()
+		}
 		// Waiting for the old connector to exit can consume the remaining lease.
 		if ctx.Err() != nil || !cutoff.After(time.Now()) {
-			s.failure = "stale Lite grant"
+			s.fail("stale Lite grant")
 			return
 		}
 	}
@@ -256,10 +263,9 @@ func (s *session) boundLease(grant transport.LiteGrant, renew bool) lease {
 	return next
 }
 
-// pauseForRenewal stops the watchdog only for the same live connector.
-// If the timer already fired, the caller must replace the connector.
-func (s *session) pauseForRenewal(id string, digest [sha256.Size]byte) bool {
-	return id == s.active.leaseID && digest == s.current && s.running() && s.watchdog.Stop()
+// pauseForRenewal keeps a live connector only if its watchdog has not fired.
+func (s *session) pauseForRenewal() bool {
+	return s.running() && s.watchdog.Stop()
 }
 
 func (s *session) launch(ctx context.Context, cf transport.CloudflareGrant, digest [sha256.Size]byte, cutoff time.Time) {
@@ -352,6 +358,14 @@ func (s *session) fail(reason string) {
 }
 
 func (s *session) stop() {
+	s.stopConnector()
+	if s.active.authorization.TerminalSecret != "" {
+		s.browser.reset()
+	}
+	s.active = lease{}
+}
+
+func (s *session) stopConnector() {
 	if s.cancel != nil {
 		s.watchdog.Stop()
 		s.cancel()
@@ -364,10 +378,6 @@ func (s *session) stop() {
 		}
 	}
 	s.process, s.cancel, s.watchdog, s.canceled = nil, nil, nil, nil
-	if s.active.authorization.TerminalSecret != "" {
-		s.browser.reset()
-	}
-	s.active = lease{}
 	s.current = [sha256.Size]byte{}
 }
 

@@ -5,12 +5,16 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
@@ -87,7 +91,7 @@ func TestTerminalStopImmediatelyOffersNewKey(t *testing.T) {
 }
 
 func TestTerminalTicket(t *testing.T) {
-	b := terminalBridge{ctx: t.Context(), secret: strings.Repeat("a", 64), host: "term-device.example.test", origin: "https://find.example.test"}
+	b := terminalBridge{terminalClaims: &terminalClaims{}, ctx: t.Context(), secret: strings.Repeat("a", 64), host: "term-device.example.test", origin: "https://find.example.test"}
 	now := time.Now()
 	issue := func(at time.Time) string {
 		stamp := strconv.FormatInt(at.UnixMilli(), 10)
@@ -115,5 +119,122 @@ func TestTerminalTicket(t *testing.T) {
 		if w.Code != 404 {
 			t.Fatal("untrusted handshake")
 		}
+	}
+}
+
+func TestTerminalRetryPreservesKeyAndReplayGuard(t *testing.T) {
+	s := sshSession()
+	defer s.stop()
+	s.browser.origin = "https://find.example.test"
+	g := sshGrant(otherLease)
+	g.Cloudflare.Hostname = "term-" + otherLease + ".example.test"
+	g.SSHAuthorize.TerminalSecret = strings.Repeat("a", 64)
+	g.SSHAuthorize.PublicKey = s.browser.offer(hostKey)
+	exit := make(chan struct{})
+	s.start = func(ctx context.Context, cfg config.LiteConfig, cf transport.CloudflareGrant) (*connector, error) {
+		c, err := fakeConnector(ctx, cfg, cf)
+		c.done = exit
+		return c, err
+	}
+	exchange(t, s, g)
+	claims := s.browser.claims
+	close(exit)
+	s.start = fakeConnector
+	exchange(t, s, g)
+	if !s.running() || claims == nil || s.browser.claims != claims || !s.browser.matches(g.SSHAuthorize) {
+		t.Fatalf("lost terminal authorization on retry: %s", s.failure)
+	}
+	exchange(t, s, transport.LiteGrant{})
+	exchange(t, s, g)
+	if s.running() || s.browser.matches(g.SSHAuthorize) || s.browser.claims != nil {
+		t.Fatal("withdrawn terminal key was reused")
+	}
+}
+
+func terminalSockets(t *testing.T) (*websocket.Conn, *websocket.Conn) {
+	t.Helper()
+	peer := make(chan *websocket.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		up := websocket.Upgrader{}
+		ws, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		peer <- ws
+	}))
+	t.Cleanup(server.Close)
+	client, resp, err := websocket.DefaultDialer.DialContext(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := <-peer
+	t.Cleanup(func() { closeTerminal(ws); closeTerminal(client) })
+	return ws, client
+}
+
+func TestTerminalDisconnectWhileInputBlocked(t *testing.T) {
+	ws, client := terminalSockets(t)
+	queue := make(chan terminalEvent, 1)
+	done := make(chan struct{})
+	stream := newTerminalStream(t.Context(), ws)
+	go func() {
+		defer close(done)
+		stream.read(queue)
+	}()
+	// Leave the queue full, as when sshd has exhausted its receive window.
+	if err := client.WriteMessage(websocket.BinaryMessage, []byte("test")); err != nil {
+		t.Fatal(err)
+	}
+	closeTerminal(client)
+	select {
+	case <-done:
+		if len(queue) != 1 {
+			t.Fatal("input was lost before disconnect")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("reader waited for SSH input")
+	}
+}
+
+func TestTerminalOutputWaitsForParser(t *testing.T) {
+	ws, client := terminalSockets(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream := newTerminalStream(ctx, ws)
+	go stream.read(nil)
+	done := make(chan error, 1)
+	go func() {
+		_, err := stream.Write(make([]byte, (cap(stream.pending)+2)<<15))
+		done <- err
+	}()
+	if err := client.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= cap(stream.pending); i++ {
+		if i == cap(stream.pending) {
+			if len(stream.pending) != cap(stream.pending) {
+				t.Fatal("missing parser backpressure")
+			}
+			if err := client.WriteMessage(websocket.TextMessage, []byte("ack")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		kind, frame, err := client.ReadMessage()
+		if err != nil || kind != websocket.BinaryMessage || len(frame) != 32<<10 {
+			t.Fatalf("unexpected frame %d, size %d: %v", i, len(frame), err)
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("writer bypassed parser limit: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("writer stayed blocked")
 	}
 }

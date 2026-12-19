@@ -104,9 +104,8 @@ export type Session = {
 	state: (typeof SESSION_STATES)[number];
 	expires: number;
 	url: string | null;
-	sshConnection: string | null;
+	sshConnection: { hostname: string; hostKey: string } | null;
 	terminalUrl?: string;
-	native?: boolean;
 };
 /** Accept a single line of display text without control or bidi override characters. */
 export function validLabel(value: unknown, limit: number): value is string {

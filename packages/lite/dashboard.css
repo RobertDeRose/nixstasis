@@ -1038,39 +1038,21 @@ dialog input {
 		width: 0.875rem;
 	}
 }
-#native-launch,
-#manual-toggle {
-	margin-top: 0.75rem;
-}
-#launch-result {
+#key-guide code {
 	display: block;
+	margin-block: 0.5rem;
 	overflow-wrap: anywhere;
-}
-#launch-result:not(:empty) {
-	margin-top: 0.5rem;
+	user-select: all;
 }
 #terminal-options,
 #terminal-link,
-#ssh-ready,
-#ssh-ready details {
+#ssh-ready {
 	margin-top: 1rem;
 }
-#native-result,
-#native-pin {
-	display: block;
-	margin-top: 0.5rem;
-	overflow-wrap: anywhere;
-}
-#launch-options .flex > *,
-#terminal-options button,
-#native-open,
-#native-copy {
+#terminal-options button {
 	min-height: 44px;
 	flex: 1;
 	white-space: nowrap;
-}
-#ssh-ready summary {
-	color: var(--color-primary);
 }
 .web button[popovertarget] .external,
 .web button:not([popovertarget]) .chevron {

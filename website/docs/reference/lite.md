@@ -208,8 +208,8 @@ following fields can be null.
   The optional `terminal: true` indicates support for browser SSH.
 - `session` contains `id`, `kind`, `expires`, `state`, `url` and `sshConnection`. Only the owner and scoped
   administrators see the ID. Only a ready owner receives a web `url`, a browser `terminalUrl` or a native
-  `sshConnection` of the form `<hostname> <pinned OpenSSH host key> <temporary key SHA256 fingerprint>`.
-  An owner sees `native: true` for a helper-managed native session.
+  `sshConnection` object with `hostname` and `hostKey`. The hostname is `ssh-<lease>.<zone>` and
+  `hostKey` is the pinned OpenSSH Ed25519 public key. Otherwise `sshConnection` is null.
   Both SSH variants require SSH permission. The optional `terminalUrl` is absent for other sessions.
 
 ### Actions
@@ -246,21 +246,13 @@ sent before returning it once, with a 30-second execution deadline. If no result
 seconds of dispatch the outcome is unconfirmed. A new operator request is required to try again.
 See [Register local actions](../operations/lite.md#register-local-actions) for a working example.
 
-### Native launch
+### Native SSH
 
-Both requests require the same operator headers as other [actions](#actions) and explicit SSH permission.
-
-- `POST /api/operator/devices/{device}/native` accepts `{}`. It checks scope, approval, host pin,
-  current availability and online status. It returns a random `id` and `lifetime` of 120000 milliseconds.
-  Issuing a new link for the same device and subject replaces the old one. No tunnel is provisioned.
-- `POST /api/operator/devices/{launch}/connect` accepts `publicKey`, a temporary Ed25519 public key.
-  The Worker consumes the launch once for the same Access subject, email and scope. It rechecks
-  the original pin and device availability while reserving SSH. The response contains `device` and
-  `lease` UUIDs. The helper waits for the matching ready `sshConnection` and closes only that lease.
-
-The scheduled Worker prunes expired launches. The link contains only a local alias with a lookup ID.
-The technician's [local profile](../operations/lite.md#set-up-automatic-native-ssh) fixes the dashboard
-and zone. The helper verifies the host key and temporary key fingerprints before opening the proxy.
+The [technician](../operations/lite.md#connect-from-a-technician-machine) submits `ssh` with one
+`ssh-ed25519` public key without options or comments. Once the reservation is ready, the dashboard
+checks the hostname against the lease ID and parses the host key before constructing the command.
+OpenSSH uses `KnownHostsCommand` for the pin and `cloudflared access ssh` as its `ProxyCommand`.
+Closing the shell leaves the reservation open until stopped or expired.
 
 ### Browser terminal
 

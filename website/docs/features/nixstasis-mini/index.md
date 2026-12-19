@@ -17,7 +17,7 @@ The original plan is in the [design record](design.md).
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after
   the device connects and the Access sign-in page is available. SSH also requires a pinned host key
   and confirmation of a temporary public key. The poller generates the key pair for xterm.js.
-  The native helper registers a local key automatically from a one-use SSH link or copied command.
+  For native SSH the technician submits a temporary Ed25519 public key and copies an OpenSSH command.
   Active tunnel traffic renews the reservation without interrupting the connection.
 
 ## How it fits in
@@ -31,8 +31,8 @@ even if polling stalls.
 
 The implementation makes the following failure and access rules explicit.
 
-- The Worker checks the configured web path or SSH root before offering a connection. The native helper
-  signs in to Access at the explicit HTTPS root before proxying SSH. Browser sessions return to
+- The Worker checks the configured web path or SSH root before offering a connection. The native command
+  signs in at the HTTPS root and uses `cloudflared` as the OpenSSH proxy. Browser sessions return to
   the dashboard after Access sign-in. Only the owner can obtain a one-use ticket to start a shell.
 - An SSH heartbeat timeout immediately stops the connector and withdraws the key. A non-network heartbeat
   error stops the connector immediately.
@@ -53,8 +53,8 @@ the pending enrollment. Device integrations handle factory identity verification
 ## Tests
 
 - `mise run lite:check` runs the tests under `packages/lite/test/`. Worker tests exercise local D1
-  and `access.test.ts` checks login redirects and web paths. `dashboard.test.ts` covers browser decisions and response validation. Node runs
-  `broker.test.mjs` with simulated Cloudflare calls and `ssh-helper.test.mjs` for the technician helper.
+  and `access.test.ts` checks login redirects and web paths. `dashboard.test.ts` covers browser decisions,
+  response validation and native command generation. `broker.test.mjs` simulates Cloudflare calls.
 - Under `packages/client/cmd/nixstasis`, `register_test.go` covers Lite enrollment retries and MAC checks.
   `pairing_code_test.go` and `button_pressed_test.go` exercise the local commands. `poll_test.go` checks
   the shared poll interval. Under `packages/client`, `internal/lite` and `internal/transport` test the

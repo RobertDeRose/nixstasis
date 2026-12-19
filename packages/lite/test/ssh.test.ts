@@ -119,7 +119,7 @@ it("waits for the exact SSH key and lease acknowledgment and discloses the conne
 		kind: "ssh",
 		state: "ready",
 		url: null,
-		sshConnection: hostname + " " + host + " SHA256:baqJQcVDEweKmw1OiZxGooCG2MGxYtwsQQzzOstxmiA",
+		sshConnection: { hostname, hostKey: host },
 	});
 	expect(await session(admin)).toMatchObject({ state: "busy", url: null, sshConnection: null });
 	const now = Date.now();
@@ -205,55 +205,6 @@ it.each(["waiting", "closing"])(
 		expect((await call(beat, report, runtime)).status).toBe(403);
 	},
 );
-
-it("lets only the same SSH operator consume one native launch without pre-booking a tunnel", async () => {
-	const { path, fingerprint } = await sshFixture();
-	const prepare = () => call(path + "/native", {}, sshOperator);
-	expect((await prepare()).status).toBe(409);
-	await call(path + "/pin-ssh", { fingerprint }, admin);
-	expect((await call(path + "/native", {}, admin)).status).toBe(403);
-	const { data } = await (await prepare()).json<{ data: { id: string; lifetime: number } }>();
-	expect(data.lifetime).toBe(120000);
-	expect((await devices(sshOperator))[0].session).toBeNull();
-	expect(provision).not.toHaveBeenCalled();
-	const url = "/api/operator/devices/" + data.id + "/connect";
-	const key = { publicKey: ephemeral };
-	config.OPERATORS = JSON.stringify({
-		...JSON.parse(config.OPERATORS),
-		[support]: { scope: "lab", ssh: true },
-	});
-	expect((await call(url, key, support)).status).toBe(403);
-	expect((await call(url, key, sshOperator, { origin: "https://other.example.test" })).status).toBe(
-		403,
-	);
-	expect((await call(url, { publicKey: "invalid" }, sshOperator)).status).toBe(400);
-	const first = await call(url, key, sshOperator);
-	expect(first.status).toBe(200);
-	const d = (await devices(sshOperator))[0];
-	expect(await first.json()).toEqual({ data: { device: d.id, lease: d.session?.id } });
-	expect(d.session?.native).toBe(true);
-	expect((await call(url, key, sshOperator)).status).toBe(403);
-	expect(provision).toHaveBeenCalledOnce();
-});
-it("rejects native launches after replacement, expiry or a change to the pinned host", async () => {
-	const { path, fingerprint } = await sshFixture();
-	await call(path + "/pin-ssh", { fingerprint }, admin);
-	const issue = async () =>
-		"/api/operator/devices/" +
-		(await (await call(path + "/native", {}, sshOperator)).json<{ data: { id: string } }>()).data
-			.id +
-		"/connect";
-	const redeem = (url: string) => call(url, { publicKey: ephemeral }, sshOperator);
-	const old = await issue();
-	const current = await issue();
-	expect((await redeem(old)).status).toBe(403);
-	await config.DB.prepare("UPDATE native_launches SET expires=0").run();
-	expect((await redeem(current)).status).toBe(403);
-	const changed = await issue();
-	await config.DB.prepare("UPDATE devices SET ssh_pin=?,ssh_host=?").bind(edKey(3), edKey(3)).run();
-	expect((await redeem(changed)).status).toBe(409);
-	expect(provision).not.toHaveBeenCalled();
-});
 
 it("waits for a new offer after stop, including when the previous heartbeat arrives late", async () => {
 	const { path, beat, fingerprint } = await sshFixture();

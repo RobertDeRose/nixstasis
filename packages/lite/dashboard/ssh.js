@@ -1,12 +1,10 @@
 /** @fileoverview SSH host pinning, temporary key submission and owner-only clipboard access. */
 
 import { matchesLease } from "./launch.js";
-import { bindNative, clearNative, prepareNative } from "./native.js";
 import { el, message, text } from "./dom.js";
 import {
 	accessLock,
 	terminalUrl,
-	nativeTarget,
 	connectionLine,
 	singleLine,
 	sshAction,
@@ -26,7 +24,6 @@ let sshContext;
 const openTerminal = el("terminal-open", HTMLButtonElement);
 const link = el("terminal-link", HTMLAnchorElement);
 const nativeToggle = el("native-toggle", HTMLButtonElement);
-const nativeOpen = el("native-open", HTMLAnchorElement);
 let nativeForm = false;
 /** @type {{id:string,visit:string,lease?:string}|undefined} */
 let autoOpen;
@@ -54,28 +51,23 @@ function formContext(view, d, action) {
 /**
  * Recheck readiness at copy time, including between timer ticks.
  * @param {View|null} view Current dashboard state.
- * @return {string} Connection line or empty text.
+ * @return {string} SSH command or empty text.
  */
 function currentLine(view) {
 	const d = view?.selected;
-	return d && !d.session?.native && !document.hidden
+	return d && !document.hidden
 		? connectionLine(view.model, d, view.now, view.fresh, busy(view, d))
 		: "";
 }
 
 /**
- * Refresh the SSH panel and clear obsolete drafts, connection lines and feedback.
+ * Refresh the SSH panel and clear obsolete drafts, commands and feedback.
  * @param {View|null} view Current selection, or null on loss of access.
  * @return {void}
  */
 export function updateSsh(view) {
 	const d = view?.selected;
 	const line = currentLine(view);
-	const native = d && nativeTarget(d, line);
-	if (native) nativeOpen.href = native.url;
-	else nativeOpen.removeAttribute("href");
-	nativeOpen.hidden = el("native-copy").hidden = !native;
-	text(el("native-pin"), native && d?.ssh ? d.ssh.fingerprint : "");
 	const url =
 		view?.fresh && d && !busy(view, d) && !document.hidden
 			? terminalUrl(view.model, d, view.now)
@@ -101,7 +93,6 @@ export function updateSsh(view) {
 
 	if (sshLine.value !== line) {
 		sshLine.value = line;
-		message("native-result");
 		message("ssh-result");
 	}
 	el("ssh-ready").hidden = !line;
@@ -112,17 +103,15 @@ export function updateSsh(view) {
 	if (sshContext !== context) {
 		sshContext = context;
 		nativeForm = false;
-		clearNative();
 		sshInput.value = "";
 		message("ssh-problem");
 	}
 	const available = action === "ssh";
-	el("terminal-options").hidden = !available;
-	openTerminal.hidden = !d?.ssh?.terminal;
+	const reserved = view?.model.ssh && d?.session?.kind === "ssh";
+	el("terminal-options").hidden = !available && !reserved;
+	openTerminal.hidden = !available || !d?.ssh?.terminal;
 	el("ssh-form").hidden = !action || (available && !nativeForm);
-	el("manual-toggle").hidden = !available;
-	el("manual-toggle").setAttribute("aria-expanded", String(nativeForm));
-	if (!view?.fresh || !d || !available || busy(view, d) || document.hidden) clearNative();
+	nativeToggle.setAttribute("aria-expanded", String(available && nativeForm));
 	if (!view?.fresh || !d?.ssh || d.pending || (!view.model.admin && !view.model.ssh)) {
 		panel.hidden = true;
 		return;
@@ -130,7 +119,8 @@ export function updateSsh(view) {
 	panel.hidden = false;
 
 	const locked = busy(view, d);
-	openTerminal.disabled = nativeToggle.disabled = locked;
+	openTerminal.disabled = locked;
+	nativeToggle.disabled = locked || !available;
 	panel.setAttribute("aria-busy", String(locked));
 	const { pinned, changed } = d.ssh;
 	el("host-key").classList.toggle("changed", changed);
@@ -161,31 +151,18 @@ export function updateSsh(view) {
  * @return {void}
  */
 export function bindSsh(getView, change) {
-	const eligible = () => {
+	nativeToggle.onclick = () => {
 		const view = getView(),
 			d = view?.selected;
-		return !!(
-			view?.fresh &&
-			d &&
-			!document.hidden &&
-			!busy(view, d) &&
-			sshAction(view.model, d) === "ssh" &&
-			sshContext === formContext(view, d, "ssh")
-		);
-	};
-	bindNative(eligible);
-	nativeToggle.onclick = () => {
-		const d = getView()?.selected;
-		if (!d || !eligible()) return;
-		if (!el("native-launch").hidden) return clearNative();
-		nativeForm = false;
-		message("ssh-problem");
-		updateSsh(getView());
-		return prepareNative(d.id);
-	};
-	el("manual-toggle").onclick = () => {
-		if (!eligible()) return;
-		clearNative();
+		if (
+			!view?.fresh ||
+			!d ||
+			document.hidden ||
+			busy(view, d) ||
+			sshAction(view.model, d) !== "ssh" ||
+			sshContext !== formContext(view, d, "ssh")
+		)
+			return;
 		nativeForm = !nativeForm;
 		updateSsh(getView());
 		if (nativeForm) sshInput.focus();
@@ -208,18 +185,6 @@ export function bindSsh(getView, change) {
 		autoOpen = ack?.lease ? { ...target, lease: ack.lease } : undefined;
 		updateSsh(getView());
 	};
-	el("native-copy").onclick = async () => {
-		const view = getView(),
-			d = view?.selected;
-		const target = d && nativeTarget(d, currentLine(view));
-		if (!target || target.url !== nativeOpen.href) return;
-		try {
-			await navigator.clipboard.writeText(target.command);
-			if (nativeOpen.href === target.url) message("native-result", "SSH command copied.");
-		} catch {
-			if (nativeOpen.href === target.url) message("native-result", target.command);
-		}
-	};
 	sshInput.oninput = () => {
 		const value = singleLine(sshInput.value);
 		if (value === null) {
@@ -237,7 +202,7 @@ export function bindSsh(getView, change) {
 		const d = view?.selected;
 		if (!view?.fresh || document.hidden || panel.hidden || !d?.ssh || busy(view, d)) return;
 		const action = sshAction(view.model, d);
-		if (!action || sshContext !== formContext(view, d, action)) return;
+		if (el("ssh-form").hidden || !action || sshContext !== formContext(view, d, action)) return;
 		const input = sshRequest(action, sshInput.value, d.ssh.fingerprint);
 		if (!input) {
 			if (action === "pin-ssh")
@@ -246,7 +211,7 @@ export function bindSsh(getView, change) {
 					"Fingerprint mismatch. Verify it independently and try again.",
 				);
 			sshInput.value = "";
-			return message("ssh-problem", "Paste only the helper's one-line ssh-ed25519 public key.");
+			return message("ssh-problem", "Paste the one-line ssh-ed25519 public key without a comment.");
 		}
 		message("ssh-problem");
 		const submitted = sshContext;
@@ -273,7 +238,7 @@ export function bindSsh(getView, change) {
 			if (line !== sshLine.value || line !== currentLine(getView())) return;
 			sshLine.focus();
 			sshLine.select();
-			message("ssh-result", "Line selected. Copy it manually.");
+			message("ssh-result", "Command selected. Copy it manually.");
 		}
 	};
 }

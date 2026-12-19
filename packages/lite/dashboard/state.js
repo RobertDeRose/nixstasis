@@ -354,7 +354,7 @@ export function sshAction(model, d) {
  * @param {Snapshot} model Current permissions.
  * @param {Device} d Selected device with SSH support.
  * @param {number} now Current time.
- * @param {string} line Available connection line.
+ * @param {string} line Available SSH command.
  * @param {boolean} busy Whether an access change is outstanding.
  * @return {string} Guidance for the SSH panel.
  */
@@ -370,21 +370,20 @@ export function sshNotes(model, d, now, line, busy) {
 	} else if (!model.ssh) notes.push("Your account cannot request SSH access.");
 	else if (d.session?.kind === "web") notes.push("End web access before requesting SSH.");
 	else if (!d.session && !d.online) notes.push("SSH requires an online device.");
-	else if (d.session?.native && freshSession(d, now))
-		notes.push("Native SSH is ready. Return to your terminal.");
-	else if (freshSession(d, now) && !line && !d.session?.terminalUrl && !busy)
-		notes.push("SSH connection line unavailable.");
+	else if (d.session?.terminalUrl)
+		notes.push("Choose Stop access before switching from the browser terminal to Native SSH.");
+	else if (freshSession(d, now) && !line && !busy) notes.push("SSH command unavailable.");
 	return notes.join(" ");
 }
 
 /**
- * Recheck permissions, the host pin and local deadlines before exposing a connection line.
+ * Recheck permissions, the host pin and local deadlines before exposing an SSH command.
  * @param {Snapshot} model Current permissions.
  * @param {Device} d Selected device.
  * @param {number} now Current time.
  * @param {boolean} fresh Whether the snapshot is from the current visible visit.
  * @param {boolean} busy Whether an access change is outstanding.
- * @return {string} Copyable helper input, empty when unavailable.
+ * @return {string} Copyable OpenSSH command, empty when unavailable.
  */
 export function connectionLine(model, d, now, fresh, busy) {
 	const s = d.session;
@@ -396,11 +395,32 @@ export function connectionLine(model, d, now, fresh, busy) {
 		d.ssh.changed ||
 		s?.kind !== "ssh" ||
 		!s.id ||
+		!uuid.test(s.id) ||
+		s.terminalUrl ||
+		!s.sshConnection ||
 		!freshSession(d, now)
 	)
 		return "";
-	const line = s.sshConnection;
-	return typeof line === "string" && !/[\r\n\u2028\u2029]/.test(line) ? line : "";
+	// Only interpolate a lease-bound DNS name and a canonical Ed25519 key into shell text.
+	const { hostname, hostKey } = s.sshConnection;
+	const prefix = "ssh-" + s.id + ".";
+	if (
+		hostname.length > 253 ||
+		!hostname.startsWith(prefix) ||
+		!fqdn.test(hostname.slice(prefix.length)) ||
+		!publicKey(hostKey)
+	)
+		return "";
+	return [
+		'test -f "${lite_dir:?Generate a key in this terminal first}/key" &&',
+		"cloudflared access login --quiet https://" + hostname + "/ >/dev/null &&",
+		'ssh -F /dev/null -i "$lite_dir/key"',
+		"-o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ClearAllForwardings=yes",
+		"-o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null",
+		"-o 'KnownHostsCommand=/bin/echo %h " + hostKey + "'",
+		"-o 'ProxyCommand=cloudflared access ssh --hostname %h'",
+		"nixstasis-support@" + hostname,
+	].join(" ");
 }
 
 /**
@@ -433,30 +453,6 @@ export function sshRequest(action, input, fingerprint) {
  */
 export function quickAction(d) {
 	return d.pending ? undefined : d.actions?.items.find((item) => item.type === "quick");
-}
-
-/**
- * Derive protocol links and copy text from an owner-only connection.
- * @param {Device} d Current device.
- * @param {string} line Revalidated helper input.
- * @return {{url:string,command:string}|null} No key material goes into a URI.
- */
-export function nativeTarget(d, line) {
-	const host = line.split(" ")[0],
-		id = d.session?.id;
-	if (
-		!id ||
-		!uuid.test(id) ||
-		!host.startsWith("ssh-" + id + ".") ||
-		!fqdn.test(host.slice(41)) ||
-		host.length > 253
-	)
-		return null;
-	const destination = "nixstasis-support@" + host;
-	return {
-		url: "ssh://" + destination,
-		command: "ssh -F ~/.ssh/nixstasis-lite/" + id + "/config " + destination,
-	};
 }
 
 /**

@@ -69,9 +69,10 @@ function validDevice(d) {
 				SESSION_KINDS.includes(session.kind) &&
 				SESSION_STATES.includes(session.state) &&
 				nullableText(session.url) &&
-				(session.native === undefined || typeof session.native === "boolean") &&
 				(session.terminalUrl === undefined || typeof session.terminalUrl === "string") &&
-				nullableText(session.sshConnection)))
+				(session.sshConnection === null ||
+					(typeof session.sshConnection?.hostname === "string" &&
+						typeof session.sshConnection.hostKey === "string"))))
 	);
 }
 
@@ -217,7 +218,7 @@ export function postAction(id, action, input) {
 /**
  * @template T
  * @param {string} id Device or lease ID.
- * @param {Action|"native"|"ticket"} action Operator endpoint.
+ * @param {Action|"ticket"} action Operator endpoint.
  * @param {Record<string,string>} input Request fields.
  * @param {(data: unknown) => data is T} validate Endpoint response contract.
  * @return {Promise<T>} Validated response.

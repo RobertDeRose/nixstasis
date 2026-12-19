@@ -25,7 +25,7 @@ a Cloudflare Worker for enrollment, device identification and time-limited web o
 ## Repository Structure
 
 - `packages/client` contains the Go agent.
-- `packages/lite` contains the Worker, D1 migrations, technician dashboard and SSH helper.
+- `packages/lite` contains the Worker, D1 migrations and technician dashboard.
 - `packages/server` contains the Phoenix application.
 - `deploy/compose` contains the Full deployment assets.
 - `packages/caddy` builds the Caddy image.

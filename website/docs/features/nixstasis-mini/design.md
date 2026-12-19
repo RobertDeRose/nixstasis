@@ -64,8 +64,9 @@ The lifecycle must survive lost responses and partial creation. Remove DNS and d
 retiring the Access policy. Preserve an interrupted creation for a second reconciliation pass.
 
 Lite SSH uses a separate, opt-in operator permission, a dedicated loopback daemon and the existing
-in-memory key authority. The native helper creates a fresh key locally, redeems a single-use launch as
-the same operator and closes its reservation on exit. For browser SSH the poller
+in-memory key authority. For native SSH, the operator generates a temporary local key pair and submits
+only the public key. The dashboard provides an OpenSSH command with the verified host key and an
+Access proxy. The operator stops the reservation after disconnecting. For browser SSH the poller
 holds a disposable key in memory. The xterm.js page obtains a short-lived ticket from the Worker and
 connects over the Access-protected tunnel to a single shell on the dedicated daemon. An administrator pins the
 independently verified device host key. The device confirms the exact operator key before the Worker
@@ -79,8 +80,8 @@ invalidates the SSH reservation even if the original key reappears.
   and role changes, competing web and SSH requests, owner-only disclosure, interrupted creation and cleanup retries.
   Check button ordering, duplicate events and action acknowledgment.
 - Exercise the agent with malformed, missing and expired grants, a stalled heartbeat and a stopped connector.
-  Check local script permissions, host key changes, exact SSH key lookup and revocation. Test the technician helper's
-  zone and key checks and verify the packaged daemon, wrapper and socket selection on Linux.
+  Check local script permissions, host key changes, exact SSH key lookup and revocation. Test the native command
+  with mismatched lease IDs and pins. Verify the packaged daemon, wrapper and socket selection on Linux.
 - For live qualification, use an approved Cloudflare zone and a Linux device behind wired and cellular routers.
   Check Cockpit sign-in, WebSockets, copied links, button debouncing and any configured LED helper's cutoff. Connect with
   native SSH and xterm.js. Verify the host pin, key rotation, terminal resize and rejection of a second tab.

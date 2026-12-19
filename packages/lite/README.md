@@ -5,8 +5,8 @@ The default Nixstasis installation still uses Phoenix and FRP. Lite provides enr
 and time-limited web, browser SSH or native SSH access. The same client runs [registered Stary actions](../../website/docs/operations/lite.md#register-local-actions)
 in Lite mode. Provisioning, periodic script discovery and the Full command queue remain Full features.
 
-For automatic native SSH, [install the technician helper](../../website/docs/operations/lite.md#set-up-automatic-native-ssh)
-on the computer that opens the link. Browser SSH uses the built-in terminal.
+[Native SSH](../../website/docs/operations/lite.md#connect-from-a-technician-machine) uses OpenSSH
+and `cloudflared` with a temporary local key. Browser SSH uses the built-in terminal.
 
 ## Local checks
 

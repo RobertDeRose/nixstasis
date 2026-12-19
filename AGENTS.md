@@ -7,7 +7,7 @@ Start here when working in this repository.
 - `website/docs/repository-structure.md` maps every package and top-level path; `website/docs/modules/` describes each
   module's architecture.
 - `packages/server/AGENTS.md` and `packages/client/AGENTS.md` hold package-specific commands and conventions.
-- `packages/lite` contains the Lite Worker, dashboard and technician helper. The device runtime lives in
+- `packages/lite` contains the Lite Worker and technician dashboard. The device runtime lives in
   `packages/client/internal/lite`. See `website/docs/modules/lite.md` for the shared contracts.
 - `packages/caddy` and `packages/frp` build the gateway images; `uv run packages/frp/bin/test_frps_render_config.py`
   tests the FRPS config renderer.

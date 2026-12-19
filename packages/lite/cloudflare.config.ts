@@ -5,6 +5,7 @@ export default defineConfig(({ mode }) => ({
 	worker: {
 		name: "nixstasis-lite",
 		compatibilityDate: "2026-12-08",
+		compatibilityFlags: ["global_fetch_strictly_public"],
 		entrypoint,
 		workersDev: false,
 		previewUrls: false,

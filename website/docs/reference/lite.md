@@ -214,7 +214,9 @@ following fields can be null.
 `POST /api/operator/devices/{id}/{action}` requires a matching `Origin` and `X-Lite-Action: 1`. Send
 `{}` for actions without fields. Success returns HTTP 200 with `data.ok` set to `true`.
 The `open` and `terminal` actions also return the new reservation UUID in `data.lease`. Wait for the
-matching device and reservation to become ready before opening its destination.
+matching device and reservation to become ready before opening its destination. If a valid ready
+report ages past 30 seconds during the request, the tab keeps polling within the original setup
+deadline. An expired reservation or invalid destination ends setup.
 
 For pending decisions, send the `scope` from the displayed snapshot. The Worker returns HTTP 409 if the
 scope or enrollment state has changed. A rejection with pairing fields cannot revoke an approved device.
@@ -293,7 +295,8 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
   Changing the path requires a new check. Waiting never extends the lease.
 - With at most 60 minutes left, an authenticated heartbeat reporting use resets the deadline to
   65 minutes from the Worker clock. The five-minute buffer limits database writes. The lease must
-  still be active, unexpired and authorized, with a verified Access path. The client only accepts
+  still be active and authorized, with a verified Access path. Its expiry must be later than both
+  the Worker timestamp and D1's clock at the renewal write. The client only accepts
   a later expiry for the same running connector after reporting use. A shorter deadline takes
   precedence. The client tolerates up to five seconds of positive Worker clock skew and clamps
   the local deadline to 65 minutes from receipt. Longer grants are rejected. This tolerance

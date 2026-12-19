@@ -143,6 +143,16 @@ it("reserves at least an hour and only renews a verified, matching, in-use tunne
 	expect(next).toBeGreaterThanOrEqual(start + 65 * 60_000);
 	await call(beat, active, runtime);
 	expect((await devices(support))[0].session?.expires).toBe(next);
+	// Model a heartbeat dispatched before expiry whose write reaches D1 too late.
+	const expired = Date.now() - 100;
+	await config.DB.prepare("UPDATE leases SET expires=?").bind(expired).run();
+	const clock = vi.spyOn(Date, "now").mockReturnValue(expired - 100);
+	try {
+		expect(await (await call(beat, active, runtime)).json()).toEqual({ data: { commands: [] } });
+		expect(await config.DB.prepare("SELECT expires FROM leases").first("expires")).toBe(expired);
+	} finally {
+		clock.mockRestore();
+	}
 	await config.DB.prepare("UPDATE leases SET expires=0").run();
 	expect(await (await call(beat, active, runtime)).json()).toEqual({ data: { commands: [] } });
 });

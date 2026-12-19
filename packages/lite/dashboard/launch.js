@@ -64,10 +64,11 @@ export function takeLaunch() {
  * @param {Snapshot} model Fresh operator snapshot.
  * @param {Launch} job Original selection.
  * @param {string} [lease] Acknowledged reservation, if already requested.
+ * @param {number} [now] Server time including the list round trip.
  * @return {Device} Same operator, device and reservation throughout setup.
  * @throws {Error} If the selection has lost access or another session replaced it.
  */
-export function launchDevice(model, job, lease) {
+export function launchDevice(model, job, lease, now = model.now) {
 	const d = model.devices.find((item) => item.id === job.id);
 	if (!d || model.email !== job.email || model.scope !== job.scope)
 		throw new Error("Device or account changed. Return to Devices.");
@@ -75,9 +76,13 @@ export function launchDevice(model, job, lease) {
 		const choice = launchChoice(model, d);
 		if (choice !== "choose" && choice !== job.action)
 			throw new Error("Access is no longer available. Check the device in the list.");
-	} else if (!matchesLease(d, lease, job.action, model.now)) {
+	} else if (!matchesLease(d, lease, job.action, now)) {
 		throw new Error("This session is no longer available. Check the device in the list.");
 	}
+	// A valid destination can age out in transit. Wait for the next heartbeat
+	// only if the Worker actually supplied a usable link at snapshot time.
+	if (lease && d.session?.state === "ready" && !browserUrl(model, d, model.now))
+		throw new Error("Connection unavailable. Check Devices.");
 	return d;
 }
 

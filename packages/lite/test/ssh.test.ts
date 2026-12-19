@@ -270,19 +270,23 @@ it("waits for a new offer after stop, including when the previous heartbeat arri
 	expect((await call(path + "/close", { lease }, sshOperator)).status).toBe(200);
 	expect((await devices(sshOperator))[0].session).toBeNull();
 	expect((await open()).status).toBe(409);
-	await call(
-		beat,
-		{
-			...offer,
-			remote_access_lease_id: lease,
-			ssh_authorized_key: ephemeral,
-			connection_status: { active: true },
-		},
-		runtime,
-	);
+	const late = {
+		...offer,
+		remote_access_lease_id: lease,
+		ssh_authorized_key: ephemeral,
+		connection_status: { active: true },
+	};
+	await call(beat, late, runtime);
 	expect((await open()).status).toBe(409);
 	await call(beat, { ...offer, terminal_key: edKey(3) }, runtime);
 	expect((await open()).status).toBe(200);
+	const replacement = (await devices(sshOperator))[0].session;
+	expect(replacement?.id).not.toBe(lease);
+	await call(beat, late, runtime);
+	expect((await devices(sshOperator))[0].session).toMatchObject({
+		id: replacement?.id,
+		state: "waiting",
+	});
 });
 
 it("keeps the browser key and the terminal ticket bound to a live owner and pin", async () => {

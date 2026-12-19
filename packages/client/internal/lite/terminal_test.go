@@ -107,7 +107,11 @@ func TestTerminalTicket(t *testing.T) {
 	if !b.claim(issue(now), now) || b.claim(issue(now.Add(time.Second)), now) {
 		t.Fatal("single shell enforcement failed")
 	}
-	b.active.Store(false)
+	identity := terminalIdentity{claims: b.terminalClaims}
+	if identity.connected(t.Context()) {
+		t.Fatal("reserving a ticket counted as a connected shell")
+	}
+	b.claimed.Store(false)
 	if b.claim(issue(now), now) {
 		t.Fatal("ticket was replayed")
 	}

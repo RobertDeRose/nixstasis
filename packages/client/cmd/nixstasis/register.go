@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -38,14 +39,14 @@ func runRegister(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return runRegisterWithClient(client, func(saved string) (string, error) {
+	return runRegisterWithClient(client, cfg.Lite.Enabled, func(saved string) (string, error) {
 		return identity.ResolveMAC(context.Background(), cfg.Identity.Interface, saved, cfg.API.URL)
 	})
 }
 
 // runRegisterWithClient registers with the MAC from resolveMAC, which receives
 // the MAC saved by an interrupted enrollment or an existing runtime identity.
-func runRegisterWithClient(client *transport.Client, resolveMAC func(saved string) (string, error)) error {
+func runRegisterWithClient(client *transport.Client, liteMode bool, resolveMAC func(saved string) (string, error)) error {
 	slog.Info("Starting registration process")
 
 	// 1. Load any proof from an interrupted enrollment or an existing runtime
@@ -54,7 +55,7 @@ func runRegisterWithClient(client *transport.Client, resolveMAC func(saved strin
 	registrationPath := config.RegistrationPath()
 	identityStore := identity.NewStore(identityPath)
 	registrationStore := identity.NewStore(registrationPath)
-	enrollment, err := prepareRegistration(identityStore, registrationStore, resolveMAC)
+	enrollment, err := prepareRegistration(identityStore, registrationStore, liteMode, resolveMAC)
 	if err != nil {
 		return err
 	}
@@ -114,7 +115,11 @@ func runRegisterWithClient(client *transport.Client, resolveMAC func(saved strin
 	// 5. Save runtime credentials and discard the one-time enrollment proof.
 	runtimeCredentials := identity.Credentials{UUID: credentials.UUID, Token: credentials.Token, MACAddress: mac}
 	if err := identityStore.Save(runtimeCredentials); err != nil {
-		// The server has already consumed the enrollment proof. Preserve the
+		if liteMode {
+			// The durable pair from prepareRegistration remains valid after approval.
+			return fmt.Errorf("failed to save credentials: %w (Lite enrollment preserved for retry)", err)
+		}
+		// The full server has already consumed the enrollment proof. Preserve the
 		// runtime token in the retry store so a later run can exchange it for a
 		// fresh token instead of retrying the stale proof.
 		if recoveryErr := registrationStore.SaveEnrollment(identity.Enrollment{
@@ -157,11 +162,8 @@ func removeRegistrationProof(identityPath, registrationPath string) error {
 	return nil
 }
 
-// prepareRegistration prefers recovery state over runtime credentials,
-// resolves the identity MAC, and persists the enrollment proof and proposed
-// runtime token before registration can send a request.
-func prepareRegistration(identityStore, registrationStore *identity.Store, resolveMAC func(saved string) (string, error)) (identity.Enrollment, error) {
-	// Recovery state supersedes a readable but invalidated runtime identity.
+// loadEnrollment prefers interrupted enrollment over possibly stale runtime credentials.
+func loadEnrollment(identityStore, registrationStore *identity.Store) (identity.Enrollment, error) {
 	enrollment, err := registrationStore.LoadEnrollment()
 	if err != nil && !errors.Is(err, identity.ErrNoIdentity) {
 		return identity.Enrollment{}, fmt.Errorf("failed to load registration state: %w", err)
@@ -173,9 +175,24 @@ func prepareRegistration(identityStore, registrationStore *identity.Store, resol
 		}
 		enrollment = identity.Enrollment{UUID: credentials.UUID, Token: credentials.Token, MACAddress: credentials.MACAddress}
 	}
+	return enrollment, nil
+}
+
+// prepareRegistration resolves the identity MAC and persists the proof and proposed
+// runtime token before registration can send a request.
+func prepareRegistration(identityStore, registrationStore *identity.Store, liteMode bool, resolveMAC func(saved string) (string, error)) (identity.Enrollment, error) {
+	enrollment, err := loadEnrollment(identityStore, registrationStore)
+	if err != nil {
+		return identity.Enrollment{}, err
+	}
 	mac, err := resolveMAC(enrollment.MACAddress)
 	if err != nil {
 		return identity.Enrollment{}, fmt.Errorf("failed to detect MAC address: %w", err)
+	}
+	if liteMode {
+		if err := prepareLiteProposal(&enrollment, mac); err != nil {
+			return identity.Enrollment{}, err
+		}
 	}
 	enrollment.MACAddress = mac
 	if enrollment.Token == "" {
@@ -190,4 +207,18 @@ func prepareRegistration(identityStore, registrationStore *identity.Store, resol
 		return identity.Enrollment{}, fmt.Errorf("failed to prepare registration credentials: %w", err)
 	}
 	return enrollment, nil
+}
+
+// prepareLiteProposal binds retries to the original MAC and keeps the approved
+// runtime token as the proposal. Only a fresh proof may accompany it on re-registration.
+func prepareLiteProposal(enrollment *identity.Enrollment, mac string) error {
+	if enrollment.Token != "" && (mac == "" || !strings.EqualFold(mac, enrollment.MACAddress)) {
+		return errors.New("use the original device MAC address to retry Lite enrollment")
+	}
+	if enrollment.UUID != "" && enrollment.ReplacementToken == "" {
+		enrollment.Reenrolling = true
+		enrollment.ReplacementToken = enrollment.Token
+		enrollment.Token = identity.NewToken()
+	}
+	return nil
 }

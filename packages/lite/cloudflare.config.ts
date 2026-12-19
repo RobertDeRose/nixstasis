@@ -1,0 +1,36 @@
+import { bindings, defineConfig, triggers } from "cf/config";
+import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
+
+export default defineConfig(({ mode }) => ({
+	worker: {
+		name: "nixstasis-lite",
+		compatibilityDate: "2026-12-08",
+		compatibilityFlags: ["global_fetch_strictly_public"],
+		entrypoint,
+		workersDev: false,
+		previewUrls: false,
+		assets: { runWorkerFirst: ["/api/*"] },
+		triggers: [triggers.scheduled({ schedule: "* * * * *" })],
+		env: {
+			DB: bindings.d1(
+				mode === "development"
+					? { id: "00000000-0000-4000-8000-000000000002" }
+					: { name: "nixstasis-lite" },
+			),
+			ENROLL: bindings.rateLimit({ namespace: "1001", simple: { limit: 120, period: 60 } }),
+			// Map approved device UUIDs to relative web UI paths rooted at /.
+			WEB_PATHS: bindings.json<Record<string, string>>({}),
+			// Optional display labels for Lite scopes without directory group names.
+			SCOPE_NAMES: bindings.json<Record<string, string>>({}),
+			ACCESS_TEAM: bindings.secret(),
+			ACCESS_AUD: bindings.secret(),
+			OPERATORS: bindings.secret(),
+			TUNNEL_ZONE: bindings.secret(),
+			TUNNEL_SEED: bindings.secret(),
+			CF_ACCOUNT_ID: bindings.secret(),
+			CF_ZONE_ID: bindings.secret(),
+			CF_IDP_ID: bindings.secret(),
+			CF_API_TOKEN: bindings.secret(),
+		},
+	},
+}));

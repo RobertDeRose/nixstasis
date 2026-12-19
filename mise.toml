@@ -48,6 +48,19 @@ for root in . packages/client packages/server; do
 done
 '''
 
+[tasks."lite:install"]
+description = "Install the Lite Worker dependencies from the npm lockfile"
+dir = "packages/lite"
+sources = ["package-lock.json", "package.json"]
+outputs = ["node_modules/.package-lock.json"]
+run = "npm ci --no-fund --no-audit"
+
+[tasks."lite:check"]
+description = "Validate the Lite Worker and dashboard locally"
+depends = ["lite:install"]
+dir = "packages/lite"
+run = "npm run check && npm test && npm run build"
+
 [tasks."docs:install"]
 description = "Install the documentation site dependencies from the npm lockfile"
 dir = "website"

@@ -1,0 +1,381 @@
+/** @fileoverview List, visit and device detail rendering with stable controls across polls. */
+
+import { deviceListLimit } from "../src/constants.ts";
+import { checkAccessMenu } from "./access-menu.js";
+import { browserUrl, launchChoice } from "./launch.js";
+import { actionStatus } from "./actions.js";
+import { child, el, message, text } from "./dom.js";
+import {
+	operatorLabels,
+	accessKind,
+	accessLock,
+	accessStatus,
+	adminLock,
+	age,
+	canClose,
+	canOpen,
+	canRun,
+	lockKey,
+	quickAction,
+	canRevoke,
+	visitAction,
+	visitList,
+	deviceHash,
+	deviceIconHash,
+	deviceHint,
+	deviceStatus,
+	emptyMessage,
+	listCount,
+	matchesFilter,
+	name,
+	pressed,
+	readyUrl,
+	rowStatus,
+	usable,
+} from "./state.js";
+
+/** @import {Device, Snapshot} from "../src/operator.ts" */
+/** @import {View} from "./state.js" */
+
+const finder = el("finder");
+const detail = el("detail");
+const list = el("list");
+/** @type {Map<string,HTMLElement>} */
+const rows = new Map();
+
+/**
+ * @param {HTMLElement} root Device row or detail.
+ * @param {Device} d Listed device.
+ * @param {View} view Current dashboard state.
+ * @return {void}
+ */
+function updateAccess(root, d, view) {
+	const compact = root !== detail;
+	const action = view.pending.get(accessLock(d.id));
+	const web = child(root, ".web");
+	const url =
+		view.fresh && !action
+			? compact
+				? browserUrl(view.model, d, view.now)
+				: readyUrl(d, view.now)
+			: undefined;
+	const link = child(web, "a", HTMLAnchorElement);
+	const open = child(web, '[data-action="open"]', HTMLButtonElement);
+	const close = child(web, '[data-action="close"]', HTMLButtonElement);
+	const busy = !!action;
+	const ssh = accessKind(d, action) === "ssh";
+	const status = accessStatus(d, view.now, action, url, view.fresh);
+	const choice = compact ? launchChoice(view.model, d) : canOpen(d) ? "open" : undefined;
+	open.hidden = !choice || busy;
+	open.disabled = !view.fresh;
+	if (choice === "choose") open.setAttribute("popovertarget", "access-options");
+	else open.removeAttribute("popovertarget");
+	text(
+		child(open, "span"),
+		choice === "choose" ? "Open device" : choice === "terminal" ? "SSH terminal" : "Open device UI",
+	);
+	text(link, ssh ? "SSH terminal ↗" : "Open web UI ↗");
+	link.hidden = !url;
+	if (url) link.href = url;
+	else link.removeAttribute("href");
+	close.hidden = !canClose(d.session) || (ssh && compact && !url);
+	close.disabled = busy;
+	web.setAttribute("aria-busy", String(busy));
+	const connection = child(web, ".connection");
+	text(connection, ssh && compact ? "SSH · " + status : status);
+	const showProgress = !!d.session || busy || (d.failed && !!choice);
+	connection.hidden = !status || (compact && (!!url || !showProgress));
+	web.hidden = compact && open.hidden && link.hidden && connection.hidden && close.hidden;
+}
+
+/**
+ * @param {HTMLElement} root Device row or detail.
+ * @param {Device} d Listed device.
+ * @param {View} view Current dashboard state.
+ * @param {"devices"|"review"|"detail"} page Current dashboard page.
+ * @return {void}
+ */
+function updateUnit(root, d, view, page) {
+	const { model, found, pending, now } = view;
+	root.dataset.id = d.id;
+	const image = child(root, ".lamp img", HTMLImageElement);
+	const digest = deviceIconHash(d, view.dark);
+	const path = digest
+		? "/api/operator/devices/" + encodeURIComponent(d.id) + "/icon/" + digest
+		: null;
+	if (image.getAttribute("src") !== path) {
+		image.classList.remove("loaded");
+		if (path) image.src = path;
+		else image.removeAttribute("src");
+	}
+	const fresh = pressed(d, now);
+	root.classList.toggle("pressed", fresh);
+	root.classList.toggle("online", usable(d));
+	root.classList.toggle("pending", d.pending);
+	text(child(root, ".host"), d.host || d.mac);
+	if (root !== detail) text(child(root, ".state"), actionStatus(d));
+	const quick = child(root, ".quick", HTMLButtonElement);
+	const choice = quickAction(d);
+	quick.hidden = !choice;
+	quick.disabled = !view.fresh || !canRun(d) || pending.has(lockKey(d.id, "run"));
+	quick.dataset.choice = choice?.id ?? "";
+	quick.dataset.revision = d.actions?.revision ?? "";
+	text(quick, choice?.label ?? "");
+	const confirm = child(root, ".confirm");
+	const added = found.has(d.id);
+	const label = visitAction(added, page);
+	text(confirm, label);
+	confirm.setAttribute("aria-label", label + " · " + name(d));
+	if (page === "devices") confirm.setAttribute("aria-pressed", String(added));
+	else confirm.removeAttribute("aria-pressed");
+	for (const action of ["approve", "reject"]) {
+		const button = child(root, '[data-action="' + action + '"]', HTMLButtonElement);
+		button.hidden = !d.pending || !model.admin;
+		button.disabled = pending.has(adminLock(d.id));
+	}
+	updateAccess(root, d, view);
+}
+
+/**
+ * Clone each template directly at its final position.
+ * @param {HTMLElement} root Device row or detail.
+ * @return {void}
+ */
+function setupUnit(root) {
+	child(root, ".illustration, .identity").prepend(
+		el("lamp", HTMLTemplateElement).content.cloneNode(true),
+	);
+	const image = child(root, ".lamp img", HTMLImageElement);
+	image.onload = () =>
+		image.classList.toggle("loaded", image.naturalWidth === 128 && image.naturalHeight === 128);
+	image.onerror = () => image.classList.remove("loaded");
+	child(root, ".actions").append(el("controls", HTMLTemplateElement).content.cloneNode(true));
+	const web = el("web-controls", HTMLTemplateElement).content.cloneNode(true);
+	if (root === detail) child(root, ".access").append(web);
+	else child(root, ".quick").after(web);
+}
+
+setupUnit(detail);
+
+/**
+ * @param {Device} d Selected device.
+ * @param {View} view Current dashboard state.
+ * @return {void}
+ */
+function showDetail(d, view) {
+	const { model, found, pending, now } = view;
+	updateUnit(detail, d, view, "detail");
+	const ssh = accessKind(d, pending.get(accessLock(d.id))) === "ssh";
+	text(el("detail-title"), ssh || d.ssh ? "Device access" : "Device web UI");
+	text(el("access-label"), ssh ? "SSH access" : "Web access");
+	text(child(detail, "h1"), name(d));
+	text(child(detail, ".hint"), deviceHint(d, now, found.has(d.id)));
+	text(child(detail, ".status"), deviceStatus(d));
+	text(child(detail, ".seen"), age(d.lastSeen, now));
+	text(child(detail, ".mac"), d.mac);
+	const deviceName = child(detail, ".name");
+	text(deviceName, d.name || d.mac);
+	if (deviceName.parentElement) deviceName.parentElement.hidden = !d.name || d.name === name(d);
+	child(detail, ".network").hidden = !d.sharedIp;
+	const revoke = child(detail, '[data-action="revoke"]', HTMLButtonElement);
+	revoke.hidden = !model.admin || !canRevoke(d);
+	revoke.disabled = pending.has(adminLock(d.id));
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @param {View} view Current dashboard state.
+ * @param {ReturnType<typeof visitList>} mode List page and selection state.
+ * @return {HTMLElement} Stable list item.
+ */
+function row(d, view, { review, selecting }) {
+	const { now } = view;
+	let item = rows.get(d.id);
+	if (!item) {
+		item = /** @type {HTMLElement} */ (
+			child(el("row", HTMLTemplateElement).content, "li").cloneNode(true)
+		);
+		setupUnit(item);
+		rows.set(d.id, item);
+	}
+	updateUnit(item, d, view, review ? "review" : "devices");
+	const link = child(item, ".name", HTMLAnchorElement);
+	const pick = child(item, ".pick");
+	pick.hidden = !selecting;
+	child(item, ".actions").hidden = selecting;
+	if (selecting) {
+		link.removeAttribute("href");
+		const box = child(pick, "input", HTMLInputElement);
+		box.value = d.id;
+		box.checked = view.found.has(d.id);
+		box.setAttribute("aria-label", name(d) + " · " + d.mac);
+	} else {
+		link.href = deviceHash(d);
+	}
+	text(link, name(d));
+	const match = child(item, ".matches");
+	text(child(match, "span"), rowStatus(d, now));
+	text(
+		child(match, "small"),
+		pressed(d, now) ? age(d.pressedAt, now) : "Seen " + age(d.lastSeen, now),
+	);
+	return item;
+}
+
+/**
+ * @param {View} view Current dashboard state.
+ * @param {ReturnType<typeof visitList>} mode List page and selection state.
+ * @param {number} count Visit size across all filters.
+ * @return {void}
+ */
+function showList(view, mode, count) {
+	const { model, found, now } = view;
+	const { review, selecting } = mode;
+	el("edit-visit").hidden = !review;
+	el("finish-visit").hidden = !selecting;
+	message("selected-count", selecting ? count + " selected" : "");
+	const clear = el("clear-visit");
+	clear.hidden = !review || (!found.size && !view.cleared);
+	text(clear, view.cleared ? "Undo" : "Clear visit");
+	list.classList.toggle("selecting", selecting);
+	text(child(finder, "h1"), selecting ? "Edit visit" : review ? "Review visit" : "Devices");
+	text(
+		child(finder, ".heading p"),
+		selecting
+			? "Check devices to add them. Uncheck to remove them."
+			: review
+				? "Devices you added in this browser tab."
+				: "Press the device button to move it to the top of the list.",
+	);
+	el("help").hidden = review || selecting;
+	el("filters", HTMLFormElement).hidden = review;
+
+	const query = el("search", HTMLInputElement).value;
+	const filter = el("filter", HTMLSelectElement).value;
+	child(finder, '[type="reset"]').hidden = !query && filter === "all";
+	const devices = model.devices.filter((d) =>
+		review ? found.has(d.id) : matchesFilter(d, query, filter),
+	);
+	const summary = listCount(devices, review);
+	text(el("count"), summary.text);
+	el("count").classList.toggle("online", summary.online > 0);
+	/** @param {Device} d Listed device. */
+	const rank = (d) => (pressed(d, now) ? d.pressedAt : d.sharedIp && d.online ? 1 : 0);
+	devices.sort((a, b) => rank(b) - rank(a));
+	// Keep live controls mounted during polls so focus and clicks survive updates.
+	const visible = new Set(devices.map((d) => d.id));
+	for (const [id, item] of rows) {
+		if (!visible.has(id)) {
+			item.remove();
+			rows.delete(id);
+		}
+	}
+	devices.forEach((d, index) => {
+		const item = row(d, view, mode);
+		if (list.children[index] === item) return;
+		const focused = document.activeElement;
+		list.insertBefore(item, list.children[index] ?? null);
+		if (focused instanceof HTMLElement && item.contains(focused))
+			focused.focus({ preventScroll: true });
+	});
+	message(
+		"empty",
+		devices.length
+			? ""
+			: review && view.cleared
+				? "Visit cleared."
+				: emptyMessage(review, model.devices.length),
+	);
+}
+
+/**
+ * Show the current operator and scope, including any device list limit.
+ * @param {Snapshot} model Current operator and scope.
+ * @param {import("../src/operator.ts").Profile|null} profile Optional display labels.
+ * @return {void}
+ */
+export function showOperator(model, profile) {
+	const { user, initials, scope } = operatorLabels(model, profile);
+	text(el("operator"), user);
+	text(el("avatar"), initials);
+	text(
+		el("scope"),
+		[
+			scope + (model.limited ? " (first " + deviceListLimit + ")" : ""),
+			model.admin ? "Admin" : "Operator",
+		].join(" · "),
+	);
+	el("loading").hidden = true;
+}
+
+/**
+ * Remove any inactive destinations, including hidden rows left from a previous route.
+ * @param {HTMLElement} root Inactive section.
+ * @return {void}
+ */
+function clearLinks(root) {
+	for (const link of root.querySelectorAll(".web a[href]")) {
+		link.removeAttribute("href");
+		link.setAttribute("hidden", "");
+	}
+}
+
+/**
+ * Clear operator details and destinations when the list cannot be loaded.
+ * @param {string} reason Failure to display.
+ * @return {void}
+ */
+export function unavailable(reason) {
+	for (const link of document.querySelectorAll(".sidebar nav a[aria-current]"))
+		link.removeAttribute("aria-current");
+	clearLinks(detail);
+	list.replaceChildren();
+	checkAccessMenu();
+	rows.clear();
+	detail.hidden = finder.hidden = el("confirmed").hidden = true;
+	for (const id of ["operator", "avatar", "scope"]) text(el(id), "");
+	message("loading", "Device list unavailable. " + reason);
+}
+
+/**
+ * Reconcile the list or selected device and remove links from the inactive view.
+ * @param {View} view State at one instant across all controls.
+ * @return {void}
+ */
+export function render(view) {
+	const mode = visitList(location.hash);
+	const { model, found, selected } = view;
+	const count = model.devices.filter((d) => found.has(d.id)).length;
+	if (selected && !finder.hidden) clearLinks(finder);
+	if (!selected && !detail.hidden) clearLinks(detail);
+	finder.hidden = !!selected;
+	detail.hidden = !selected;
+	const confirmed = el("confirmed");
+	confirmed.hidden = count === 0;
+	text(confirmed, String(count));
+	for (const link of document.querySelectorAll(".sidebar nav a")) {
+		if (link.getAttribute("href") === (mode.review || mode.selecting ? "#review" : "#devices"))
+			link.setAttribute("aria-current", "page");
+		else link.removeAttribute("aria-current");
+	}
+	if (selected) showDetail(selected, view);
+	else showList(view, mode, count);
+	checkAccessMenu();
+}
+
+/**
+ * Refresh only running countdowns between transitions.
+ * @param {View} view Current dashboard state.
+ * @return {void}
+ */
+export function updateTimes({ model, now }) {
+	for (const d of model.devices) {
+		const root = detail.hidden ? rows.get(d.id) : detail.dataset.id === d.id ? detail : null;
+		if (!root) continue;
+
+		if (pressed(d, now)) {
+			if (root === detail) text(child(root, ".hint"), deviceHint(d, now));
+			else text(child(root, ".matches small"), age(d.pressedAt, now));
+		}
+	}
+}

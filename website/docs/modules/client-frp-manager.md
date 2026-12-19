@@ -5,8 +5,9 @@ reports tunnel state back in heartbeats.
 
 ## Owns
 
-- `packages/client/internal/frp/`: the `Manager` (`manager.go`), route rendering (`render.go`), and route and status
-  types (`types.go`).
+- `packages/client/internal/frp/manager.go` manages the process and reports `telemetry.ConnectionStatus`
+  from `internal/telemetry/types.go`. Its sibling `render.go` renders profiles defined in
+  `internal/config/route_profile.go`.
 - The client-owned route profiles in `/etc/nixstasis/config.yaml`, rendered into a temporary `frpc.toml` for each
   session.
 

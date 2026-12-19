@@ -31,6 +31,10 @@ section. The end-to-end test system is covered under [E2E Testing](../developmen
 | [Client Command Handler](client-command-handler.md)   | Running server commands and the command policy.         |
 | [Client FRP Manager](client-frp-manager.md)           | Starting `frpc` and the client-owned route profiles.    |
 
+## Lite
+
+[Nixstasis Lite](lite.md) covers the Worker, dashboard and Linux agent for device identification and remote access.
+
 ## Gateway
 
 | Module                            | Responsibility                                                    |

@@ -1,7 +1,7 @@
 # Nixstasis Client (Go)
 
-The Nixstasis client is a lightweight IoT monitoring agent written in Go. It replaces the original Bash prototype and
-now provides embedded Starlark scripting for telemetry, durable identity, and FRP tunnel control.
+The Nixstasis client is a Linux agent written in Go. Full uses Phoenix, Starlark telemetry and FRP by default.
+[Nixstasis Lite](../lite/README.md) uses the same agent with a Cloudflare Worker and a separate polling loop.
 
 The supported client runtime and release targets are Linux only. Native service,
 SSH packaging, and release-artifact validation require a Linux host. macOS and
@@ -10,15 +10,19 @@ Windows are not supported runtime or packaging platforms.
 ## Features
 
 - **Auto-Registration**: Registers with the Nixstasis server on first boot and persists a device UUID.
-- **Starlark Scripts**: Discovers and runs `stary` scripts to collect telemetry.
-- **Remote Access**: Manages `frpc` tunnels on-demand based on server directives.
+- **Full telemetry** discovers and runs `stary` scripts.
+- **Full remote access** starts `frpc` tunnels on demand.
+- **Lite** supports pairing, physical identification, [device icons](../../website/docs/operations/lite.md#set-a-device-icon),
+  [local Stary actions](../../website/docs/operations/lite.md#register-local-actions)
+  and temporary web, browser SSH or native SSH access through `cloudflared`.
 - **Resilient**: Handles network interruptions and retries automatically.
 
 ## Project Layout
 
 - `cmd/nixstasis`: Source directory for the `nixstasis` CLI (`register`, `poll`, etc.).
-- `internal`: Core packages (config, identity, transport, telemetry, script, frp).
-- `bin`: Packaging scripts and helper utilities.
+- `internal/` includes shared identity and transport, Full telemetry, scripts and FRP, and the Lite agent in
+  `internal/lite/`.
+- `build/` contains packaging scripts and the installed file tree.
 
 ## Building
 
@@ -146,10 +150,11 @@ This executes Linux coverage and does not establish native support for the host 
 
 ## Configuration
 
-Configuration is loaded from `/etc/nixstasis/config.yaml`. The poll service and the
-root-owned SSH `AuthorizedKeysCommand` helper use the fixed trusted socket
-`/run/nixstasis/ssh-authority.sock`; a configured non-default
-`runtime.ssh_authority_socket` is ignored with a warning.
+The client reads `/etc/nixstasis/config.yaml`. Follow the
+[Lite device setup](../../website/docs/operations/lite.md#configure-the-device) before registration.
+See [SSH authority sockets](../../website/docs/reference/contracts.md#ssh-authority-sockets) for helper selection.
+
+A typical Full configuration follows.
 
 ```yaml
 api:
@@ -218,6 +223,12 @@ The generated archive and native packages install these client assets:
 - bundled `frpc` at `/usr/libexec/nixstasis/frpc`
 - config template at `/usr/share/nixstasis/config.example.yaml`
 - systemd units `nixstasis-registration.service`, `nixstasis-poll.service`, and `nixstasis-poll.path`
+- Full SSH wrapper at `/usr/libexec/nixstasis/ssh-authorized-keys`
+- opt-in Lite SSH unit at `/lib/systemd/system/nixstasis-lite-sshd.service`, standalone configuration at
+  `/etc/ssh/nixstasis-lite-sshd.conf` and wrapper at `/usr/libexec/nixstasis/lite-ssh-authorized-keys`
+
+The installer leaves the Lite SSH unit disabled.
+Follow [Native SSH](../../website/docs/operations/lite.md#native-ssh) to enable it.
 
 On package install, the maintainer script seeds `/etc/nixstasis/config.yaml`
 from the example template if the host does not already have one. It also ensures
@@ -227,9 +238,9 @@ managed script directory `/var/lib/nixstasis/scripts`. Packaged scripts under
 read-only system scripts. Upgrades migrate the exact former packaged default
 `/usr/libexec/nixstasis/scripts` to the writable state directory. Remote SSH
 access uses a separate `nixstasis-support` account with `/bin/bash` as its
-login shell, in-memory SSH keys handled via an OpenSSH `AuthorizedKeysCommand`
-helper backed by the client runtime over local IPC, and passwordless sudo for
-diagnostics and repair work.
+login shell and in-memory SSH keys handled via an OpenSSH `AuthorizedKeysCommand`
+helper backed by the client runtime over local IPC. Review the
+[support account privileges](../../website/docs/operations/lite.md#native-ssh) before granting access.
 
 Install native packages with the host package manager:
 
@@ -314,9 +325,3 @@ export FRPC_SOURCE_BINARY=/absolute/path/to/frpc
 export FRPC_SOURCE_SHA256=<sha256>
 goreleaser release --snapshot --clean
 ```
-
-## Rewrite Status
-
-From `website/docs/features/go-client-rewrite/tasks.md`, the Go rewrite is largely complete. Remaining items:
-
-- T027: FRP lifecycle hooks for connection metadata

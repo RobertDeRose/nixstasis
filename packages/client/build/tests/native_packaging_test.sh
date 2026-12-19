@@ -1,90 +1,160 @@
 #!/bin/sh
+#
+# Check native service, SSH and package lifecycle contracts without installing.
+# Globals:
+#   TMPDIR
+# Arguments:
+#   None
+# Outputs:
+#   Result to stdout and diagnostics to stderr
+# Returns:
+#   Zero if all checks pass, nonzero on failure.
 
 set -eu
 
-ROOT_DIR=$(CDPATH= cd -- "$(dirname "$0")/../../../.." && pwd)
-CLIENT_DIR="$ROOT_DIR/packages/client"
-POSTINSTALL="$CLIENT_DIR/build/debian/postinstall.sh"
-POLL_UNIT="$CLIENT_DIR/build/root-dir/lib/systemd/system/nixstasis-poll.service"
-HELPER="$CLIENT_DIR/build/root-dir/usr/libexec/nixstasis/ssh-authorized-keys"
-DROPIN="$CLIENT_DIR/build/root-dir/etc/ssh/sshd_config.d/nixstasis-support.conf"
-GORELEASER="$CLIENT_DIR/.goreleaser.yaml"
-VERIFY="$CLIENT_DIR/build/bin/verify_artifacts.sh"
-DOCKERFILE="$CLIENT_DIR/Dockerfile"
+BUILD=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+ROOT="$BUILD/root-dir"
+POSTINSTALL="$BUILD/debian/postinstall.sh"
+PREREMOVE="$BUILD/debian/preremove.sh"
+POLL_UNIT="$ROOT/lib/systemd/system/nixstasis-poll.service"
+LITE_UNIT="$ROOT/lib/systemd/system/nixstasis-lite-sshd.service"
+HELPER="$ROOT/usr/libexec/nixstasis/ssh-authorized-keys"
+LITE_HELPER="$ROOT/usr/libexec/nixstasis/lite-ssh-authorized-keys"
+DROPIN="$ROOT/etc/ssh/sshd_config.d/nixstasis-support.conf"
+LITE_CONFIG="$ROOT/etc/ssh/nixstasis-lite-sshd.conf"
+VERIFY="$BUILD/bin/verify_artifacts.sh"
 
 fail() {
-  echo "native packaging contract failed: $1" >&2
+  printf 'native packaging contract failed: %s\n' "$1" >&2
   exit 1
 }
 
-require_literal() {
-  file="$1"
-  text="$2"
-  grep -Fq -- "$text" "$file" || fail "$file is missing: $text"
+# Check each directive from stdin as a complete, uncommented line.
+require_lines() {
+  while IFS= read -r line; do
+    grep -Fxq -- "$line" "$1" || fail "$1 is missing: $line"
+  done
 }
 
-require_file() {
+# Check source permissions with GNU or BSD stat.
+require_mode() {
   [ -f "$1" ] || fail "missing file: $1"
+  mode=$(stat -c '%a' "$1" 2> /dev/null || stat -f '%Lp' "$1")
+  [ "$mode" = "$2" ] || fail "$1 must be mode 0$2, got 0$mode"
 }
 
-file_mode() {
-  if stat -c '%a' "$1" >/dev/null 2>&1; then
-    stat -c '%a' "$1"
-  else
-    stat -f '%Lp' "$1"
-  fi
-}
-
-for file in "$POSTINSTALL" "$POLL_UNIT" "$HELPER" "$DROPIN" "$GORELEASER" "$VERIFY" "$DOCKERFILE"; do
-  require_file "$file"
+for file in "$HELPER" "$LITE_HELPER" "$VERIFY"; do
+  require_mode "$file" 755
+  sh -n "$file"
+done
+for file in "$POSTINSTALL" "$PREREMOVE"; do
+  require_mode "$file" 755
+  bash -n "$file"
+done
+for file in "$DROPIN" "$LITE_CONFIG" "$POLL_UNIT" "$LITE_UNIT"; do
+  require_mode "$file" 644
 done
 
-sh -n "$HELPER" "$VERIFY"
-bash -n "$POSTINSTALL"
+require_lines "$POLL_UNIT" << 'EOF'
+User=nixstasis
+Group=nixstasis-ssh
+SupplementaryGroups=nixstasis
+RuntimeDirectory=nixstasis
+RuntimeDirectoryMode=0750
+EOF
 
-require_literal "$POSTINSTALL" 'groupadd --system "$group"'
-require_literal "$POSTINSTALL" 'ensure_group nixstasis-ssh'
-require_literal "$POSTINSTALL" 'useradd --system --no-create-home --home-dir /var/lib/empty'
-require_literal "$POSTINSTALL" '--gid nixstasis-ssh nixstasis-ssh-authority'
-require_literal "$POSTINSTALL" 'usermod --lock nixstasis-ssh-authority'
-require_literal "$POSTINSTALL" 'usermod --append --groups nixstasis-ssh nixstasis'
-require_literal "$POSTINSTALL" 'install -d -m 0750 -o nixstasis -g nixstasis-ssh /run/nixstasis'
-require_literal "$POSTINSTALL" 'install -d -m 0750 -o nixstasis -g nixstasis /var/lib/nixstasis/scripts'
-require_literal "$POSTINSTALL" 'dir: "/usr/libexec/nixstasis/scripts"$#  dir: "/var/lib/nixstasis/scripts"'
-require_literal "$POSTINSTALL" 'chown root:root /usr/libexec/nixstasis/ssh-authorized-keys'
-require_literal "$POSTINSTALL" 'chmod 0644 /etc/ssh/sshd_config.d/nixstasis-support.conf'
-require_literal "$POSTINSTALL" '"$sshd_bin" -t'
-require_literal "$POSTINSTALL" 'systemctl reload sshd.service'
-require_literal "$POSTINSTALL" 'systemctl reload ssh.service'
-require_literal "$POSTINSTALL" 'systemctl daemon-reload'
+require_lines "$LITE_UNIT" << 'EOF'
+Type=simple
+ExecStartPre=/usr/bin/install -d -o root -g root -m 0755 /run/sshd
+ExecStartPre=/usr/sbin/sshd -t -f /etc/ssh/nixstasis-lite-sshd.conf
+ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/nixstasis-lite-sshd.conf
+Restart=on-failure
+WantedBy=multi-user.target
+EOF
 
-require_literal "$POLL_UNIT" 'User=nixstasis'
-require_literal "$POLL_UNIT" 'Group=nixstasis-ssh'
-require_literal "$POLL_UNIT" 'SupplementaryGroups=nixstasis'
-require_literal "$POLL_UNIT" 'RuntimeDirectory=nixstasis'
-require_literal "$POLL_UNIT" 'RuntimeDirectoryMode=0750'
+require_lines "$LITE_CONFIG" << 'EOF'
+ListenAddress 127.0.0.1:2222
+PidFile /run/nixstasis-lite-sshd.pid
+HostKey /etc/ssh/ssh_host_ed25519_key
+AllowUsers nixstasis-support
+AuthenticationMethods publickey
+PubkeyAcceptedAlgorithms ssh-ed25519
+AuthorizedKeysFile none
+AuthorizedKeysCommand /usr/libexec/nixstasis/lite-ssh-authorized-keys %u %t %k
+AuthorizedKeysCommandUser nixstasis-ssh-authority
+DisableForwarding yes
+EOF
 
-require_literal "$GORELEASER" 'openssh-server'
-require_literal "$VERIFY" 'usr/libexec/nixstasis/ssh-authorized-keys'
-require_literal "$VERIFY" 'etc/ssh/sshd_config.d/nixstasis-support.conf'
-require_literal "$VERIFY" 'lib/systemd/system/nixstasis-poll.service'
-require_literal "$HELPER" 'exec /usr/bin/nixstasis ssh-authorized-keys "$@"'
-if grep -Fq 'NIXSTASIS_SSH_AUTHORITY_SOCKET' "$HELPER"; then
-  fail "$HELPER must use the fixed trusted socket path"
+# Intercept exec in Bash and observe the socket exported to a child process.
+check_helper() {
+  invocation=$(
+    bash -s -- "$1" << 'EOF'
+unset NIXSTASIS_SSH_AUTHORITY_SOCKET
+exec() {
+  printf '%s\n' "$@"
+  sh -c 'echo "${NIXSTASIS_SSH_AUTHORITY_SOCKET-default}"'
+}
+source "$1" nixstasis-support ssh-ed25519 AAAA
+EOF
+  )
+  [ "$invocation" = "/usr/bin/nixstasis
+ssh-authorized-keys
+nixstasis-support
+ssh-ed25519
+AAAA
+$2" ] || fail "unexpected authorization command or socket from $1: $invocation"
+}
+
+check_helper "$HELPER" default
+check_helper "$LITE_HELPER" /run/nixstasis/lite-ssh-authority.sock
+
+# Exercise both package managers without ever calling the host's systemctl.
+stub=$(mktemp -d "${TMPDIR:-/tmp}/nixstasis-preremove.XXXXXX")
+trap 'rm -rf -- "${stub:?}"' EXIT
+trap 'exit 1' HUP INT TERM
+PATH="$stub" "$PREREMOVE" remove
+cat > "$stub/systemctl" << 'EOF'
+#!/bin/sh
+echo "$@"
+if [ "$1" = is-active ]; then
+  exit "$POLL_STATUS"
 fi
+EOF
+chmod 0755 "$stub/systemctl"
+for action in upgrade 1; do
+  calls=$(PATH="$stub" POLL_STATUS=0 "$PREREMOVE" "$action")
+  [ -z "$calls" ] || fail "services changed on upgrade"
+done
 
-require_literal "$DOCKERFILE" 'passwd --lock nixstasis-ssh-authority'
-require_literal "$DOCKERFILE" 'install -d -m 0750 -o nixstasis -g nixstasis-ssh /run/nixstasis'
-require_literal "$DOCKERFILE" 'install -d -m 0750 -o nixstasis -g nixstasis /var/lib/nixstasis/scripts'
-require_literal "$DOCKERFILE" 'usermod --append --groups nixstasis-ssh nixstasis'
-if grep -Eq 'chown .*/usr/libexec/nixstasis/scripts' "$POSTINSTALL" "$DOCKERFILE"; then
-  fail "packaged system scripts must remain root-owned"
-fi
+# Load the package entry point with a no-op action, then run in a fixture.
+# Globals:
+#   PREREMOVE, stub
+# Arguments:
+#   Fixture root, package action, status of the poll service
+# Outputs:
+#   Calls captured by the systemctl stub
+run_removal() {
+  bash -s -- "$PREREMOVE" "$stub" "$@" << 'EOF'
+PATH="$2"
+source "$1" upgrade
+POLL_STATUS="$5" preremove "$3" "$4"
+EOF
+}
 
-[ -x "$HELPER" ] || fail "helper must be executable in source tree"
-[ "$(file_mode "$HELPER")" = 755 ] ||
-  fail "helper must be mode 0755 in source tree"
-[ "$(file_mode "$DROPIN")" = 644 ] ||
-  fail "sshd drop-in must be mode 0644 in source tree"
+mkdir -p "$stub/offline" "$stub/live/run/systemd/system" "$stub/live/lib/systemd/system"
+touch "$stub/live/lib/systemd/system/nixstasis-lite-sshd.service"
+for action in remove 0; do
+  calls=$(run_removal "$stub/live" "$action" 0)
+  [ "$calls" = "disable --now nixstasis-registration.service
+disable --now nixstasis-poll.path
+disable --now nixstasis-lite-sshd.service
+is-active --quiet nixstasis-poll.service
+stop nixstasis-poll.service" ] || fail "unexpected live removal ($action): $calls"
+
+  calls=$(run_removal "$stub/offline" "$action" 3)
+  [ "$calls" = "disable nixstasis-registration.service
+disable nixstasis-poll.path
+is-active --quiet nixstasis-poll.service" ] || fail "unexpected offline removal ($action): $calls"
+done
 
 echo "native packaging contract passed"

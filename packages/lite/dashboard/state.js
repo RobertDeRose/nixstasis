@@ -1,0 +1,486 @@
+/** @fileoverview Pure dashboard decisions. All times are server epoch milliseconds. */
+
+import { minute, readyWindow, fqdn, uuid } from "../src/constants.ts";
+import { publicKey } from "../src/keys.ts";
+
+/** @import {Action, Device, Session, Snapshot} from "../src/operator.ts" */
+/** @typedef {Map<string,Action>} Pending */
+
+/**
+ * @typedef {Object} View
+ * @property {Snapshot} model
+ * @property {Device|undefined} selected
+ * @property {number} now
+ * @property {boolean} fresh
+ * @property {boolean} dark Active color scheme, including the system preference.
+ * @property {Pending} pending
+ * @property {Set<string>} found
+ * @property {Set<string>} [cleared] Previous selection available for undo.
+ * @property {string} visitKey
+ */
+
+/**
+ * Keep the account readable while profile information loads or is unavailable.
+ * @param {Snapshot} model Verified operator and permissions.
+ * @param {import("../src/operator.ts").Profile|null} profile Optional display labels.
+ * @return {{user:string,scope:string,initials:string}} Header labels and avatar.
+ */
+export function operatorLabels(model, profile) {
+	const user = profile?.fullName?.trim() || model.email.split("@")[0];
+	const scope = profile?.scopeName?.trim() || model.scope;
+	const parts = user.split(/\s+/u);
+	const initials =
+		parts.length > 1
+			? Array.from(parts[0])[0] + Array.from(parts[parts.length - 1])[0]
+			: Array.from(user).slice(0, 2).join("");
+	return { user, scope, initials: initials.toUpperCase() };
+}
+
+/**
+ * @param {Device} device Reported image references.
+ * @param {boolean} dark Active dashboard theme.
+ * @return {string|null} The current image digest or null for the built-in illustration.
+ */
+export function deviceIconHash(device, dark) {
+	return dark ? (device.darkIconHash ?? device.iconHash) : device.iconHash;
+}
+
+const SECOND = 1000;
+
+/** @param {string} id Device ID. */
+export function accessLock(id) {
+	return "access:" + id;
+}
+
+/** @param {string} id Device ID. */
+export function adminLock(id) {
+	return "admin:" + id;
+}
+
+/**
+ * Groups mutually exclusive writes across both views.
+ * @param {string} id Device ID.
+ * @param {Action} action Requested operation.
+ * @return {string} Lock for concurrent requests on a device.
+ */
+export function lockKey(id, action) {
+	switch (action) {
+		case "run":
+			return "run:" + id;
+		case "rename":
+		case "approve":
+		case "reject":
+			return adminLock(id);
+		default:
+			return accessLock(id);
+	}
+}
+
+/**
+ * @param {Device} d Device in the current snapshot.
+ * @return {boolean} Whether a registered action can be requested.
+ */
+export function canRun(d) {
+	return (
+		!!d.actions && d.online && !d.pending && d.run?.state !== "queued" && d.run?.state !== "sent"
+	);
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @return {string} Operator-facing name.
+ */
+export function name(d) {
+	return d.displayName || d.label || d.name || d.mac;
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @return {string} Detail route.
+ */
+export function deviceHash(d) {
+	return "#device/" + encodeURIComponent(d.id);
+}
+
+/**
+ * @param {number} timestamp Event time.
+ * @param {number} now Current time.
+ * @return {string} Relative age or calendar date.
+ */
+export function age(timestamp, now) {
+	const seconds = Math.max(0, Math.floor((now - timestamp) / SECOND));
+	if (seconds < 60) return seconds + " sec ago";
+	if (seconds < 3600) return Math.floor(seconds / 60) + " min ago";
+	if (seconds < 86400) return Math.floor(seconds / 3600) + " hr ago";
+	return new Date(timestamp).toLocaleDateString();
+}
+
+/** @param {Device} d Listed device. */
+export function usable(d) {
+	return d.online && !d.pending;
+}
+
+/** @param {Device} d Listed device. */
+export function canOpen(d) {
+	return usable(d) && d.web && !d.session;
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @param {string} query Search text.
+ * @param {string} filter Selected status.
+ * @return {boolean} Whether both filters include this device.
+ */
+export function matchesFilter(d, query, filter) {
+	const term = query.trim().toLowerCase();
+	return (
+		[d.displayName, d.name, d.mac, d.label, d.host].some((v) => v?.toLowerCase().includes(term)) &&
+		(filter === "all" ||
+			(filter === "online" && usable(d)) ||
+			(filter === "pending" && d.pending) ||
+			(filter === "sessions" && !!d.session))
+	);
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @param {number} now Current time.
+ * @return {d is Device & {pressedAt:number}} Whether the button can still identify this device.
+ */
+export function pressed(d, now) {
+	return d.pressedAt != null && now < d.pressedAt + minute;
+}
+
+/** @param {Device} d Listed device. */
+export function deviceStatus(d) {
+	if (d.pending) return "Pending";
+	return d.online ? "Online" : "Offline";
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @param {number} now Current time.
+ * @return {string} Highest-priority identification cue for a row.
+ */
+export function rowStatus(d, now) {
+	if (pressed(d, now)) return "Button pressed";
+	if (usable(d) && d.sharedIp) return "Shared public IP";
+	return deviceStatus(d);
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @param {number} now Current time.
+ * @param {boolean} [confirmed] Whether the device is in this visit.
+ * @return {string} Identification guidance for device details.
+ */
+export function deviceHint(d, now, confirmed = false) {
+	if (pressed(d, now)) return "Button pressed · " + age(d.pressedAt, now);
+	if (d.pending) return "Waiting for pairing approval.";
+	if (confirmed) return "Added to this visit.";
+	return "";
+}
+
+/**
+ * The visit editor shows all devices so operators can add and remove selections.
+ * @param {string} hash Dashboard route.
+ * @return {{review:boolean, selecting:boolean}} Visit-only filter and checkbox mode.
+ */
+export function visitList(hash) {
+	return { review: hash === "#review", selecting: hash === "#review/select" };
+}
+
+/**
+ * @param {boolean} confirmed Already added to this visit.
+ * @param {"devices"|"review"|"detail"} page Current dashboard page.
+ * @return {string} Stable visit control independent of press and action timing.
+ */
+export function visitAction(confirmed, page) {
+	if (page === "devices" && confirmed) return "In visit";
+	return confirmed ? "Remove from visit" : "Add to visit";
+}
+
+/**
+ * @param {Device[]} devices Filtered list.
+ * @param {boolean} review Whether the operator is reviewing this visit.
+ * @return {{online:number, text:string}} Status count and display text.
+ */
+export function listCount(devices, review) {
+	const online = devices.filter(usable).length;
+	if (review)
+		return {
+			online,
+			text: devices.length + (devices.length === 1 ? " device in visit" : " devices in visit"),
+		};
+	const waiting = devices.filter((d) => d.pending).length;
+	const text = online + (online === 1 ? " device" : " devices") + " online";
+	return { online, text: text + (waiting ? " · " + waiting + " pending" : "") };
+}
+
+/**
+ * @param {boolean} review Whether the operator is reviewing this visit.
+ * @param {number} total Number of devices before filtering.
+ * @return {string} Explanation for an empty list.
+ */
+export function emptyMessage(review, total) {
+	if (review) return "No devices in this visit yet.";
+	return total ? "No matches. Try another name or filter." : "No devices have checked in yet.";
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @return {boolean} Whether an administrator may revoke while cleanup finishes.
+ */
+export function canRevoke(d) {
+	return !d.pending && (!d.session || d.session.state === "closing");
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @param {number} now Current time.
+ * @return {boolean} Whether both readiness and the lease are current.
+ */
+export function freshSession(d, now) {
+	return (
+		usable(d) &&
+		d.session?.state === "ready" &&
+		now < d.lastSeen + readyWindow &&
+		now < d.session.expires
+	);
+}
+
+/**
+ * Skip elapsed deadlines, including transitions already reflected by this render.
+ * @param {Device[]} devices Listed devices.
+ * @param {number} now Render time.
+ * @return {number} Next state transition, or Infinity if none remain.
+ */
+export function nextExpiry(devices, now) {
+	let next = Infinity;
+	for (const d of devices) {
+		if (pressed(d, now)) next = Math.min(next, d.pressedAt + minute);
+		if (d.session && d.session.state !== "closing" && d.session.expires > now) {
+			next = Math.min(next, d.session.expires);
+			if (freshSession(d, now)) next = Math.min(next, d.lastSeen + readyWindow);
+		}
+	}
+	return next;
+}
+
+/**
+ * Return the destination of a current, owned HTTPS session.
+ * @param {Device} d Listed device.
+ * @param {number} now Current time.
+ * @return {string|undefined} Safe web destination for the ready owner.
+ */
+export function readyUrl(d, now) {
+	const s = d.session;
+	if (s?.kind !== "web" || !s.id || !s.url || !freshSession(d, now)) return;
+	try {
+		const url = new URL(s.url);
+		if (url.protocol === "https:" && !url.username && !url.password) return url.href;
+	} catch {
+		return;
+	}
+}
+
+/**
+ * Allow an identified reservation to be closed until the server reports it closing.
+ * A slow read can put the conservative local clock ahead of the server.
+ * @param {Session|null} session Last confirmed reservation.
+ * @return {session is Session & {id:string}} Whether the operator can still ask the Worker to close it.
+ */
+export function canClose(session) {
+	return !!session?.id && session.state !== "closing";
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @param {Action|undefined} action Outstanding access write.
+ * @return {Session["kind"]} Current or requested access kind.
+ */
+export function accessKind(d, action) {
+	return (
+		d.session?.kind ??
+		(action === "ssh" || action === "terminal" || action === "pin-ssh" ? "ssh" : "web")
+	);
+}
+
+/**
+ * Describe a pending access change or the current reservation.
+ * @param {Device} d Listed device.
+ * @param {number} now Current time.
+ * @param {Action|undefined} action Outstanding access write.
+ * @param {string|undefined} url Validated destination.
+ * @param {boolean} fresh Whether the visible tab has a current snapshot.
+ * @return {string} Access summary for either session kind.
+ */
+export function accessStatus(d, now, action, url, fresh) {
+	const s = d.session;
+	if (!fresh && s?.state === "ready") return "Checking access…";
+	if (!s) {
+		if (action === "pin-ssh") return "Pinning host key…";
+		if (action) return "Requesting access…";
+		if (!canOpen(d)) return "Unavailable";
+		return d.failed ? "Connection failed" : "";
+	}
+	if (action === "close" || s.state === "closing") return "Closing…";
+	if (s.expires <= now) return "Checking access…";
+	if (s.state === "busy") return "In use by another operator";
+	if (s.state === "checking") return "Waiting for Cloudflare Access…";
+	if (freshSession(d, now)) {
+		const end = new Date(s.expires).toLocaleTimeString();
+		if (s.kind === "ssh") return "Ready · Expires " + end;
+		return url ? "Expires " + end : "Link unavailable";
+	}
+	if (d.failed) return "Connection failed";
+	return s.state === "creating" ? "Preparing access…" : "Waiting for device…";
+}
+
+/**
+ * Return the SSH action the operator may take now.
+ * @param {Snapshot} model Current permissions.
+ * @param {Device} d Selected device.
+ * @return {"pin-ssh"|"ssh"|undefined} Allowed operation before checking outstanding writes.
+ */
+export function sshAction(model, d) {
+	if (!d.ssh || !usable(d) || d.session) return;
+	if (d.ssh.changed || !d.ssh.pinned) return model.admin ? "pin-ssh" : undefined;
+	if (model.ssh) return "ssh";
+}
+
+/**
+ * Explain which prerequisites still block the SSH workflow.
+ * @param {Snapshot} model Current permissions.
+ * @param {Device} d Selected device with SSH support.
+ * @param {number} now Current time.
+ * @param {string} line Available SSH command.
+ * @param {boolean} busy Whether an access change is outstanding.
+ * @return {string} Guidance for the SSH panel.
+ */
+export function sshNotes(model, d, now, line, busy) {
+	if (!d.ssh) return "";
+	const { pinned, changed } = d.ssh;
+	const notes = [];
+	if (changed) notes.push("Verify why the host key changed before trusting a replacement.");
+	if (!pinned || changed) {
+		if (!model.admin) notes.push("Ask an admin to verify and pin the host key.");
+		else if (d.session) notes.push("End the current session before pinning.");
+		else if (!d.online) notes.push("The device must be online to pin its host key.");
+	} else if (!model.ssh) notes.push("Your account cannot request SSH access.");
+	else if (d.session?.kind === "web") notes.push("End web access before requesting SSH.");
+	else if (!d.session && !d.online) notes.push("SSH requires an online device.");
+	else if (d.session?.terminalUrl)
+		notes.push("Choose Stop access before switching from the browser terminal to Native SSH.");
+	else if (freshSession(d, now) && !line && !busy) notes.push("SSH command unavailable.");
+	return notes.join(" ");
+}
+
+/**
+ * Recheck permissions, the host pin and local deadlines before exposing an SSH command.
+ * @param {Snapshot} model Current permissions.
+ * @param {Device} d Selected device.
+ * @param {number} now Current time.
+ * @param {boolean} fresh Whether the snapshot is from the current visible visit.
+ * @param {boolean} busy Whether an access change is outstanding.
+ * @return {string} Copyable OpenSSH command, empty when unavailable.
+ */
+export function connectionLine(model, d, now, fresh, busy) {
+	const s = d.session;
+	if (
+		!fresh ||
+		busy ||
+		!model.ssh ||
+		!d.ssh?.pinned ||
+		d.ssh.changed ||
+		s?.kind !== "ssh" ||
+		!s.id ||
+		!uuid.test(s.id) ||
+		s.terminalUrl ||
+		!s.sshConnection ||
+		!freshSession(d, now)
+	)
+		return "";
+	// Only interpolate a lease-bound DNS name and a canonical Ed25519 key into shell text.
+	const { hostname, hostKey } = s.sshConnection;
+	const prefix = "ssh-" + s.id + ".";
+	if (
+		hostname.length > 253 ||
+		!hostname.startsWith(prefix) ||
+		!fqdn.test(hostname.slice(prefix.length)) ||
+		!publicKey(hostKey)
+	)
+		return "";
+	return [
+		'test -f "${lite_dir:?Generate a key in this terminal first}/key" &&',
+		"cloudflared access login --quiet https://" + hostname + "/ >/dev/null &&",
+		'ssh -F /dev/null -i "$lite_dir/key"',
+		"-o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ClearAllForwardings=yes",
+		"-o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null",
+		"-o 'KnownHostsCommand=/bin/echo %h " + hostKey + "'",
+		"-o 'ProxyCommand=cloudflared access ssh --hostname %h'",
+		"nixstasis-support@" + hostname,
+	].join(" ");
+}
+
+/**
+ * Allow one terminal line ending from the clipboard. Preserve all key bytes.
+ * @param {string} value Textarea input.
+ * @return {string|null} One line, or null for unsafe input.
+ */
+export function singleLine(value) {
+	const line = value.replace(/\r?\n$/, "");
+	return /private key|[\r\n\u2028\u2029]/i.test(line) ? null : line;
+}
+
+/**
+ * @param {"pin-ssh"|"ssh"} action Allowed operation.
+ * @param {string} input Pasted key or independently obtained fingerprint.
+ * @param {string} fingerprint Device-reported host key fingerprint.
+ * @return {Record<string,string>|null} Canonical action fields, or null on mismatch.
+ */
+export function sshRequest(action, input, fingerprint) {
+	const value = singleLine(input);
+	if (action === "pin-ssh")
+		return value?.startsWith("SHA256:") && value === fingerprint ? { fingerprint } : null;
+	const key = publicKey(value);
+	return key ? { publicKey: key } : null;
+}
+
+/**
+ * @param {Device} d Listed device.
+ * @return The single quick choice advertised by an approved device, if present.
+ */
+export function quickAction(d) {
+	return d.pending ? undefined : d.actions?.items.find((item) => item.type === "quick");
+}
+
+/**
+ * @param {Snapshot} model Verified role.
+ * @param {Device} d Current device.
+ * @param {number} now Server time.
+ * @return {string} Only a ready, pinned terminal may navigate.
+ */
+export function terminalUrl(model, d, now) {
+	const s = d.session;
+	if (
+		!model.ssh ||
+		!d.ssh?.terminal ||
+		!d.ssh.pinned ||
+		d.ssh.changed ||
+		!freshSession(d, now) ||
+		!s?.id ||
+		!uuid.test(s.id) ||
+		s.kind !== "ssh" ||
+		!s.terminalUrl
+	)
+		return "";
+	const prefix = "https://term-" + s.id + ".";
+	if (
+		!s.terminalUrl.startsWith(prefix) ||
+		!s.terminalUrl.endsWith("/") ||
+		!fqdn.test(s.terminalUrl.slice(prefix.length, -1))
+	)
+		return "";
+	return s.terminalUrl;
+}

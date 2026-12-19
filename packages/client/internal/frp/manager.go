@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
 
 const (
@@ -189,14 +190,14 @@ func (m *Manager) IsActive() bool {
 }
 
 // GetStatus returns the current connection status by querying systemd.
-func (m *Manager) GetStatus() ConnectionStatus {
+func (m *Manager) GetStatus() telemetry.ConnectionStatus {
 	active := m.IsActive()
 
 	m.mu.Lock()
 	lastError := m.lastError
 	m.mu.Unlock()
 
-	status := ConnectionStatus{Error: lastError}
+	status := telemetry.ConnectionStatus{Error: lastError}
 	if !active {
 		return status
 	}

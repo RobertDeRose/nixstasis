@@ -1,0 +1,72 @@
+# Nixstasis Lite
+
+Field technicians can identify a device, open its web UI and, with separate permission, use browser or native SSH.
+Lite pairs the Linux client with a Cloudflare Worker and a browser dashboard. Full remains the default deployment.
+The original plan is in the [design record](design.md).
+
+## What changed for users
+
+- An administrator checks the MAC and the device's pairing code before admitting it to their scope.
+- A device can supply a [custom icon](../../operations/lite.md#set-a-device-icon) and an optional
+  dark theme version. Administrators can set a shared display name or restore the reported name
+  without changing the device hostname.
+- A button press prioritizes a device in the list. Technicians can toggle visit membership on any row,
+  including immediately after a quick action, or select several devices at once.
+- A device can advertise one [local Stary action](../../operations/lite.md#register-local-actions) as
+  a quick button such as **Flash LEDs**. Other actions appear in the **Actions** dropdown.
+- One operator can reserve a device for web or SSH access. Only the owner gets connection details after
+  the device connects and the Access sign-in page is available. SSH also requires a pinned host key
+  and confirmation of a temporary public key. The poller generates the key pair for xterm.js.
+  For native SSH the technician submits a temporary Ed25519 public key and copies an OpenSSH command.
+  Active tunnel traffic renews the reservation without interrupting the connection.
+
+## How it fits in
+
+The Worker verifies Cloudflare Access identities and stores enrollment, reservations and audit events in D1.
+The client runs a separate Lite poll loop. A withdrawn grant stops the connector and removes temporary SSH
+authorization. Local timers enforce [access deadlines](../../reference/lite.md#polling-and-leases)
+even if polling stalls.
+
+## Differences from the design
+
+The implementation makes the following failure and access rules explicit.
+
+- The Worker checks the configured web path or SSH root before offering a connection. The native command
+  signs in at the HTTPS root and uses `cloudflared` as the OpenSSH proxy. Browser sessions return to
+  the dashboard after Access sign-in. Only the owner can obtain a one-use ticket to start a shell.
+- An SSH heartbeat timeout immediately stops the connector and withdraws the key. A non-network heartbeat
+  error stops the connector immediately.
+- Losing `cloudflare-web-v1` permanently cancels the web lease even if the capability returns.
+- Both the Access subject and email must match the owner. Scoped administrators can stop another
+  operator's session without receiving connection details.
+
+## Running it
+
+Follow [Operate Nixstasis Lite](../../operations/lite.md) for Worker deployment, device setup, identification,
+native SSH and recovery. See the [Lite reference](../../reference/lite.md) for bindings and API contracts.
+
+## Not included
+
+Lite omits remote script installation, provisioning and the Full command queue. A pairing code proves possession of
+the pending enrollment. Device integrations handle factory identity verification and button debouncing.
+
+## Tests
+
+- `mise run lite:check` runs the tests under `packages/lite/test/`. Worker tests exercise local D1
+  and `access.test.ts` checks login redirects and web paths. `dashboard.test.ts` covers browser decisions,
+  response validation and native command generation. `broker.test.mjs` simulates Cloudflare calls.
+- Under `packages/client/cmd/nixstasis`, `register_test.go` covers Lite enrollment retries and MAC checks.
+  `pairing_code_test.go` and `button_pressed_test.go` exercise the local commands. `poll_test.go` checks
+  the shared poll interval. Under `packages/client`, `internal/lite` and `internal/transport` test the
+  Lite poll loop, grants, action delivery, connector shutdown and SSH authorization.
+- `packages/client/build/tests/native_packaging_test.sh` checks the daemon, wrapper and socket selection
+  on Linux.
+- Live Access, network and hardware checks are separate [deployment tests](design.md#validation).
+
+## Related pages
+
+- [Project Structure](../../repository-structure.md) and [Runtime Boundaries](../../runtime-boundaries.md)
+- [Module Reference](../../modules/index.md), [Nixstasis Lite](../../modules/lite.md),
+  [Client CLI](../../modules/client-cli.md) and [Client Transport](../../modules/client-transport.md)
+- [Client Installation](../../operations/client-installation.md) and [API & Runtime Contracts](../../reference/contracts.md)
+- [Developer Tooling](../../development/tooling.md) and [Tooling Reference](../../development/tooling-reference.md)

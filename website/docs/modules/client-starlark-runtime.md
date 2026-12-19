@@ -1,7 +1,9 @@
 # Client Starlark Runtime
 
 The client's Stary script engine. It parses, checks, installs, finds, and runs `.stary` scripts, and turns what they
-return into heartbeat telemetry. The script format, the execution limits, and the builtins are all defined here.
+return into heartbeat telemetry in Full mode. In Lite mode, `internal/lite/actions.go` loads explicitly
+configured scripts and uses the same runtime and schema validator. The device reports only success or
+failure. See [Register local actions](../operations/lite.md#register-local-actions).
 
 ## Owns
 
@@ -48,6 +50,10 @@ to 1 MiB before parsing, for files and server-delivered content alike.
   shipped command map has no generic `cat`.
 - **`pub_and_get`** publishes to MQTT and waits for a reply. Allowlist entries may use `+` and `#`, but scripts must
   name concrete topics, and wildcard entries never match `$`-prefixed system topics. Replies over 1 MiB fail the call.
+  The script deadline covers submission and acknowledgement of connect, subscribe, publish and
+  unsubscribe operations as well as the reply wait. The runtime discards interrupted connections and
+  refuses new MQTT calls while a previous submission is still returning. Cancellation cannot retract
+  a message already submitted to the broker.
 - **`json`** encodes and decodes JSON.
 
 ### Command policy

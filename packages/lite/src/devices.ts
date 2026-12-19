@@ -1,0 +1,324 @@
+import {
+	audit,
+	body,
+	check,
+	encode,
+	hash,
+	json,
+	type Device,
+	type Operator,
+	limit,
+} from "./common.ts";
+import { actionGrant, actionView, catalogJSON, type ActionRow } from "./actions.ts";
+import { credential, credentialHash } from "./auth.ts";
+import { reportWithIcon } from "./icons.ts";
+import { networkHint } from "./identify.ts";
+import { publicKey } from "./keys.ts";
+import { fingerprint } from "./ssh.ts";
+import {
+	grantFor,
+	cleanup,
+	rejectLease,
+	leaseView,
+	ownerMatch,
+	type LeaseViewRow,
+} from "./leases.ts";
+import { validDisplayName, type Snapshot } from "./operator.ts";
+import { deviceListLimit, macAddress, minute, onlineWindow, uuid } from "./constants.ts";
+
+/**
+ * Binds the exact proposed runtime token to a paired enrollment, allowing retries.
+ *
+ * @param req Device MAC, proposed credential and enrollment proof.
+ * @return A pending enrollment or the previously approved credential.
+ * @throws Problem when the credentials are invalid, disallowed or rate limited.
+ */
+export async function register(req: Request, env: Env) {
+	const source = req.headers.get("CF-Connecting-IP") ?? "unknown";
+	await limit(env, source);
+	const { mac_address, product_name, registration_token, replacement_token } = await body(req);
+	check(typeof mac_address === "string" && macAddress.test(mac_address), 400, "Invalid MAC");
+	check(
+		credential(registration_token) &&
+			credential(replacement_token) &&
+			registration_token !== replacement_token,
+		400,
+		"Expected two distinct credentials",
+	);
+	const mac = mac_address.toLowerCase();
+	const name =
+		typeof product_name === "string" && /^[\w.-]{1,64}$/.test(product_name) ? product_name : mac;
+	const proof = await hash(registration_token);
+	const proposed = await hash(replacement_token);
+	const db = env.DB;
+	// Lock the initial proof and proposed credential together before the operator approves.
+	const device = await db
+		.prepare(`INSERT INTO devices(id,mac,name,status,proof_hash,proposed_hash,last_seen)
+    SELECT ?1,?2,?3,'pending',?4,?5,?6 WHERE NOT EXISTS (
+      SELECT 1 FROM devices WHERE mac=?2 AND status='rejected' AND
+      (proof_hash IN (?4,?5) OR proposed_hash IN (?4,?5) OR runtime_hash IN (?4,?5)))
+    ON CONFLICT(mac) WHERE status!='rejected' DO UPDATE SET last_seen=excluded.last_seen
+      WHERE status='pending' AND proof_hash=excluded.proof_hash AND proposed_hash=excluded.proposed_hash
+    RETURNING id`)
+		.bind(crypto.randomUUID(), mac, name, proof, proposed, Date.now())
+		.first<{ id: string }>();
+	if (device) return json({ id: device.id, registration_token, approval_status: "pending" }, 201);
+	// Repeating the proposed token after a lost response is safe. A prior proof alone
+	// cannot rotate or recover the committed runtime credential.
+	const approved = await db
+		.prepare(`UPDATE devices SET runtime_hash=?1,proof_hash=NULL,proposed_hash=NULL
+    WHERE mac=?2 AND status='approved' AND
+    ((runtime_hash IS NULL AND proof_hash=?3 AND proposed_hash=?1) OR runtime_hash=?1)
+    RETURNING id`)
+		.bind(proposed, mac, proof)
+		.first<{ id: string }>();
+	check(approved, 403, "Registration unavailable");
+	return json({ id: approved.id, api_token: replacement_token, approval_status: "approved" }, 201);
+}
+
+/**
+ * Updates the authenticated device report and returns any still-authorized work.
+ *
+ * @param id Device whose capabilities and readiness are refreshed.
+ * @param ctx Extends the Worker lifetime for a pending Access check.
+ * @return Device response containing only currently approved grants.
+ * @throws Problem if the bearer credential does not belong to an approved device.
+ */
+export async function heartbeat(req: Request, env: Env, id: string, ctx: ExecutionContext) {
+	const token = await credentialHash(req);
+	// Two base64-encoded 16 KiB images plus the action catalog and connection status.
+	const data = await body(req, 64 * 1024);
+	const features = Array.isArray(data.capabilities) ? data.capabilities : [];
+	const web = features.includes("cloudflare-web-v1");
+	const sshHost = features.includes("cloudflare-ssh-v1") ? publicKey(data.ssh_host_key) : null;
+
+	const terminal =
+		sshHost && features.includes("browser-ssh-v1") ? publicKey(data.terminal_key) : null;
+	const catalog = features.includes("actions-v1") ? catalogJSON(data.actions) : null;
+	const label =
+		typeof data.label === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}$/.test(data.label)
+			? data.label
+			: null;
+	const host =
+		typeof data.host === "string" && /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,126}$/.test(data.host)
+			? data.host
+			: null;
+	const connection = data.connection_status as
+		| { active?: boolean; in_use?: boolean; error?: unknown }
+		| undefined;
+	const lease = data.remote_access_lease_id;
+	const active =
+		connection?.active === true && typeof lease === "string" && uuid.test(lease) ? lease : null;
+	// A ready report must identify the waiting lease and prove the capability.
+	// SSH also requires the exact operator key and the pinned host key.
+	// An idle poll can offer a new key. A delayed lease report must never
+	// replace the next terminal's key and trigger its withdrawal.
+	const report = env.DB.prepare(`UPDATE devices SET last_seen=?1,web=?2,ssh_host=?3,
+    active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
+      AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
+    fault=?6,label=?7,host=?8,network=?9,action_catalog=?12,
+    terminal_key=CASE WHEN ?14 IS NULL OR EXISTS (
+      SELECT 1 FROM leases WHERE id=?14 AND device_id=devices.id AND kind='ssh'
+        AND hostname LIKE 'term-%' AND phase='waiting'
+    ) THEN ?13 ELSE terminal_key END
+    WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope,active_id`).bind(
+		Date.now(),
+		Number(web),
+		sshHost,
+		active,
+		publicKey(data.ssh_authorized_key),
+		connection?.error ? 1 : 0,
+
+		label,
+		host,
+		await networkHint(req, env),
+		id,
+		token,
+		catalog,
+		terminal === sshHost ? null : terminal,
+		typeof lease === "string" && lease ? lease : null,
+	);
+	const device = await reportWithIcon(env.DB, report, id, data.icon_png, data.dark_icon_png);
+	check(device, 403, "Device is not approved");
+	const used = connection?.in_use === true ? device.active_id : null;
+	const grant = await grantFor(env, id, device.scope, ctx, used);
+
+	const selected = catalog
+		? await actionGrant(env, id, device.scope, catalog, data.action_result)
+		: undefined;
+	return json({ commands: [], ...grant, action: selected });
+}
+
+/**
+ * Applies a scoped enrollment decision, withdrawing local access before remote cleanup.
+ *
+ * @param scope Scope displayed when the operator opened the pairing dialog.
+ * @param code Physical pairing code required while the device is pending.
+ * @param approve True to pair a pending device. Rejection also schedules remote teardown.
+ * @throws Problem for missing permission, invalid pairing or a lost decision race.
+ */
+export async function decide(
+	env: Env,
+	user: Operator,
+	id: string,
+	approve: boolean,
+	code: unknown,
+	scope: unknown,
+) {
+	check(user.admin, 403, "Approver required");
+	const db = env.DB;
+	const device = await db.prepare("SELECT * FROM devices WHERE id=?").bind(id).first<Device>();
+	check(
+		device && (device.status === "pending" || device.scope === user.scope),
+		404,
+		"Unknown device",
+	);
+	// A rejection carrying pairing fields must never become an approved-device revocation.
+	if (approve || code !== undefined || scope !== undefined || device.status === "pending") {
+		await limit(env, "pair:" + user.subject);
+		check(device.status === "pending" && device.proof_hash, 409, "Device already processed");
+		check(
+			typeof code === "string" &&
+				/^[a-f0-9]{12}$/i.test(code) &&
+				crypto.subtle.timingSafeEqual(
+					encode(code.toLowerCase()),
+					encode(device.proof_hash.slice(0, 12)),
+				),
+			403,
+			"Check the pairing code on the device",
+		);
+		check(scope === user.scope, 409, "Pairing scope changed. Check the device again.");
+	} else {
+		check(device.status === "approved", 409, "Device already processed");
+	}
+	const change = approve
+		? db
+				.prepare(
+					"UPDATE devices SET status='approved',scope=? WHERE id=? AND status='pending' AND proof_hash=? RETURNING id",
+				)
+				.bind(user.scope, id, device.proof_hash)
+		: db
+				.prepare(`UPDATE devices SET status='rejected',scope=?1,web=0,network=NULL,action_catalog=NULL,
+      ssh_host=NULL,ssh_pin=NULL,terminal_key=NULL,active_id=NULL WHERE id=?2 AND status=?3 AND (status='pending' OR scope=?1) RETURNING id`)
+				.bind(user.scope, id, device.status);
+	const [updated, , closing] = await db.batch<{ id: string }>([
+		change,
+		audit(db, id, user.subject, approve ? "approved" : "rejected"),
+		...(approve ? [] : [rejectLease(db, id, user.scope)]),
+	]);
+	check(updated.results.length === 1, 409, "Device state changed");
+	const lease = closing?.results[0];
+	if (lease) await cleanup(env, lease.id);
+}
+
+/**
+ * Set a scoped display name, or clear the override with an empty string.
+ * @param previous Override shown when editing began, empty if the device supplied the name.
+ * @throws Problem for unauthorized requests, invalid input or a conflicting change.
+ */
+export async function rename(
+	env: Env,
+	user: Operator,
+	id: string,
+	name: unknown,
+	previous: unknown,
+) {
+	check(user.admin, 403, "Administrator required");
+	check(name === "" || validDisplayName(name), 400, "Enter a display name of up to 64 characters.");
+	check(previous === "" || validDisplayName(previous), 400, "Missing or invalid previous name.");
+	const db = env.DB;
+	const [result] = await db.batch([
+		db
+			.prepare(`UPDATE devices SET display_name = NULLIF(?, '')
+			WHERE id = ? AND scope = ? AND status = 'approved' AND display_name IS NULLIF(?, '')`)
+			.bind(name.trim(), id, user.scope, previous),
+		audit(db, id, user.subject, "renamed"),
+	]);
+	check(result.meta.changes === 1, 409, "The device changed. Cancel and check the current name.");
+}
+
+type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash"> & {
+	pressed_at: number | null;
+	icon_digest: string | null;
+	dark_digest: string | null;
+} & LeaseViewRow &
+	ActionRow;
+
+/**
+ * Lists scoped devices and a bounded set of approval candidates for administrators.
+ *
+ * @param req Source of the daily egress hint used for display.
+ * @return A snapshot with no runtime credentials or provider secrets.
+ */
+export async function listDevices(env: Env, user: Operator, req: Request) {
+	const net = await networkHint(req, env);
+	const now = Date.now();
+	const mac = new URL(req.url).searchParams.get("pendingMac") ?? "";
+	const pendingMac = user.admin && macAddress.test(mac) ? mac.toLowerCase() : "";
+
+	const { results } =
+		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
+    d.action_catalog,i.digest AS icon_digest,i.dark_digest,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
+    (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
+    l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,
+    json_extract(l.resources,'$.access_path') AS access_path
+    FROM devices d LEFT JOIN leases l ON l.device_id=d.id
+    LEFT JOIN device_icons i ON i.device_id=d.id
+    LEFT JOIN action_runs r ON r.device_id=d.id AND r.scope=d.scope
+    WHERE (d.status='pending' AND ?=1) OR (d.status='approved' AND d.scope=?)
+    ORDER BY (d.status='pending' AND d.mac=?) DESC, pressed_at DESC,(l.id IS NOT NULL) DESC, (d.last_seen>=?) DESC,
+       coalesce(d.display_name,d.label,d.name) COLLATE NOCASE,d.mac LIMIT ?`)
+			.bind(
+				now - minute,
+				user.subject,
+				user.email,
+				Number(user.admin),
+				user.scope,
+				pendingMac,
+				now - onlineWindow,
+				deviceListLimit + 1,
+			)
+			.all<DeviceRow>();
+	return json({
+		now,
+		email: user.email,
+		scope: user.scope,
+		admin: user.admin,
+		ssh: user.ssh,
+		limited: results.length > deviceListLimit,
+		devices: await Promise.all(
+			results.slice(0, deviceListLimit).map(async (d) => {
+				const age = now - d.last_seen;
+				return {
+					id: d.id,
+					name: d.name,
+					label: d.label,
+					displayName: d.display_name,
+					iconHash: d.icon_digest,
+					darkIconHash: d.dark_digest,
+					host: d.host,
+					pressedAt: d.pressed_at,
+					sharedIp: !!net && net === d.network,
+					...actionView(d, now),
+
+					mac: d.mac,
+					pending: d.status === "pending",
+					lastSeen: d.last_seen,
+					online: age <= onlineWindow,
+					web: !!d.web,
+					ssh:
+						d.ssh_host && (user.ssh || user.admin)
+							? {
+									fingerprint: await fingerprint(d.ssh_host),
+									...(d.terminal_key ? { terminal: true } : {}),
+									pinned: d.ssh_host === d.ssh_pin,
+									changed: d.ssh_pin !== null && d.ssh_host !== d.ssh_pin,
+								}
+							: null,
+					failed: !!d.fault,
+					session: leaseView(d, user, now, env.WEB_PATHS),
+				};
+			}),
+		),
+	} satisfies Snapshot);
+}

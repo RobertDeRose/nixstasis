@@ -1,0 +1,335 @@
+# Lite reference
+
+Use the [Lite operator guide](../operations/lite.md) to install the Worker and client. The contracts below
+apply to Lite. The [Full device API](openapi/index.md) runs on Phoenix.
+
+## Worker bindings
+
+`packages/lite/cloudflare.config.ts` declares the following bindings.
+
+- `DB` selects the D1 database named `nixstasis-lite` in production. Development uses a separate local ID.
+- `ENROLL` sets an [approximate limit](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+  of 120 requests per 60 seconds per key at each Cloudflare location. Reserve namespace `1001`
+  exclusively for this limiter in the account, or choose an unused namespace. Registration uses the client IP
+  (fallback `unknown`), pairing attempts use `pair:<Access subject>` and button events use
+  `press:<runtime token hash>`. Exceeding the limit returns HTTP 429.
+- `SCOPE_NAMES` is an optional JSON map from Lite scope IDs to display names. The default is `{}`.
+  A configured label takes precedence over a matching directory group's display name. Labels have
+  no effect on permissions, group membership or enrollment.
+- `WEB_PATHS` is a JSON object keyed by enrollment UUID. The default `{}` opens every web UI at `/`.
+  A configured path starts with `/` and contains at most 1,024 characters. Segments use ASCII letters,
+  digits, underscores, hyphens and dots. Segments cannot start with a dot or be empty. A single trailing
+  slash is allowed. URLs, queries, fragments and percent escapes are invalid. An invalid path returns
+  HTTP 503 on web open before provisioning. SSH always uses `/` for Access sign-in.
+
+All other bindings are secrets with string values.
+
+| Secret                           | Value                                                                                                           |
+|----------------------------------|-----------------------------------------------------------------------------------------------------------------|
+| `ACCESS_TEAM`                    | Access team slug, for example `example` in `example.cloudflareaccess.com`.                                      |
+| `ACCESS_AUD`                     | Dashboard Access application audience, 64 lowercase hexadecimal digits.                                         |
+| `OPERATORS`                      | JSON text containing the [operator map](#operator-map).                                                         |
+| `CF_ACCOUNT_ID` and `CF_ZONE_ID` | Cloudflare account and DNS zone IDs, each 32 hexadecimal digits.                                                |
+| `CF_IDP_ID`                      | Entra identity provider ID in Access, a lowercase UUID or 32 hexadecimal digits.                                |
+| `CF_API_TOKEN`                   | Worker token for account tunnels, Access applications and policies, and DNS records in the zone.                |
+| `TUNNEL_ZONE`                    | Bare lowercase DNS zone, for example `example.com`. See [device configuration](#device-configuration).          |
+| `TUNNEL_SEED`                    | 32 random bytes as 64 lowercase hexadecimal digits, used to derive per-lease secrets and daily network digests. |
+
+### Operator map
+
+Key each entry by the lowercase verified email. A scope groups devices and operators for authorization.
+The following example shows the decoded value of `OPERATORS`.
+
+```json
+{
+  "lead@example.com": {"scope": "lab", "admin": true},
+  "tech@example.com": {"scope": "lab", "ssh": true}
+}
+```
+
+- `scope` must match `^[a-z0-9_-]{1,48}$`. The Worker silently skips entries with missing or invalid scopes.
+  A signed-in operator without a matching entry receives HTTP 403.
+- Every member can identify devices and open web access in their scope. Only literal JSON `true` grants
+  `admin` or `ssh`. Administrators see pending devices across the installation, decide enrollment, revoke
+  devices, pin keys and stop any lease in their scope. Even administrators need `ssh` to request SSH.
+- Invalid JSON or a top-level value other than an object makes authenticated operator requests fail with
+  HTTP 503. The Worker treats all owners as unauthorized. A device heartbeat immediately withdraws its
+  waiting lease. Each scheduled sweep handles **at most two** eligible leases, including cleanup retries.
+  Restoring the map cannot reopen a withdrawn lease.
+
+## Device configuration
+
+The client reads `/etc/nixstasis/config.yaml`. Set `api.url` to the dashboard HTTPS origin. Its default is
+`https://localhost:4000`. `poll.interval` defaults to `10s`. The [polling limits](#polling-and-leases)
+also apply to explicitly configured intervals.
+
+- `lite.enabled` and `lite.ssh_enabled` both default to `false`. All Lite string fields default to empty
+  except `lite.cloudflared_path`, which defaults to `/usr/bin/cloudflared` and must be absolute.
+- `lite.team_name` must match `ACCESS_TEAM` and `lite.zone` must match `TUNNEL_ZONE`. Use lowercase DNS
+  labels of 1–63 characters with letters, digits and interior hyphens. The team is one label. The zone
+  needs at least two labels and a final label of 2–63 letters. A complete hostname fits in 253
+  characters. Web and native SSH allow **212 characters** for the zone. Browser SSH allows **211**
+  because of the longer `term-` prefix. The client omits the browser key for longer zones.
+- `lite.origin` requires `http` or `https`, a loopback IP and an explicit nonzero port. Omit credentials,
+  path, trailing slash, query and fragment.
+- Optional `lite.web_routes` entries match a unique, exact `path` before falling back to `lite.origin`.
+  Use a non-root absolute path with letters, digits, underscores, dots, hyphens and single slashes.
+  Omit trailing slashes and dot segments. Each `origin` follows the loopback rules above. For HTTPS,
+  optional `server_name` sets the lowercase DNS name for TLS certificate verification. The connection
+  still goes to the configured IP. Each route requires the same Access audience as the default origin.
+  SSH and browser terminal sessions never use these routes.
+- `identity.icon_path` and `identity.dark_icon_path` default to empty. The dark override requires a main image.
+  See [Set a device icon](../operations/lite.md#set-a-device-icon)
+  for the local PNG requirements. Only the Lite polling loop publishes icons.
+- `lite.label` and `lite.host` are optional display values. The Go client accepts them and the Worker ignores
+  malformed values. Both start with an ASCII letter or digit. Labels allow up to 48 characters including
+  letters, digits, spaces, underscores, dots and hyphens. Hosts allow up to 127 letters, digits, dots and hyphens.
+- `lite.actions` defaults to an empty list. Register up to 12 local files with an absolute `.stary`
+  path in `script`, a unique `id` matching `^[a-z][a-z0-9-]{0,31}$` and a unique `label` following
+  the same rules as `lite.label`. Invalid or duplicate entries, unreadable scripts, invalid front
+  matter and invalid schemas prevent the configured poller from starting.
+- `type` defaults to `menu`. At most one action per device may use `quick`. Both use the same
+  permissions, execution policy and request lifecycle.
+
+## Device API
+
+The device and operator APIs accept `application/json` POST objects up to 32,768 bytes, except for
+heartbeats, which accept up to 65,536 bytes to accommodate both icons. Success wraps the result in
+`data`. Errors return a top-level `error` string. IDs are lowercase UUIDs and times are Unix milliseconds.
+Device requests use POST under `/api/v1/devices/`. Heartbeats and button events require
+`Authorization: Bearer <api_token>`.
+
+### Registration
+
+`register` accepts `mac_address` (six colon-separated hexadecimal pairs), `registration_token` (proof)
+and `replacement_token` (proposed runtime token). Use two distinct 43-character unpadded base64url strings.
+An optional `product_name` matching `^[A-Za-z0-9_.-]{1,64}$` supplies the device name. Otherwise the Worker
+uses the lowercase MAC. It ignores the shared client's `schema_definition` and `metadata`.
+
+- Pending registration returns HTTP 201 with `id`, `approval_status: "pending"` and `registration_token`.
+  The pairing code is the first 12 hexadecimal digits of the proof's SHA-256 digest.
+- Approval assigns the administrator's scope. Retry with the same MAC and credentials to receive HTTP 201
+  with `id`, `approval_status: "approved"` and `api_token` equal to the proposal. A committed token can only
+  be recovered by proposing that same token. See [Client Identity](../modules/client-identity.md).
+- Rejection retains both pending hashes and blocks reuse of either credential for that MAC.
+  Successful token exchange clears those hashes. Revocation after exchange blocks reuse of the
+  retained runtime token. Both decisions set `rejected`. See [lost proof recovery](../operations/lite.md#recover-an-abandoned-pending-enrollment).
+
+### Heartbeat
+
+`{id}/heartbeat` accepts the following fields.
+
+- `capabilities` lists `cloudflare-web-v1` and optionally `cloudflare-ssh-v1`, `browser-ssh-v1` and `actions-v1`.
+- `connection_status` contains boolean `active`, optional boolean `in_use` and optional string `error`.
+  Report the current `remote_access_lease_id` with connector status. Set `in_use` only for traffic
+  observed on that active connector. Omit it for readiness alone.
+- `ssh_host_key` reports the device key for SSH. `ssh_authorized_key` confirms the temporary key on an
+  active SSH route. Keys are canonical OpenSSH `ssh-ed25519` lines without options or comments.
+- `terminal_key` is a disposable Ed25519 public key for `browser-ssh-v1`. It requires the SSH capability
+  and must differ from the host key. Changing or withdrawing it closes the associated browser lease.
+- `label` and `host` provide optional display values.
+- `icon_png` supplies the default image. Include `dark_icon_png` in the same heartbeat for a dark
+  theme override. Each is a 128 × 128 PNG of up to 16 KiB before standard base64 encoding. The Worker
+  accepts 8-bit RGB or RGBA without extra chunks. An invalid image envelope leaves the stored pair intact.
+  The client sends the images until its first successful heartbeat after startup. Omitting `icon_png`
+  retains both images. Sending it alone replaces the default and removes any dark override. An empty
+  `icon_png` clears both.
+
+With `actions-v1`, `actions` carries a `revision` (26 uppercase base32 characters) and `items`, each
+containing only `id`, `label` and `type` (`quick` or `menu`). The revision changes on startup and after each execution. A missing
+or malformed catalog withdraws the choices. A matching `action_result` contains a request UUID in `id`
+and a boolean `success`. No output or diagnostics are returned.
+
+HTTP 200 returns `commands: []`. Lite rejects nonempty command lists. An optional `action` supplies
+a request UUID in `id`, the chosen ID in `action`, the device revision and `expires_at_ms`. The
+client rejects additional fields and runs only the configured script under its local runtime policy,
+with a five-second ceiling. Polling continues during execution. A route grant adds the following fields
+directly to `data`. Omitting the grant withdraws access.
+
+| Field                         | Value                                                                                                                                                  |
+|-------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `remote_access_provider`      | `cloudflare`                                                                                                                                           |
+| `remote_access_lease_id`      | Lease UUID                                                                                                                                             |
+| `remote_access_expires_at_ms` | Absolute expiry                                                                                                                                        |
+| `remote_access_profile`       | Object with `name` (`web` or `ssh`) and `version` 1                                                                                                    |
+| `cloudflare`                  | `account_id`, `tunnel_id`, base64 `tunnel_secret`, `hostname`, `team_name` and lease application `aud`                                                 |
+| `ssh_authorize`               | SSH only. `session_ref` equals the lease ID, `target_user` is `nixstasis-support`, `public_key` is the temporary key and `host_public_key` is the pin. |
+
+For browser SSH, `ssh_authorize.terminal_secret` is a per-lease signing key derived separately from
+the tunnel secret. Only the authenticated device receives it. It authorizes [terminal connections](#browser-terminal).
+
+### Button
+
+`{id}/button` takes `event_id`, a fresh UUIDv4, and returns HTTP 200 with `data.ok` set to `true`.
+Duplicates from that device keep the first timestamp. Presses take priority for one minute. Scheduled
+cleanup deletes events older than one day.
+
+## Operator API
+
+The Worker verifies `Cf-Access-Jwt-Assertion` using RS256, the team issuer
+`https://<ACCESS_TEAM>.cloudflareaccess.com` and `ACCESS_AUD`. It requires `exp`, `sub` and `email`.
+Lease ownership requires **both** the original subject and lowercase email. Only the owner can receive
+connection details. The owner and scoped administrators can close the lease.
+
+### Account labels
+
+`GET /api/operator/profile` returns the verified `email` and `scope` plus nullable `fullName` and
+`scopeName`. The dashboard requests these labels separately from device polling. It uses the part
+of the email before `@` when there is no full name, and the scope ID when there is no group label.
+
+The Worker checks the email returned by [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/#user-identity)
+against the verified operator. It reads the profile name or OIDC `name` and looks for a group whose
+ID, mail nickname, name or display name matches the scope, ignoring case. Other memberships stay
+out of the response. A failed identity lookup leaves the device list and authorization unchanged.
+
+### Device list
+
+`GET /api/operator/devices` returns `now`, `email`, `scope`, `admin`, `ssh`, `limited` and `devices` in
+`data`. The list includes approved devices in scope and, for administrators, pending candidates. It returns
+up to 250 entries and sets `limited` when more match. Recent presses sort first, followed by reservations,
+online status, display name (falling back to label then registered name) and MAC.
+Administrators may supply `pendingMac` as a complete colon-separated MAC address. The Worker
+places that exact pending match first before applying the limit. Partial addresses and requests
+from non-administrators leave the order unchanged. The same visibility and pairing rules apply.
+
+Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `lastSeen`, `online`, `web`, `failed`,
+`pressedAt` and `sharedIp`. The last field compares daily digests of public client IPs. The
+following fields can be null.
+
+- `iconHash` and `darkIconHash` are the lowercase SHA-256 digests of the default and dark PNG files.
+  Each is null when absent. Use either current digest with `GET /api/operator/devices/{id}/icon/{digest}`.
+  Only operators in the approved device's scope can read the images. A stale digest returns HTTP 404.
+  Revoking the device removes both images.
+- `displayName` holds the administrator's override or null. Heartbeats update the reported `label`
+  independently. The dashboard searches both values.
+- `actions` contains the public registration or null. `run` contains the last action label and state
+  or null. The states are `queued`, `sent`, `succeeded`, `failed`, `cancelled`, `expired` and `unconfirmed`.
+- `ssh` contains `fingerprint`, `pinned` and `changed` when a host key is available to an administrator or SSH operator.
+  The optional `terminal: true` indicates support for browser SSH.
+- `session` contains `id`, `kind`, `expires`, `state`, `url` and `sshConnection`. Only the owner and scoped
+  administrators see the ID. Only a ready owner receives a web `url`, a browser `terminalUrl` or a native
+  `sshConnection` object with `hostname` and `hostKey`. The hostname is `ssh-<lease>.<zone>` and
+  `hostKey` is the pinned OpenSSH Ed25519 public key. Otherwise `sshConnection` is null.
+  Both SSH variants require SSH permission. The optional `terminalUrl` is absent for other sessions.
+
+### Actions
+
+`POST /api/operator/devices/{id}/{action}` requires a matching `Origin` and `X-Lite-Action: 1`. Send
+`{}` for actions without fields. Success returns HTTP 200 with `data.ok` set to `true`.
+The `open` and `terminal` actions also return the new reservation UUID in `data.lease`. Wait for the
+matching device and reservation to become ready before opening its destination. If a valid ready
+report ages past 30 seconds during the request, the tab keeps polling within the original setup
+deadline. An expired reservation or invalid destination ends setup.
+
+For pending decisions, send the `scope` from the displayed snapshot. The Worker returns HTTP 409 if the
+scope or enrollment state has changed. A rejection with pairing fields cannot revoke an approved device.
+
+| Action     | Body field                 | Preconditions and effect                                                                                                                |
+|------------|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `approve`  | `code`, `scope`            | Administrator matches the pending device's pairing code and assigns the displayed scope.                                                |
+| `reject`   | `code`, `scope` if pending | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
+| `rename`   | `name`, `previous`         | Administrator changes or clears the display name of an approved device in scope.                                                        |
+| `run`      | `action`, `revision`       | Request one advertised ID on an online device in scope. Only one request can be pending per device.                                     |
+| `open`     | None                       | Reserve web access on an online device advertising web support.                                                                         |
+| `pin-ssh`  | `fingerprint`              | Administrator supplies the reported key's `SHA256:…` fingerprint. Requires an online device, a new pin and no lease, including cleanup. |
+| `ssh`      | `publicKey`                | SSH operator supplies a temporary Ed25519 key distinct from the online device's verified, pinned key.                                   |
+| `terminal` | None                       | SSH operator reserves the device's advertised temporary key for the browser terminal on a pinned device.                                |
+| `close`    | `lease`                    | Owner or scoped administrator stops the matching lease by UUID.                                                                         |
+
+For `rename`, send the previous `displayName` in `previous`, using an empty string for null. Send a
+single line of up to 64 characters in `name` or an empty string to restore the reported name. HTTP 409
+means the previous value, scope or enrollment state no longer matches. Refresh before editing again.
+
+A `run` request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
+A changed catalog, device revocation or lost scope cancels pending work. The Worker marks a selection
+sent before returning it once, with a 30-second execution deadline. If no result arrives within 90
+seconds of dispatch the outcome is unconfirmed. A new operator request is required to try again.
+See [Register local actions](../operations/lite.md#register-local-actions) for a working example.
+
+### Native SSH
+
+The [technician](../operations/lite.md#connect-from-a-technician-machine) submits `ssh` with one
+`ssh-ed25519` public key without options or comments. Once the reservation is ready, the dashboard
+checks the hostname against the lease ID and parses the host key before constructing the command.
+OpenSSH uses `KnownHostsCommand` for the pin and `cloudflared access ssh` as its `ProxyCommand`.
+Closing the shell leaves the reservation open until stopped or expired.
+
+### Browser terminal
+
+The browser visits the terminal hostname for Access sign-in. The device redirects to
+`/terminal/#<lease>` on the dashboard with only the lease UUID. The xterm.js page sends
+`POST /api/operator/devices/{lease}/ticket` with `{}` and the same headers as other operator actions.
+This route takes the **lease ID**. It checks ownership, scope, SSH permission, readiness and both keys.
+The response data contains `device`, `name`, `host`, `expires`, `hostname` and a single-use `ticket`.
+
+The page opens `wss://<hostname>/socket`. The poller checks the exact hostname and dashboard origin.
+The first message carries the ticket and `size` with `cols` and `rows`. The poller checks the signature
+and timestamp, accepting tickets up to 45 seconds old with at most five seconds of forward clock skew.
+One shell may run at a time. After `ready`, binary messages carry terminal bytes. The browser
+sends text messages with the JSON size or the literal `ack` after xterm.js parses each output
+frame. The bridge allows 16 unacknowledged frames of up to 32 KiB each. It closes the socket
+if the window stays full for 75 seconds while output is waiting or if the 64-message SSH input
+queue overflows. Reconnecting requires a new ticket and starts a new shell.
+
+## Polling and leases
+
+- A device is online if seen within six minutes. Idle poll intervals range from one second to five minutes, capped at
+  30 seconds with local actions enabled. An active lease or reported failure caps the delay at ten seconds.
+- A web or SSH lease starts with 65 minutes from the request. Hostnames are
+  `web-<lease>.<zone>`, `ssh-<lease>.<zone>` for native SSH and `term-<lease>.<zone>` for browser SSH.
+  D1 records `creating` during setup, `waiting` while the
+  Worker can issue grants and `closing` during cleanup. The dashboard shows `busy` to other operators
+  until closing. Owners see `checking` while the connector is active and Access is still being verified.
+  `ready` requires a matching active report less than 30 seconds old and a verified login route.
+  SSH also requires matching host and authorized keys.
+- On an active heartbeat the Worker checks the unsigned HTTPS route in the background. It expects a
+  302 to the configured Access team with the lease hostname, audience and destination path, then a
+  200 HTML page naming the lease application. It sends no credentials and follows no further redirects.
+  Each attempt has five seconds to find the application within the first 128 KiB. The Worker retries
+  on matching heartbeats until successful, then records the verified path in `leases.resources`.
+  Changing the path requires a new check. Waiting never extends the lease.
+- With at most 60 minutes left, an authenticated heartbeat reporting use resets the deadline to
+  65 minutes from the Worker clock. The five-minute buffer limits database writes. The lease must
+  still be active and authorized, with a verified Access path. Its expiry must be later than both
+  the Worker timestamp and D1's clock at the renewal write. The client only accepts
+  a later expiry for the same running connector after reporting use. A shorter deadline takes
+  precedence. The client tolerates up to five seconds of positive Worker clock skew and clamps
+  the local deadline to 65 minutes from receipt. Longer grants are rejected. This tolerance
+  never extends the heartbeat loss deadline.
+- For browser SSH, use starts once SSH authentication and shell setup succeed and the bridge sends
+  `ready`. Claiming a ticket reserves the tab during setup without extending the lease. An idle
+  heartbeat can offer a new terminal key. Only a report for the current waiting browser lease can
+  change its offer while reporting a lease ID. A connector retry for the same unexpired lease, route
+  and authorization retains the private key and ticket replay guard. The poller discards both when
+  the lease ends.
+- For web and native SSH, the client samples the dedicated connector's loopback `/metrics` endpoint. An increase in
+  `cloudflared_tunnel_total_requests` counts for web. A positive
+  `cloudflared_tunnel_concurrent_requests_per_tunnel` counts for web and native SSH, including
+  open WebSocket streams. Unavailable metrics do not extend access. Only a boolean travels
+  to the Worker. Device heartbeats, edge connections and dashboard refreshes alone do not count.
+- The client stops the connector on withdrawal, invalid grant, expiry or 30 seconds without renewed authorization.
+  A heartbeat has a five-second deadline. An SSH timeout ends local SSH access immediately. Other network
+  failures leave the existing timers running. A non-network heartbeat error stops the connector
+  immediately. Losing web capability cancels a web lease permanently. Losing or changing the pinned host
+  key cancels an SSH lease permanently.
+- The Worker rechecks the owner's scope and any required SSH permission on heartbeat. The scheduled sweep
+  runs once per minute and processes up to two eligible leases. Creation and cleanup locks last two minutes.
+  Interrupted creation requires a second cleanup pass to catch delayed writes.
+
+## Physical button
+
+Run `nixstasis button-pressed` as the client account once per debounced physical press. It sends one
+authenticated [button event](#button) and never retries.
+
+## Audit events
+
+D1 `audit` rows contain `id`, `at`, `device_id`, `actor` (Access subject or `system`), `action` and
+`lease_id`. The last field holds the lease UUID for access, the corresponding request UUID for a
+custom action, or null for enrollment, renaming and pinning.
+
+- Enrollment and pinning record `approved`, `rejected` (including revocation) and `ssh-host-pinned`.
+- Setting or clearing a display name records `renamed`.
+- Custom actions record `action:<id>`, then `action-sent` or `action-cancelled` on a delivery decision
+  and `action-succeeded` or `action-failed` for an accepted result.
+- Access records `requested`, `ssh-requested` or `terminal-requested`, `provisioned`, `failed`, `stopped`, `withdrawn` and `closed`.
+  `stopped` records an operator's request. `closed` records completed cleanup.

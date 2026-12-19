@@ -45,6 +45,7 @@ type Runtime struct {
 	mqttMu            sync.Mutex
 	mqttClient        mqtt.Client
 	mqttFailures      int
+	mqttSubmitting    atomic.Bool // A timed-out Paho submission may still be returning.
 	// pubAndGetSem serializes pub_and_get calls. Capacity MUST be 1 because
 	// the shared MQTT client's Subscribe/Unsubscribe are not scoped per-call;
 	// allowing concurrent pub_and_get on the same reply topic would race the

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -188,5 +189,54 @@ func TestLoadReadsLocalScriptArgumentAndFileCapabilities(t *testing.T) {
 	}
 	if len(cfg.Runtime.ReadFiles) != 1 || cfg.Runtime.ReadFiles[0] != "/proc/loadavg" {
 		t.Fatalf("read files = %#v", cfg.Runtime.ReadFiles)
+	}
+}
+
+func TestLiteOptIn(t *testing.T) {
+	cfg, err := GetDefaultConfig()
+	if err != nil || cfg.Lite.Enabled || cfg.Lite.SSHEnabled || len(cfg.Lite.Actions) != 0 || cfg.Lite.Label != "" || cfg.Lite.Host != "" || cfg.Identity.IconPath != "" || cfg.Identity.DarkIconPath != "" {
+		t.Fatalf("Lite must default off: %v", err)
+	}
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	const settings = `identity:
+  icon_path: /etc/nixstasis/reader.png
+  dark_icon_path: /etc/nixstasis/reader-dark.png
+lite:
+  enabled: true
+  ssh_enabled: true
+  actions:
+    - {id: test, label: Run test, script: /opt/test.stary}
+    - {id: flash-leds, label: Flash LEDs, type: quick, script: /opt/flash.stary}
+  label: Front panel
+  host: box.local
+  team_name: example
+  zone: example.test
+  origin: http://127.0.0.1:80
+  web_routes:
+    - {path: /events, origin: "https://127.0.0.1:443", server_name: unit.example.test}
+`
+	if err := os.WriteFile(file, []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NIXSTASIS_CONFIG_FILE", file)
+	t.Setenv("NIXSTASIS_LITE_CLOUDFLARED_PATH", "/opt/cloudflared")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Identity.IconPath != "/etc/nixstasis/reader.png" {
+		t.Errorf("identity.icon_path = %q", cfg.Identity.IconPath)
+	}
+	if cfg.Identity.DarkIconPath != "/etc/nixstasis/reader-dark.png" {
+		t.Errorf("identity.dark_icon_path = %q", cfg.Identity.DarkIconPath)
+	}
+	want := LiteConfig{
+		Actions: []LiteAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary"}, {ID: "flash-leds", Label: "Flash LEDs", Type: "quick", Script: "/opt/flash.stary"}},
+		Enabled: true, SSHEnabled: true, TeamName: "example", Zone: "example.test", Origin: "http://127.0.0.1:80",
+		WebRoutes:       []LiteWebRoute{{Path: "/events", Origin: "https://127.0.0.1:443", ServerName: "unit.example.test"}},
+		CloudflaredPath: "/opt/cloudflared", Label: "Front panel", Host: "box.local",
+	}
+	if !reflect.DeepEqual(cfg.Lite, want) {
+		t.Errorf("Lite config = %+v", cfg.Lite)
 	}
 }

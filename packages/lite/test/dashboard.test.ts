@@ -1,0 +1,863 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import {
+	SESSION_KINDS,
+	SESSION_STATES,
+	type Device,
+	type Session,
+	type Snapshot,
+} from "../src/operator.ts";
+import {
+	browserUrl,
+	launchChoice,
+	launchDevice,
+	openTab,
+	takeLaunch,
+} from "../dashboard/launch.js";
+import { editVisit, loadVisit, saveVisit } from "../dashboard/visit.js";
+import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboard/api.js";
+import {
+	name,
+	operatorLabels,
+	deviceIconHash,
+	terminalUrl,
+	accessKind,
+	accessLock,
+	accessStatus,
+	adminLock,
+	age,
+	canClose,
+	canOpen,
+	canRevoke,
+	canRun,
+	quickAction,
+	visitAction,
+	connectionLine,
+	deviceHint,
+	deviceStatus,
+	emptyMessage,
+	freshSession,
+	listCount,
+	lockKey,
+	matchesFilter,
+	visitList,
+	nextExpiry,
+	pressed,
+	readyUrl,
+	rowStatus,
+	singleLine,
+	sshAction,
+	sshNotes,
+	sshRequest,
+	usable,
+	type View,
+} from "../dashboard/state.js";
+
+const device: Device = {
+	id: "a",
+	name: "unit",
+	label: "AP-0427",
+	displayName: null,
+	iconHash: null,
+	darkIconHash: null,
+	mac: "AA:BB:CC:DD:EE:FF",
+	host: "unit.local",
+	online: true,
+	lastSeen: 1000,
+	pressedAt: null,
+	sharedIp: false,
+	pending: false,
+	failed: false,
+	actions: null,
+	run: null,
+	web: true,
+	session: null,
+	ssh: { fingerprint: "SHA256:verified", pinned: true, changed: false },
+};
+const operator: Snapshot = {
+	now: 1000,
+	scope: "lab",
+	email: "operator@example.test",
+	admin: false,
+	ssh: true,
+	limited: false,
+	devices: [device],
+};
+const web: Session = {
+	id: "lease",
+	kind: "web",
+	state: "ready",
+	expires: 91_000,
+	url: "https://unit.example.test/",
+	sshConnection: null,
+};
+const sshId = crypto.randomUUID();
+const hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A".repeat(43);
+const ssh: Session = {
+	...web,
+	id: sshId,
+	kind: "ssh",
+	url: null,
+	sshConnection: { hostname: "ssh-" + sshId + ".example.test", hostKey },
+};
+
+describe("identification", () => {
+	it("uses the directory name, group label and initials or just the email prefix and scope", () => {
+		const account = { ...operator, email: "jdoe@example.com", scope: "lab" };
+		const profile = {
+			email: account.email,
+			scope: account.scope,
+			fullName: "Jane A. Doe",
+			scopeName: "Design lab",
+		};
+		expect(operatorLabels(account, profile)).toEqual({
+			user: "Jane A. Doe",
+			scope: "Design lab",
+			initials: "JD",
+		});
+		for (const missing of [null, { ...profile, fullName: "  ", scopeName: null }])
+			expect(operatorLabels(account, missing)).toEqual({
+				user: "jdoe",
+				scope: "lab",
+				initials: "JD",
+			});
+	});
+	it("accepts only a digest as a device icon reference", () => {
+		const check = (iconHash: string) =>
+			validSnapshot({ ...operator, devices: [{ ...device, iconHash }] });
+		expect(check("a".repeat(64))).toBe(true);
+		expect(check("https://images.example.com/icon.png")).toBe(false);
+		expect(check("../other")).toBe(false);
+		const themed = (iconHash: string | null, darkIconHash: string) =>
+			validSnapshot({ ...operator, devices: [{ ...device, iconHash, darkIconHash }] });
+		expect(themed("a".repeat(64), "b".repeat(64))).toBe(true);
+		expect(themed("a".repeat(64), "../other")).toBe(false);
+		expect(themed(null, "b".repeat(64))).toBe(false);
+	});
+	it("selects the dark override only in dark mode and falls back to the default", () => {
+		const pair = { ...device, iconHash: "c".repeat(64), darkIconHash: "d".repeat(64) };
+		expect(deviceIconHash(pair, false)).toBe(pair.iconHash);
+		expect(deviceIconHash(pair, true)).toBe(pair.darkIconHash);
+		expect(deviceIconHash({ ...pair, darkIconHash: null }, true)).toBe(pair.iconHash);
+		expect(deviceIconHash(device, true)).toBeNull();
+	});
+	it("prefers the shared display name while keeping reported identifiers searchable", () => {
+		const renamed = { ...device, displayName: "Front entrance" };
+		expect(name(renamed)).toBe("Front entrance");
+		expect(name(device)).toBe("AP-0427");
+		for (const text of ["entrance", "0427", "unit.local", device.mac])
+			expect(matchesFilter(renamed, text, "all")).toBe(true);
+		expect(lockKey(device.id, "rename")).toBe(adminLock(device.id));
+	});
+	it("combines text and status and excludes pending devices from online", () => {
+		expect(matchesFilter(device, " LOCAL ", "online")).toBe(true);
+		expect(matchesFilter({ ...device, pending: true }, "", "online")).toBe(false);
+		expect(matchesFilter({ ...device, pending: true }, "other", "pending")).toBe(false);
+		expect(matchesFilter({ ...device, session: web }, "0427", "sessions")).toBe(true);
+		expect(matchesFilter(device, "", "sessions")).toBe(false);
+	});
+	it("prioritizes a current press over pairing, network and label hints", () => {
+		const pending = { ...device, sharedIp: true, pending: true, pressedAt: 1000 };
+		expect(rowStatus(pending, 60_999)).toBe("Button pressed");
+		expect(deviceHint(pending, 60_999)).toBe("Button pressed · 59 sec ago");
+		expect(deviceStatus(pending)).toBe("Pending");
+		expect(rowStatus(pending, 61_000)).toBe("Pending");
+		expect(deviceHint(pending, 61_000)).toBe("Waiting for pairing approval.");
+		expect(rowStatus({ ...pending, pending: false }, 61_000)).toBe("Shared public IP");
+		expect(rowStatus({ ...pending, pending: false, online: false }, 61_000)).toBe("Offline");
+	});
+	it("keeps the visit toggle beside quick actions without waiting for a button press", () => {
+		expect(visitAction(false, "devices")).toBe("Add to visit");
+		expect(visitAction(true, "devices")).toBe("In visit");
+	});
+	it("keeps the main list in device mode on initial load and after navigation", () => {
+		expect(visitList("")).toEqual({ review: false, selecting: false });
+		expect(visitList("#devices")).toEqual({ review: false, selecting: false });
+	});
+	it("shows all devices with checkboxes only when editing the visit", () => {
+		expect(visitList("#review")).toEqual({ review: true, selecting: false });
+		expect(visitList("#review/select")).toEqual({ review: false, selecting: true });
+	});
+	it("offers direct addition and removal without prompting for an ID", () => {
+		expect(deviceHint(device, 61_000)).toBe("");
+		expect(deviceHint(device, 61_000, true)).toBe("Added to this visit.");
+		expect(visitAction(false, "detail")).toBe("Add to visit");
+		expect(visitAction(true, "detail")).toBe("Remove from visit");
+		expect(visitAction(true, "review")).toBe("Remove from visit");
+	});
+	it("counts pending and offline devices separately from usable devices", () => {
+		const devices = [device, { ...device, pending: true }, { ...device, online: false }];
+		expect(listCount(devices, false)).toEqual({ online: 1, text: "1 device online · 1 pending" });
+		expect(listCount(devices, true)).toEqual({ online: 1, text: "3 devices in visit" });
+		expect(listCount([], false).text).toBe("0 devices online");
+		expect(emptyMessage(false, 0)).toContain("checked in");
+		expect(emptyMessage(false, 1)).toContain("No matches");
+		expect(emptyMessage(true, 0)).toContain("visit");
+	});
+	it("groups writes by reservation and device", () => {
+		expect(lockKey("a", "open")).toBe(accessLock("a"));
+		expect(lockKey("a", "reject")).toBe(adminLock("a"));
+		expect(lockKey("a", "open")).toBe(lockKey("a", "pin-ssh"));
+		expect(lockKey("a", "ssh")).toBe(lockKey("a", "close"));
+		expect(lockKey("a", "ssh")).not.toBe(lockKey("b", "ssh"));
+		expect(lockKey("a", "approve")).toBe(lockKey("a", "reject"));
+		expect(lockKey("a", "approve")).not.toBe(lockKey("a", "open"));
+	});
+});
+
+describe("visit storage", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+	it("retains confirmations per tab identity", () => {
+		const storage = { getItem: vi.fn(() => '["a",null,12,"a"]'), setItem: vi.fn() };
+		vi.stubGlobal("sessionStorage", storage);
+		const first = loadVisit(operator, undefined);
+		expect([...first.found]).toEqual(["a"]);
+		expect(saveVisit(first)).toBe(true);
+		expect(storage.setItem).toHaveBeenCalledWith(first.visitKey, '["a"]');
+		expect(loadVisit(operator, first)).toBe(first);
+		storage.getItem.mockReturnValue("{");
+		for (const change of [{ scope: "other" }, { email: "other@example.test" }]) {
+			const next = loadVisit({ ...operator, ...change }, first);
+			expect(next.visitKey).not.toBe(first.visitKey);
+			expect(next.found.size).toBe(0);
+		}
+	});
+	it("clears all IDs, including hidden devices, and restores them across polls", () => {
+		const storage = { getItem: vi.fn(() => '["a","hidden"]'), setItem: vi.fn() };
+		vi.stubGlobal("sessionStorage", storage);
+		const visit = loadVisit(operator, undefined);
+		editVisit(visit, "clear");
+		expect(visit.found.size).toBe(0);
+		expect(saveVisit(visit)).toBe(true);
+		expect(storage.setItem).toHaveBeenCalledWith(visit.visitKey, "[]");
+		editVisit(loadVisit(operator, visit), "undo");
+		expect([...visit.found]).toEqual(["a", "hidden"]);
+		expect(visit.cleared).toBeUndefined();
+	});
+	it("drops undo on reload, operator changes or a new selection", () => {
+		vi.stubGlobal("sessionStorage", undefined);
+		const visit = loadVisit(operator, undefined);
+		editVisit(visit, { id: "a", add: true });
+		editVisit(visit, "clear");
+		expect(loadVisit(operator, undefined).cleared).toBeUndefined();
+		expect(loadVisit({ ...operator, scope: "other" }, visit).cleared).toBeUndefined();
+		editVisit(visit, { id: "b", add: true });
+		editVisit(visit, "undo");
+		expect([...visit.found]).toEqual(["b"]);
+		expect(visit.cleared).toBeUndefined();
+	});
+	it("retains in-memory confirmations when storage is blocked", () => {
+		vi.stubGlobal("sessionStorage", undefined);
+		const visit = loadVisit(operator, undefined);
+		visit.found.add("a");
+		expect(saveVisit(visit)).toBe(false);
+		expect(loadVisit(operator, visit).found.has("a")).toBe(true);
+	});
+});
+
+describe("access controls", () => {
+	it("requires pairing, connectivity, capability and a free reservation to open web", () => {
+		expect(canOpen(device)).toBe(true);
+		for (const change of [{ pending: true }, { online: false }]) {
+			const d = { ...device, ...change };
+			expect(usable(d)).toBe(false);
+			expect(canOpen(d)).toBe(false);
+			expect(sshAction(operator, d)).toBeUndefined();
+			expect(readyUrl({ ...d, session: web }, 1000)).toBeUndefined();
+		}
+		expect(canOpen({ ...device, web: false })).toBe(false);
+		expect(canOpen({ ...device, session: ssh })).toBe(false);
+		expect(canClose(null)).toBe(false);
+	});
+	it("allows revocation during teardown even if cleanup is stuck", () => {
+		expect(canRevoke(device)).toBe(true);
+		expect(canRevoke({ ...device, pending: true })).toBe(false);
+		expect(canRevoke({ ...device, session: web })).toBe(false);
+		expect(canRevoke({ ...device, session: { ...web, state: "closing" } })).toBe(true);
+	});
+	it("uses the confirmed kind during writes and hides stale readiness", () => {
+		expect(accessKind(device, "pin-ssh")).toBe("ssh");
+		expect(accessKind({ ...device, session: web }, "ssh")).toBe("web");
+		expect(accessKind({ ...device, session: ssh }, "close")).toBe("ssh");
+		for (const session of [web, ssh]) {
+			const d = { ...device, session };
+			expect(accessStatus(d, 1000, undefined, undefined, false)).toBe("Checking access…");
+			expect(accessStatus(d, 1000, "close", undefined, true)).toBe("Closing…");
+		}
+	});
+});
+
+describe("local deadlines between snapshots", () => {
+	it("consumes each transition exactly once, even after skipped ticks", () => {
+		const d: Device = {
+			...device,
+			pressedAt: 1000,
+			session: web,
+		};
+		expect(nextExpiry([d], 1_000)).toBe(31_000);
+		expect(nextExpiry([d], 31_500)).toBe(61_000);
+		expect(pressed(d, 60_999)).toBe(true);
+		expect(pressed(d, 61_000)).toBe(false);
+		expect(nextExpiry([d], 61_000)).toBe(web.expires);
+		expect(nextExpiry([d], web.expires)).toBe(Infinity);
+		expect(age(1000, 999)).toBe("0 sec ago");
+		expect(age(1000, 61_000)).toBe("1 min ago");
+	});
+	it("coalesces simultaneous deadlines and keeps later transitions scheduled", () => {
+		const devices: Device[] = [
+			{ ...device, session: ssh },
+			{
+				...device,
+				id: "b",
+				pressedAt: 1000,
+				session: { ...web, state: "waiting", expires: 31_000 },
+			},
+		];
+		expect(nextExpiry(devices, 30_999)).toBe(31_000);
+		expect(nextExpiry(devices, 31_000)).toBe(61_000);
+		expect(nextExpiry(devices, 61_000)).toBe(ssh.expires);
+		expect(nextExpiry(devices, ssh.expires)).toBe(Infinity);
+	});
+	it.each(["busy", "waiting", "creating"] as const)(
+		"expires a %s session without a heartbeat",
+		(state) => {
+			const d = { ...device, session: { ...web, state } };
+			expect(nextExpiry([d], 1000)).toBe(web.expires);
+			expect(readyUrl(d, 1000)).toBeUndefined();
+			expect(accessStatus(d, web.expires, undefined, undefined, true)).toBe("Checking access…");
+			expect(canClose(d.session)).toBe(true);
+			expect(canClose({ ...web, state: "closing" })).toBe(false);
+			expect(canClose({ ...web, state: "busy", id: null })).toBe(false);
+			expect(nextExpiry([d], web.expires)).toBe(Infinity);
+		},
+	);
+	it("withdraws web and SSH at the earlier of heartbeat and lease expiry", () => {
+		const d = { ...device, session: web };
+		expect(readyUrl(d, 30_999)).toBe(web.url);
+		expect(readyUrl(d, 31_000)).toBeUndefined();
+		expect(accessStatus(d, 31_000, undefined, undefined, true)).toBe("Waiting for device…");
+		const early = { ...device, session: { ...ssh, expires: 2000 } };
+		expect(nextExpiry([early], 1000)).toBe(2000);
+		expect(freshSession(early, 2000)).toBe(false);
+		expect(nextExpiry([early], 2000)).toBe(Infinity);
+	});
+	it("waits for Access without offering a link or preventing closure", () => {
+		const session = { ...web, state: "checking" as const };
+		const d = { ...device, session };
+		expect(accessStatus(d, 1000, undefined, undefined, true)).toBe(
+			"Waiting for Cloudflare Access…",
+		);
+		expect(readyUrl(d, 1000)).toBeUndefined();
+		expect(canClose(session)).toBe(true);
+	});
+	it("rejects unsafe or non-web destinations", () => {
+		for (const url of ["bad", "http://unit/", "https://user:secret@unit/", "javascript:alert(1)"])
+			expect(readyUrl({ ...device, session: { ...web, url } }, 1000)).toBeUndefined();
+		expect(readyUrl({ ...device, session: { ...ssh, url: web.url } }, 1000)).toBeUndefined();
+	});
+});
+
+describe("SSH", () => {
+	it("separates host pinning from permission to request access", () => {
+		const admin = { ...operator, admin: true, ssh: false };
+		const changed = {
+			...device,
+			ssh: { fingerprint: "replacement", pinned: false, changed: true },
+		};
+		expect(sshAction(admin, changed)).toBe("pin-ssh");
+		expect(sshAction(operator, changed)).toBeUndefined();
+		expect(sshAction(admin, device)).toBeUndefined();
+		expect(sshAction(operator, device)).toBe("ssh");
+		expect(sshAction(operator, { ...device, session: web })).toBeUndefined();
+		expect(sshAction(operator, { ...device, online: false })).toBeUndefined();
+	});
+	it("explains changed pins and only reports missing lines after readiness", () => {
+		const d = { ...device, session: ssh };
+		const changed = { ...d, ssh: { fingerprint: "other", pinned: false, changed: true } };
+		expect(sshNotes(operator, changed, 1000, "", false)).toContain("Ask an admin");
+		expect(sshNotes({ ...operator, admin: true }, changed, 1000, "", false)).toContain(
+			"End the current session",
+		);
+		expect(sshNotes(operator, d, 1000, "", false)).toContain("unavailable");
+		expect(sshNotes(operator, d, 1000, "", true)).toBe("");
+		expect(sshNotes(operator, d, 31_000, "", false)).toBe("");
+	});
+	it("withdraws the copyable line on stale state, access changes and mismatches", () => {
+		const d = { ...device, session: ssh };
+		expect(connectionLine(operator, d, 30_999, true, false)).toContain(
+			"ProxyCommand=cloudflared access ssh --hostname %h",
+		);
+		expect(connectionLine(operator, d, 31_000, true, false)).toBe("");
+		expect(connectionLine(operator, d, 1000, false, false)).toBe("");
+		expect(connectionLine(operator, d, 1000, true, true)).toBe("");
+		expect(connectionLine({ ...operator, ssh: false }, d, 1000, true, false)).toBe("");
+		for (const invalid of [
+			{ ...d, ssh: null },
+			{ ...d, pending: true },
+			{ ...d, online: false },
+			{ ...d, session: { ...ssh, id: null } },
+			{ ...d, session: { ...ssh, kind: "web" as const } },
+			{ ...d, session: { ...ssh, expires: 1000 } },
+			{ ...d, ssh: { pinned: false, changed: false, fingerprint: "other" } },
+			{ ...d, session: { ...ssh, sshConnection: null } },
+			{ ...d, ssh: { pinned: true, changed: true, fingerprint: "other" } },
+		])
+			expect(connectionLine(operator, invalid, 1000, true, false)).toBe("");
+	});
+	it("accepts one terminal newline and submits only a canonical key or verified pin", () => {
+		const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A".repeat(43);
+		for (const ending of ["", "\n", "\r\n"]) {
+			expect(sshRequest("ssh", key + ending, "")).toEqual({ publicKey: key });
+			expect(sshRequest("pin-ssh", "SHA256:pin" + ending, "SHA256:pin")).toEqual({
+				fingerprint: "SHA256:pin",
+			});
+		}
+		for (const bad of [
+			key + "\n\n",
+			key + " comment",
+			key + "\n" + key,
+			key.replace("AAAAIA", "AAAAIZ"),
+		])
+			expect(sshRequest("ssh", bad, "")).toBeNull();
+		expect(singleLine("OpenSSH private key")).toBeNull();
+		expect(singleLine("one\u2028two")).toBeNull();
+		expect(sshRequest("pin-ssh", "SHA256:wrong", "SHA256:pin")).toBeNull();
+	});
+});
+
+describe("device panel handlers", () => {
+	class Control {
+		dataset: Record<string, string> = {};
+		disabled = false;
+		add = vi.fn();
+		replaceChildren() {
+			this.value = "";
+		}
+		declare onchange: () => void;
+		hidden = false;
+		value = "";
+		textContent = "";
+		classList = { toggle: vi.fn() };
+		setAttribute = vi.fn();
+		removeAttribute = vi.fn();
+		select = vi.fn();
+		focus = vi.fn();
+		declare onclick: () => Promise<void>;
+		declare onsubmit: (event: { preventDefault: () => void }) => void;
+	}
+	const controls = new Map<string, Control>();
+	function control(selector: string) {
+		let node = controls.get(selector);
+		if (!node) {
+			node = new Control();
+			controls.set(selector, node);
+		}
+		return node;
+	}
+	const page = { hidden: false, querySelector: control };
+	const writeText = vi.fn<(line: string) => Promise<void>>();
+	let panel: typeof import("../dashboard/ssh.js");
+	beforeAll(async () => {
+		for (const type of [
+			"HTMLElement",
+			"HTMLTextAreaElement",
+			"HTMLAnchorElement",
+			"HTMLButtonElement",
+			"HTMLFormElement",
+			"HTMLSelectElement",
+			"Option",
+		])
+			vi.stubGlobal(type, Control);
+		vi.stubGlobal("document", page);
+		vi.stubGlobal("navigator", { clipboard: { writeText } });
+		panel = await import("../dashboard/ssh.js");
+	});
+	afterAll(() => {
+		vi.unstubAllGlobals();
+	});
+	function setup(selected: Device) {
+		const view: View = {
+			dark: false,
+			selected,
+			model: operator,
+			pending: new Map(),
+			fresh: true,
+			now: 1000,
+			found: new Set(),
+			visitKey: "visit",
+		};
+		const change = vi.fn<Parameters<typeof panel.bindSsh>[1]>();
+		panel.updateSsh(null);
+		panel.bindSsh(() => view, change);
+		panel.updateSsh(view);
+		return { view, change };
+	}
+	it("keeps an action only for the same device, visit and current registration", async () => {
+		const { bindActions, updateActions } = await import("../dashboard/actions.js");
+		const quick = { id: "pulse", label: "Ring bell", type: "quick" as const };
+		const actions = {
+			revision: "A".repeat(26),
+			items: [quick, { id: "test", label: "Run test", type: "menu" as const }],
+		};
+		const selected = { ...device, actions };
+		const { view, change } = setup(selected);
+		const menu = control("#action-choice");
+		const submit = () => control("#run-action").onsubmit({ preventDefault: vi.fn() });
+		bindActions(() => view, change);
+		updateActions(view);
+		expect(control("#actions").hidden).toBe(false);
+		expect(quickAction(selected)).toEqual(quick);
+		expect(quickAction({ ...selected, pending: true })).toBeUndefined();
+		expect(quickAction(device)).toBeUndefined();
+		menu.value = "pulse";
+		submit();
+		expect(change).not.toHaveBeenCalled();
+		updateActions({ ...view, selected: { ...selected, actions: { ...actions, items: [quick] } } });
+		expect(control("#actions").hidden).toBe(true);
+		updateActions(view);
+		expect(canRun({ ...selected, online: false })).toBe(false);
+		expect(canRun({ ...selected, run: { state: "sent", label: "Run test" } })).toBe(false);
+		expect(validSnapshot({ ...operator, devices: [selected] })).toBe(true);
+		expect(
+			validSnapshot({
+				...operator,
+				devices: [{ ...selected, actions: { ...actions, items: [{ id: "../", label: "Bad" }] } }],
+			}),
+		).toBe(false);
+		menu.value = "test";
+		menu.onchange();
+		view.selected = { ...selected, id: "b" };
+		submit();
+		expect(change).not.toHaveBeenCalled();
+		view.selected = selected;
+		updateActions(view);
+		menu.value = "test";
+		view.selected = { ...selected, actions: { ...actions, revision: "B".repeat(26) } };
+		submit();
+		expect(change).not.toHaveBeenCalled();
+		menu.value = "test";
+		menu.onchange();
+		updateActions(view);
+		submit();
+		expect(change).toHaveBeenCalledWith(view.selected, "run", {
+			action: "test",
+			revision: "B".repeat(26),
+		});
+		updateActions(null);
+		expect(control("#actions").hidden).toBe(true);
+	});
+	it("checks the visible line, current pin and deadlines even before the next redraw", async () => {
+		const selected = { ...device, session: ssh };
+		const { view } = setup(selected);
+		const copy = control("#ssh-copy").onclick;
+		page.hidden = true;
+		await copy();
+		page.hidden = false;
+		view.selected = {
+			...selected,
+			ssh: { fingerprint: "replacement", pinned: false, changed: true },
+		};
+		await copy();
+		view.selected = selected;
+		view.now = 31_000;
+		await copy();
+		view.now = 1000;
+		control("#ssh-line").value = "outdated";
+		await copy();
+		expect(writeText).not.toHaveBeenCalled();
+		panel.updateSsh(view);
+		writeText.mockResolvedValueOnce(undefined);
+		await copy();
+		expect(writeText).toHaveBeenCalledWith(connectionLine(operator, selected, 1000, true, false));
+		expect(control("#ssh-result").textContent).toBe("Copied.");
+		writeText.mockImplementationOnce(async () => {
+			view.fresh = false;
+			throw new Error("denied");
+		});
+		await copy();
+		expect(control("#ssh-line").select).not.toHaveBeenCalled();
+		panel.updateSsh(view);
+		expect(control("#ssh-line").value).toBe("");
+	});
+	it("does not put a failed pin on a replacement fingerprint", () => {
+		const pin = { fingerprint: "SHA256:old", pinned: false, changed: false };
+		const { view, change } = setup({ ...device, ssh: pin });
+		view.model = { ...operator, admin: true };
+		panel.updateSsh(view);
+		control("#ssh-input").value = pin.fingerprint;
+		control("#ssh-form").onsubmit({ preventDefault: vi.fn() });
+		view.selected = { ...device, ssh: { ...pin, fingerprint: "SHA256:new" } };
+		panel.updateSsh(view);
+		change.mock.calls[0][3]?.("Old fingerprint");
+		expect(control("#ssh-problem").hidden).toBe(true);
+		expect(control("#error").textContent).toBe("Old fingerprint");
+	});
+	it.each([true, false])("follows only the acknowledged terminal (same lease %s)", async (same) => {
+		const selected = {
+			...device,
+			ssh: { fingerprint: "SHA256:verified", pinned: true, changed: false, terminal: true },
+		};
+		const { view, change } = setup(selected);
+		const lease = crypto.randomUUID();
+		const id = same ? lease : crypto.randomUUID();
+		const terminalUrl = "https://term-" + id + ".example.test/";
+		const assign = vi.fn();
+		vi.stubGlobal("location", { assign });
+		change.mockImplementationOnce(async () => {
+			view.selected = { ...selected, session: { ...ssh, id, terminalUrl, sshConnection: null } };
+			panel.updateSsh(view);
+			expect(assign).not.toHaveBeenCalled();
+			return { ok: true as const, lease };
+		});
+		await control("#terminal-open").onclick();
+		panel.updateSsh(view);
+		expect(assign.mock.calls).toEqual(same ? [[terminalUrl]] : []);
+		expect(control("#terminal-options").hidden).toBe(false);
+		expect(control("#native-toggle").disabled).toBe(true);
+		expect(control("#ssh-note").textContent).toContain("Stop access");
+		view.selected = selected;
+		panel.updateSsh(view);
+		expect(control("#native-toggle").disabled).toBe(false);
+		await control("#native-toggle").onclick();
+		expect(control("#ssh-form").hidden).toBe(false);
+	});
+	it("rejects a stale form and routes errors according to the current selection", () => {
+		const { view, change } = setup(device);
+		void control("#native-toggle").onclick();
+		const submit = () => control("#ssh-form").onsubmit({ preventDefault: vi.fn() });
+		const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "A".repeat(43);
+		control("#ssh-input").value = key;
+		panel.updateSsh(view);
+		expect(control("#ssh-input").value).toBe(key);
+		view.selected = { ...device, id: "b" };
+		submit();
+		expect(change).not.toHaveBeenCalled();
+		view.selected = device;
+		submit();
+		expect(change).toHaveBeenCalledOnce();
+		const report = change.mock.calls[0][3];
+		report?.("Device busy");
+		expect(control("#ssh-problem").textContent).toBe("Device busy");
+		view.selected = { ...device, session: { ...ssh, state: "closing" } };
+		panel.updateSsh(view);
+		report?.("Could not provision SSH");
+		expect(control("#error").textContent).toBe("Could not provision SSH");
+		view.selected = { ...device, id: "b" };
+		panel.updateSsh(view);
+		expect(control("#ssh-input").value).toBe("");
+		report?.("Request interrupted");
+		expect(control("#error").textContent).toBe("Request interrupted");
+		expect(control("#ssh-problem").hidden).toBe(true);
+	});
+});
+
+describe("operator responses", () => {
+	it("validates all shared states and rejects a single malformed device in a list", () => {
+		for (const kind of SESSION_KINDS)
+			for (const state of SESSION_STATES) {
+				const session = { ...web, kind, state };
+				expect(validSnapshot({ ...operator, devices: [{ ...device, session }] })).toBe(true);
+			}
+		for (const invalid of [
+			{ id: "" },
+			{ online: 1 },
+			{ pressedAt: "now" },
+			{ ssh: { ...device.ssh, pinned: null } },
+			{ ssh: { ...device.ssh, terminal: "false" } },
+			{ session: { ...web, kind: "other" } },
+			{ session: { ...web, state: "unknown" } },
+			{ session: { ...web, expires: null } },
+			{ session: { ...ssh, sshConnection: [] } },
+		]) {
+			const data = { ...operator, devices: [device, { ...device, ...invalid }] };
+			expect(() => decodeResponse(JSON.stringify({ data }), true, validSnapshot)).toThrow(
+				"Unexpected response",
+			);
+		}
+		expect(() => decodeResponse(JSON.stringify({ data: operator }), true, isAck)).toThrow(
+			"Unexpected response",
+		);
+		expect(() => decodeResponse('{"data":{"ok":true}}', true, validSnapshot)).toThrow(
+			"Unexpected response",
+		);
+	});
+	it("accepts list and action envelopes and preserves service errors", () => {
+		expect(decodeResponse(JSON.stringify({ data: operator }), true, validSnapshot)).toEqual(
+			operator,
+		);
+		expect(decodeResponse('{"data":{"ok":true}}', true, isAck)).toEqual({ ok: true });
+		expect(() => decodeResponse('{"error":"Device changed"}', false, isAck)).toThrow(
+			"Device changed",
+		);
+		expect(() => decodeResponse('{"error":{}}', false, validSnapshot)).toThrow(
+			"Service unavailable",
+		);
+	});
+	it("rejects sign-in HTML, broken JSON, partial lists and missing acknowledgements", () => {
+		for (const body of [
+			"<html>Sign in</html>",
+			"",
+			"{",
+			"null",
+			'{"data":{}}',
+			JSON.stringify({ data: { ...operator, devices: [{ ...device, session: {} }] } }),
+		])
+			expect(() => decodeResponse(body, true, validSnapshot)).toThrow("Unexpected response");
+		expect(() => decodeResponse("<html>gateway</html>", false, isAck)).toThrow(
+			"Unexpected response",
+		);
+		expect(() => decodeResponse('{"data":{"ok":false}}', true, isAck)).toThrow(
+			"Unexpected response",
+		);
+	});
+	it("normalizes timeouts and transport failures without exposing runtime details", () => {
+		const timeout = { name: "TimeoutError" };
+		expect(networkMessage(timeout, true)).toBe(
+			"Request timed out. Check the device before retrying.",
+		);
+		expect(networkMessage(new TypeError("internal"), false)).toBe(
+			"Connection interrupted. Check your connection or reload to sign in.",
+		);
+	});
+});
+
+it("confines browser and native launch targets to their own ready SSH leases", () => {
+	const id = crypto.randomUUID();
+	const h = "ssh-" + id + ".example.test";
+	const d = {
+		...device,
+		ssh: { ...device.ssh!, terminal: true },
+		session: { ...ssh, id, sshConnection: { hostname: h, hostKey } },
+	};
+	const command = connectionLine(operator, d, 1000, true, false);
+	expect(command).toContain("nixstasis-support@" + h);
+	expect(command).toContain("KnownHostsCommand=/bin/echo %h " + hostKey);
+	expect(command).toContain("StrictHostKeyChecking=yes");
+	expect(command).toContain("IdentityAgent=none");
+	expect(command).toContain(
+		"cloudflared access login --quiet https://" + h + "/ >/dev/null && ssh",
+	);
+	const render = (hostname: string, key: string) =>
+		connectionLine(
+			operator,
+			{ ...d, session: { ...d.session, sshConnection: { hostname, hostKey: key } } },
+			1000,
+			true,
+			false,
+		);
+	for (const key of [hostKey + "\n", hostKey + "' bad", "bad"]) expect(render(h, key)).toBe("");
+	for (const bad of [
+		h + "/path",
+		h + ";other",
+		h + "\n",
+		h + "@evil.test",
+		"ssh-" + crypto.randomUUID() + ".example.test",
+		h + ":22",
+	])
+		expect(render(bad, hostKey)).toBe("");
+	const url = "https://term-" + id + ".example.test/";
+	const ready = { ...d, session: { ...d.session, sshConnection: null, terminalUrl: url } };
+	expect(terminalUrl(operator, ready, 1000)).toBe(url);
+	expect(terminalUrl(operator, ready, 100000)).toBe("");
+	expect(terminalUrl({ ...operator, ssh: false }, ready, 1000)).toBe("");
+	expect(
+		terminalUrl(
+			operator,
+			{ ...ready, session: { ...ready.session, terminalUrl: url + "other" } },
+			1000,
+		),
+	).toBe("");
+});
+
+describe("device list launches", () => {
+	const id = "22571c38-b33e-423d-a0be-e8ed36123e7c";
+	const lease = "3aa5906e-1b09-48d9-b170-68981849aa7b";
+	const unit = { ...device, id, ssh: { ...device.ssh!, terminal: true } };
+	const job = {
+		id,
+		action: "open" as const,
+		scope: operator.scope,
+		email: operator.email,
+		at: 1000,
+	};
+	const model = { ...operator, devices: [unit] };
+	it("offers both routes only with SSH permission and a verified terminal key", () => {
+		expect(launchChoice(model, unit)).toBe("choose");
+		expect(launchChoice({ ...model, ssh: false }, unit)).toBe("open");
+		expect(launchChoice(model, { ...unit, web: false })).toBe("terminal");
+		expect(launchChoice(model, device)).toBe("open");
+		for (const flags of [{ changed: true }, { pinned: false }, { terminal: false }]) {
+			expect(launchChoice(model, { ...unit, ssh: { ...unit.ssh, ...flags } })).toBe("open");
+		}
+		for (const overrides of [
+			{ online: false },
+			{ pending: true },
+			{ session: web },
+			{ session: ssh },
+		]) {
+			expect(launchChoice(model, { ...unit, ...overrides })).toBeUndefined();
+		}
+	});
+	it("rechecks the current operator, scope, device and capabilities before creating access", () => {
+		expect(launchDevice(model, job)).toBe(unit);
+		expect(() => launchDevice({ ...model, email: "new@example.test" }, job)).toThrow();
+		expect(() => launchDevice({ ...model, scope: "other" }, job)).toThrow();
+		expect(() => launchDevice({ ...model, devices: [] }, job)).toThrow();
+		expect(() => launchDevice({ ...model, ssh: false }, { ...job, action: "terminal" })).toThrow();
+	});
+	it("follows only the requested lease, route and verified destination", () => {
+		const current = { ...unit, session: { ...web, id: lease } };
+		const ready = { ...operator, devices: [current] };
+		expect(browserUrl(ready, launchDevice(ready, job, lease), 1000)).toBe(web.url);
+		for (const changes of [
+			{ id: "another" },
+			{ kind: "ssh" as const },
+			{ expires: 500 },
+			{ state: "closing" as const },
+			{ state: "busy" as const },
+		]) {
+			const updated = { ...current, session: { ...current.session, ...changes } };
+			expect(() => launchDevice({ ...ready, devices: [updated] }, job, lease)).toThrow();
+		}
+		const terminalUrl = "https://term-" + lease + ".example.test/";
+		const t = { ...unit, session: { ...ssh, id: lease, terminalUrl, sshConnection: null } };
+		expect(browserUrl(operator, t, 1000)).toBe(terminalUrl);
+		expect(browserUrl({ ...operator, ssh: false }, t, 1000)).toBe("");
+		expect(browserUrl(operator, t, 92000)).toBe("");
+	});
+	it("waits for refreshed readiness but rejects expired leases and malformed links", () => {
+		const d = { ...unit, session: { ...web, id: lease } };
+		const ready = { ...operator, now: 30995, devices: [d] };
+		expect(browserUrl(ready, launchDevice(ready, job, lease, 31015), 31015)).toBe("");
+		expect(() => launchDevice(ready, job, lease, web.expires)).toThrow();
+		d.session.url = "http://unit.example.test/";
+		expect(() => launchDevice(ready, job, lease, 31015)).toThrow();
+	});
+	it("consumes tab-local setup once and leaves no action in the URL", () => {
+		const store = new Map<string, string>();
+		const tab = {
+			opener: {},
+			sessionStorage: {
+				setItem: (k: string, v: string) => store.set(k, v),
+				getItem: (k: string) => store.get(k),
+				removeItem: (k: string) => store.delete(k),
+			},
+			location: { replace: vi.fn() },
+		};
+		try {
+			vi.stubGlobal("sessionStorage", tab.sessionStorage);
+			vi.stubGlobal("window", { open: () => tab });
+			openTab(operator, unit, "terminal");
+			expect(tab.opener).toBeNull();
+			expect(tab.location.replace).toHaveBeenCalledWith("/connect/");
+			expect(takeLaunch()).toMatchObject({ id, action: "terminal" });
+			expect(() => takeLaunch()).toThrow();
+			vi.stubGlobal("window", { open: () => null });
+			expect(() => openTab(operator, unit, "open")).toThrow(/Allow new tabs/);
+			expect(store.size).toBe(0);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+});

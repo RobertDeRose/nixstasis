@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta
+			name="viewport"
+			content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+		/>
+		<meta name="referrer" content="no-referrer" />
+		<meta name="color-scheme" content="dark" />
+		<link rel="icon" href="../../server/priv/static/images/logo.svg" />
+		<title>Terminal · Nixstasis Lite</title>
+		<link rel="stylesheet" href="./terminal.css" />
+		<script type="module" src="./terminal.js"></script>
+	</head>
+	<body>
+		<header>
+			<a id="device" href="/" aria-label="Back to device"
+				><img
+					src="../../server/priv/static/images/logo.svg"
+					width="33"
+					height="36"
+					alt="Nixstasis Lite"
+			/></a>
+			<div class="context">
+				<h1 id="name">SSH terminal</h1>
+				<span id="identity">Nixstasis Lite</span>
+			</div>
+			<button type="button" id="stop" hidden>Stop access</button>
+		</header>
+		<main id="screen" aria-label="SSH terminal"></main>
+		<nav aria-label="Terminal keys">
+			<button data-key="Esc">Esc</button><button data-key="Tab">Tab</button>
+			<button data-key="Ctrl" aria-pressed="false">Ctrl</button>
+			<button data-key="Left" aria-label="Left">←</button
+			><button data-key="Up" aria-label="Up">↑</button>
+			<button data-key="Down" aria-label="Down">↓</button
+			><button data-key="Right" aria-label="Right">→</button>
+		</nav>
+		<footer>
+			<span id="status" role="status">Connecting…</span>
+			<button id="retry" type="button" hidden>Reconnect</button>
+			<a id="back" href="/">Devices</a>
+		</footer>
+	</body>
+</html>

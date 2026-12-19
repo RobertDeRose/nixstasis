@@ -1,21 +1,25 @@
 # Operations
 
-How to deploy, run, and recover a Nixstasis server and its managed devices. Everything here applies to the supported
-Docker Compose deployment.
+Choose the deployment that matches the Linux client configuration. The Lite guide covers its full
+lifecycle. The remaining sections cover the Full deployment under Compose.
+
+## Lite
+
+- [Operate Nixstasis Lite](lite.md) covers Cloudflare setup, enrollment, identification, access and recovery.
+- [Lite reference](../reference/lite.md) lists bindings, permissions, device settings and API contracts.
 
 ## Set up
 
-- [Deployment](deployment.md): the services, starting a production stack, hostnames, and exposure.
-- [Client Installation](client-installation.md): installing the agent on a device and pointing it at the server.
-
-Every environment variable is in [Deployment Configuration](../reference/deployment-configuration.md).
+- [Deployment](deployment.md) covers Compose services, hostnames and exposure.
+- [Client Installation](client-installation.md) covers Linux installation for both deployments.
+- [Deployment Configuration](../reference/deployment-configuration.md) lists environment variables.
 
 ## Run
 
-- [Health Checks](health-checks.md): commands that confirm the stack is healthy; run them after every change.
-- [Device Groups](device-groups.md): organizing devices and filtering the fleet.
-- [Command Policies](command-policies.md): controlling which commands device scripts may run.
-- [Stary Script Workbench](script-workbench.md): authoring, testing, and deploying scripts.
+- [Health Checks](health-checks.md)
+- [Device Groups](device-groups.md)
+- [Command Policies](command-policies.md)
+- [Stary Script Workbench](script-workbench.md)
 
 ## Maintain and recover
 

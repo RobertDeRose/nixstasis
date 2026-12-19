@@ -13,7 +13,6 @@ import (
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/commands"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
@@ -454,7 +453,7 @@ func (e *journeyExecutor) runtimePollWithScripts(ctx context.Context, state *jou
 		},
 	}
 
-	pollResp, err := apiClient.Poll(ctx, state.DeviceID, payload, frp.ConnectionStatus{})
+	pollResp, err := apiClient.Poll(ctx, state.DeviceID, payload, telemetry.ConnectionStatus{})
 	if err != nil {
 		return stepOutcome{}, &stepError{
 			Code:            errCodeHTTPRequestFailed,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -14,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
@@ -142,61 +142,67 @@ func TestHTTPSCertificateVerification(t *testing.T) {
 	}
 }
 
+// newTestAPIClient routes all origins to one in-memory server while retaining
+// the production client's redirect policy.
+func newTestAPIClient(t *testing.T, handler http.HandlerFunc) *Client {
+	t.Helper()
+	client, err := NewClient(config.APIConfig{URL: "https://example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.httpClient.Transport = httptest.NewTestServer(t, handler).Client().Transport
+	return client
+}
+
+func TestResponseErrorsOmitCredentials(t *testing.T) {
+	client := newTestAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":{"remote_access_expires_at_ms":"private-token","ok":"private-token"}}`)
+	})
+	client.SetAPIKey("private-token")
+	_, pollErr := client.Poll(t.Context(), "device", telemetry.Payload{}, telemetry.ConnectionStatus{})
+	_, heartbeatErr := client.LiteHeartbeat(t.Context(), "device", LiteReport{})
+	buttonErr := client.ButtonPressed(t.Context(), "device")
+	for name, err := range map[string]error{"poll": pollErr, "heartbeat": heartbeatErr, "button": buttonErr} {
+		if err == nil || errors.Is(err, ErrLiteUnavailable) || strings.Contains(err.Error(), "private-token") {
+			t.Errorf("%s: expected a sanitized invalid response error, got %v", name, err)
+		}
+	}
+}
+
 func TestAPIRedirectsNeverForwardCredentials(t *testing.T) {
-	var forwarded atomic.Int32
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		forwarded.Add(1)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer target.Close()
-	tlsTarget := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		forwarded.Add(1)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer tlsTarget.Close()
 	for _, status := range []int{301, 302, 303, 307, 308} {
-		for _, destination := range []string{"same origin", "HTTP downgrade", "foreign HTTPS"} {
+		for destination, location := range map[string]string{
+			"same origin":    "/redirected",
+			"HTTP downgrade": "http://example.com/redirected",
+			"foreign HTTPS":  "https://other.example.com/redirected",
+		} {
 			t.Run(http.StatusText(status)+"/"+destination, func(t *testing.T) {
-				srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				client := newTestAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path == "/redirected" {
-						forwarded.Add(1)
+						t.Error("API client followed a redirect")
 						return
-					}
-					location := target.URL
-					switch destination {
-					case "same origin":
-						location = "/redirected"
-					case "foreign HTTPS":
-						location = tlsTarget.URL
 					}
 					w.Header().Set("Location", location)
 					w.WriteHeader(status)
-				}))
-				defer srv.Close()
-				client, err := NewClient(config.APIConfig{URL: srv.URL})
-				if err != nil {
-					t.Fatal(err)
-				}
-				roots := x509.NewCertPool()
-				roots.AddCert(srv.Certificate())
-				tr := client.httpClient.Transport.(*http.Transport)
-				tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-				defer tr.CloseIdleConnections()
+				})
 				client.SetAPIKey("secret-runtime-token")
 				_, registerErr := client.RegisterDeviceCredentials(context.Background(), identity.DeviceIdentity{}, "secret-proof", "secret-replacement")
-				_, pollErr := client.Poll(context.Background(), "device", telemetry.Payload{}, frp.ConnectionStatus{})
+				_, pollErr := client.Poll(context.Background(), "device", telemetry.Payload{}, telemetry.ConnectionStatus{})
 				resultsErr := client.SendCommandResults(context.Background(), "device", nil)
 				_, payloadErr := client.FetchCommandPayload(context.Background(), "device", "ref")
-				for _, err := range []error{registerErr, pollErr, resultsErr, payloadErr} {
-					if err == nil {
-						t.Fatal("API redirect accepted as success")
+				_, heartbeatErr := client.LiteHeartbeat(t.Context(), "device", LiteReport{})
+				buttonErr := client.ButtonPressed(t.Context(), "device")
+				for name, err := range map[string]error{
+					"register": registerErr, "poll": pollErr, "results": resultsErr,
+					"payload": payloadErr, "LiteHeartbeat": heartbeatErr, "ButtonPressed": buttonErr,
+				} {
+					if got, ok := errors.AsType[*HTTPStatusError](err); !ok || got.StatusCode != status {
+						t.Errorf("%s: expected redirect status %d, got %v", name, status, err)
+						continue
 					}
 					if strings.Contains(err.Error(), "secret-") {
 						t.Fatal("error exposed credentials")
 					}
-				}
-				if forwarded.Load() != 0 {
-					t.Fatal("API redirect forwarded credentials")
 				}
 			})
 		}

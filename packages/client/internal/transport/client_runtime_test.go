@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
@@ -157,7 +156,7 @@ func TestPollUsesHeartbeatContract(t *testing.T) {
 				Duration:  "10ms",
 			},
 		},
-		frp.ConnectionStatus{},
+		telemetry.ConnectionStatus{},
 	)
 	if err != nil {
 		t.Fatalf("poll failed: %v", err)
@@ -219,7 +218,7 @@ func TestPollWithInventorySendsEvidenceAndParsesProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.SetAPIKey(runtimeToken)
-	resp, err := client.PollWithInventory(context.Background(), deviceID, telemetry.Payload{}, frp.ConnectionStatus{}, &CommandInventoryEvidence{
+	resp, err := client.PollWithInventory(context.Background(), deviceID, telemetry.Payload{}, telemetry.ConnectionStatus{}, &CommandInventoryEvidence{
 		SchemaVersion:       1,
 		ProbeCatalogVersion: "catalog-v1",
 		ObservedAt:          observedAt,
@@ -271,7 +270,7 @@ func TestPollWithInventoryAndHostKeySendsSSHHostKey(t *testing.T) {
 		context.Background(),
 		deviceID,
 		telemetry.Payload{},
-		frp.ConnectionStatus{},
+		telemetry.ConnectionStatus{},
 		nil,
 		hostKey,
 	); err != nil {

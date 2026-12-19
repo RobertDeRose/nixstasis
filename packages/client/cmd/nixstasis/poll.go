@@ -21,6 +21,7 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/inventory"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/lite"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/sshauth"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
@@ -43,8 +44,45 @@ func init() {
 	rootCmd.AddCommand(pollCmd)
 }
 
-// runPoll loads the device credentials and resolves a stable MAC, then runs
-// heartbeats with failure backoff until a shutdown signal arrives.
+// enrolledClient binds the stored runtime credential to the API client used by
+// polling and the local Lite button handler.
+func enrolledClient(cfg *config.Config, store *identity.Store) (*transport.Client, identity.Credentials, error) {
+	credentials, err := store.Load()
+	if err != nil {
+		return nil, identity.Credentials{}, fmt.Errorf("no device identity found, please run 'nixstasis register' first: %w", err)
+	}
+	if credentials.UUID == "" || credentials.Token == "" {
+		return nil, identity.Credentials{}, fmt.Errorf("device credentials are incomplete, please run 'nixstasis register' after approval")
+	}
+
+	client, err := transport.NewClient(cfg.API)
+	if err != nil {
+		return nil, identity.Credentials{}, err
+	}
+	client.SetAPIKey(credentials.Token)
+
+	return client, credentials, nil
+}
+
+// loadLiteIcons keeps a bad dark override from displacing a usable default.
+func loadLiteIcons(cfg config.IdentityConfig) transport.LiteIcons {
+	icon, err := identity.LoadIcon(cfg.IconPath)
+	if err != nil {
+		slog.Warn("Using the default device illustration", "error", err)
+		return transport.LiteIcons{Default: []byte{}}
+	}
+	icons := transport.LiteIcons{Default: icon}
+	if len(icon) > 0 && cfg.DarkIconPath != "" {
+		icons.Dark, err = identity.LoadIcon(cfg.DarkIconPath)
+		if err != nil {
+			slog.Warn("Using the same device icon in both themes", "error", err)
+		}
+	}
+	return icons
+}
+
+// runPoll loads credentials and starts the selected heartbeat loop. Full
+// resolves the identity MAC and backs off on failure. Lite manages its own cadence.
 func runPoll(cfg *config.Config) error {
 	startTime := time.Now()
 	slog.Info("Starting polling service")
@@ -54,15 +92,15 @@ func runPoll(cfg *config.Config) error {
 
 	// 1. Load Identity
 	store := identity.NewStore(config.IdentityPath())
-	credentials, err := store.Load()
+	client, credentials, err := enrolledClient(cfg, store)
 	if err != nil {
-		return fmt.Errorf("no device identity found, please run 'nixstasis register' first: %w", err)
-	}
-	if credentials.UUID == "" || credentials.Token == "" {
-		return fmt.Errorf("device credentials are incomplete, please run 'nixstasis register' after approval")
+		return err
 	}
 	uuid := credentials.UUID
 	slog.Info("Device identity loaded", "uuid", uuid)
+	if cfg.Lite.Enabled {
+		return lite.Run(ctx, cfg.Lite, pollInterval(cfg), client, uuid, localRuntime(cfg), loadLiteIcons(cfg.Identity))
+	}
 
 	// 2. Resolve the identity MAC once so heartbeats keep reporting the registered MAC.
 	mac, err := resolvePollMAC(ctx, cfg, store, credentials)
@@ -71,27 +109,9 @@ func runPoll(cfg *config.Config) error {
 	}
 
 	// 3. Setup Components
-	client, err := transport.NewClient(cfg.API)
-	if err != nil {
-		return err
-	}
-	client.SetAPIKey(credentials.Token)
 	policyStore := commandpolicy.NewStore(config.CommandPolicyPath())
-	execCommandAllowlist, commandPolicyVersion, commandPolicyRevision := initialCommandPolicy(cfg, policyStore)
-	runtimeCfg := script.RuntimeConfig{
-		Timeout:               5 * time.Second,
-		WarnAfter:             3 * time.Second,
-		MQTTBroker:            runtimeMQTTBroker(cfg.Runtime.MQTTBroker),
-		ExecCommandAllowlist:  execCommandAllowlist,
-		ExecArgumentAllowlist: cfg.Runtime.ExecCommandArgs,
-		ReadFileAllowlist:     cfg.Runtime.ReadFiles,
-		CommandPolicyVersion:  commandPolicyVersion,
-		CommandPolicyRevision: commandPolicyRevision,
-		ExecWorkDir:           cfg.Runtime.ExecWorkDir,
-		ExecEnv:               cfg.Runtime.ExecEnv,
-		MQTTPublishTopics:     cfg.Runtime.MQTTPublishTopics,
-		MQTTSubscribeTopics:   cfg.Runtime.MQTTSubscribeTopics,
-	}
+	runtimeCfg := localRuntime(cfg)
+	runtimeCfg.ExecCommandAllowlist, runtimeCfg.CommandPolicyVersion, runtimeCfg.CommandPolicyRevision = initialCommandPolicy(cfg, policyStore)
 	frpManager := frp.NewManager()
 	sshAuthStore := sshauth.NewStore()
 	sshAuthoritySocket := sshAuthoritySocketPath(cfg)
@@ -150,6 +170,23 @@ func sshAuthoritySocketPath(cfg *config.Config) string {
 	}
 
 	return fixedPath
+}
+
+// localRuntime shares the device's configured Stary limits across both server modes.
+// Only Full applies policy previously delivered by a Full server.
+func localRuntime(cfg *config.Config) script.RuntimeConfig {
+	return script.RuntimeConfig{
+		Timeout:               5 * time.Second,
+		WarnAfter:             3 * time.Second,
+		MQTTBroker:            runtimeMQTTBroker(cfg.Runtime.MQTTBroker),
+		ExecCommandAllowlist:  cfg.Runtime.ExecCommands,
+		ExecArgumentAllowlist: cfg.Runtime.ExecCommandArgs,
+		ReadFileAllowlist:     cfg.Runtime.ReadFiles,
+		ExecWorkDir:           cfg.Runtime.ExecWorkDir,
+		ExecEnv:               cfg.Runtime.ExecEnv,
+		MQTTPublishTopics:     cfg.Runtime.MQTTPublishTopics,
+		MQTTSubscribeTopics:   cfg.Runtime.MQTTSubscribeTopics,
+	}
 }
 
 func initialCommandPolicy(cfg *config.Config, store *commandpolicy.Store) (allowlist map[string]string, version string, revision int) {
@@ -222,7 +259,7 @@ func backoffDelay(failures int, base time.Duration) time.Duration {
 }
 
 type pollClient interface {
-	Poll(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus) (*transport.PollResponse, error)
+	Poll(ctx context.Context, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus) (*transport.PollResponse, error)
 	SendCommandResults(ctx context.Context, uuid string, results []transport.CommandResult) error
 	FetchCommandPayload(ctx context.Context, uuid, ref string) (*transport.CommandPayload, error)
 }
@@ -234,7 +271,7 @@ type scriptRunner interface {
 type frpController interface {
 	Start(configPath string, frpConfig config.FRPConfig) error
 	Stop() error
-	GetStatus() frp.ConnectionStatus
+	GetStatus() telemetry.ConnectionStatus
 }
 
 type remoteAccessPollState struct {
@@ -246,13 +283,13 @@ type remoteAccessPollState struct {
 }
 
 type inventoryPollClient interface {
-	PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error)
+	PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus, inventory *transport.CommandInventoryEvidence) (*transport.PollResponse, error)
 }
 
 // secureHeartbeatPollClient is implemented by the real transport client. The
 // optional interface keeps lightweight test and E2E poll clients compatible.
 type secureHeartbeatPollClient interface {
-	PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error)
+	PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus, inventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error)
 }
 
 func collectCommandInventory(ctx context.Context, state *remoteAccessPollState) *transport.CommandInventoryEvidence {
@@ -262,14 +299,14 @@ func collectCommandInventory(ctx context.Context, state *remoteAccessPollState) 
 	return inventory.Collect(ctx, state.commandInventoryProbe)
 }
 
-func sendHeartbeat(ctx context.Context, client pollClient, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, commandInventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error) {
+func sendHeartbeat(ctx context.Context, client pollClient, uuid string, payload telemetry.Payload, status telemetry.ConnectionStatus, commandInventory *transport.CommandInventoryEvidence, sshHostKey string) (*transport.PollResponse, error) {
 	if secure, ok := client.(secureHeartbeatPollClient); ok {
-		return secure.PollWithInventoryAndHostKey(ctx, uuid, payload, frpStatus, commandInventory, sshHostKey)
+		return secure.PollWithInventoryAndHostKey(ctx, uuid, payload, status, commandInventory, sshHostKey)
 	}
 	if extended, ok := client.(inventoryPollClient); ok {
-		return extended.PollWithInventory(ctx, uuid, payload, frpStatus, commandInventory)
+		return extended.PollWithInventory(ctx, uuid, payload, status, commandInventory)
 	}
-	return client.Poll(ctx, uuid, payload, frpStatus)
+	return client.Poll(ctx, uuid, payload, status)
 }
 
 // resolvePollMAC returns the identity MAC for heartbeats. Without a configured
@@ -316,7 +353,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 	scriptReports, scriptErrors := runScripts(ctx, executor, scripts)
 
 	// Get FRP Status
-	frpStatus := frpManager.GetStatus()
+	status := frpManager.GetStatus()
 
 	// Construct Payload
 	payload := telemetry.Payload{
@@ -339,7 +376,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 	}
 
 	slog.Debug("Sending telemetry", "scripts", len(payload.Scripts), "uptime", payload.Device.Uptime)
-	resp, err := sendHeartbeat(ctx, client, uuid, payload, frpStatus, commandInventory, sshHostKey)
+	resp, err := sendHeartbeat(ctx, client, uuid, payload, status, commandInventory, sshHostKey)
 	if err != nil {
 		return err
 	}

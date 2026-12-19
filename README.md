@@ -8,30 +8,29 @@
 
 <p align="center"><strong>State synchronization</strong></p>
 
-Nixstasis is an IoT monitoring and remote access platform. The current supported
-server deployment path for this feature is Docker Compose via `deploy/compose`.
-
-The client and server have been rewritten from their original Bash and Python/Reflex implementations into Go and
-Elixir/Phoenix, respectively.
+Nixstasis is an IoT monitoring and remote access platform. The Linux agent uses the Full deployment by default,
+with Phoenix and FRP running under Compose. [Nixstasis Lite](website/docs/operations/lite.md) pairs the same agent with
+a Cloudflare Worker for enrollment, device identification and time-limited web or native SSH access.
 
 ## Key Components
 
-- **Client (Go)**: Lightweight agent that registers devices, polls telemetry plugins, and manages FRP tunnels.
-- **Server (Elixir/Phoenix + LiveView)**: API and web UI for device monitoring, approvals, alerts, and reporting.
-- **Packaging and Release**: Releases publish OCI images for the server, Caddy, and FRPS to GHCR, and GoReleaser
+- **Client (Go)** registers Linux devices and runs the Full or Lite polling loop.
+- **Server (Elixir/Phoenix + LiveView)** provides the Full API and dashboard for monitoring, approvals and reporting.
+- **Lite (Cloudflare)** provides a technician dashboard, D1 enrollment records and temporary tunnels.
+- **Releases** publish OCI images for the server, Caddy, and FRPS to GHCR, and GoReleaser
   client packages (`.deb`, `.rpm`, `.run`, and archives) to GitHub Releases.
-- **Infrastructure**: [`FRP`](https://gofrp.org/en/), [`Caddy`](https://caddyserver.com/), and
-  [`AuthCrunch`](https://authcrunch.com) integrate to provide secure, on-demand remote access.
+- **Full remote access** uses [FRP](https://gofrp.org/en/), [Caddy](https://caddyserver.com/) and
+  [AuthCrunch](https://authcrunch.com).
 
 ## Repository Structure
 
-- `packages/client`: Go-based client agent.
-- `packages/server`: Phoenix server application.
-- `deploy/compose`: Supported server deployment assets for this migration.
-- `packages/caddy`: Caddy image and legacy packaging assets.
-- `packages/frp`: FRPS image build assets and shared FRP binary acquisition
-  scripts used by server/client packaging flows.
-- `website/docs/features`: Documentation-first feature designs and delivery records.
+- `packages/client` contains the Go agent.
+- `packages/lite` contains the Worker, D1 migrations and technician dashboard.
+- `packages/server` contains the Phoenix application.
+- `deploy/compose` contains the Full deployment assets.
+- `packages/caddy` builds the Caddy image.
+- `packages/frp` builds the FRPS image and supplies FRP binaries for server and client packaging.
+- `website/docs/features` records feature designs and delivered behavior.
 
 ## Development workflow
 
@@ -43,22 +42,17 @@ mise install --locked
 bd ready --json
 ```
 
-Build the documentation with `mise run docs:build` and the complete quality contract with `mise run check`.
+Check and build Lite locally with `mise run lite:check`. Build the documentation with `mise run docs:build`
+and run repository checks with `mise run check`.
 See `AGENTS.md` for contribution rules and `website/docs/development/releasing.md` for releases.
 
 ## Package READMEs
 
-- Client: [`packages/client/README.md`](packages/client/README.md)
-- Server: [`packages/server/README.md`](packages/server/README.md)
+- [Client](packages/client/README.md)
+- [Lite](packages/lite/README.md)
+- [Server](packages/server/README.md)
 
-## Deployment status
-
-- Supported server deployment path: `deploy/compose`
-- Supported client release path: GoReleaser from `packages/client`
-- Abandoned server package deployment assets are not part of the supported
-  release path for this migration.
-
-## Client release status
+## Client releases
 
 Build client snapshot artifacts from `packages/client` with the tracked
 production version pins:
@@ -257,7 +251,7 @@ Files that make up this example journey:
 | Seed script              | `packages/server/priv/e2e/seed.exs`                                                                                                                       | Server                         | Baseline data reset before run acceptance.                         |
 | E2E API docs             | `website/docs/development/e2e/server.md`, `website/docs/client-server-interface.md`                                                                       | Both                           | Contract reference for endpoints/payloads/errors.                  |
 
-## Architecture Overview
+## Full Architecture Overview
 
 <!-- ```mermaid GitHub still doesn't support ELK layout
 ---
@@ -320,13 +314,6 @@ flowchart TB
     style Server fill:#E0F2F7,stroke:#004D7A,stroke-width:4px,color:#000
     style Device fill:#F3E5F5,stroke:#4A148C,stroke-width:4px,color:#000
 ``` -->
-
-## Status Snapshot
-
-- **Client rewrite (Go)**: Core functionality is implemented, including registration, heartbeat polling, command polling,
-  FRP config rendering, script execution guardrails, and native packaging.
-- **Server rewrite (Elixir/Phoenix)**: Core monitoring, dashboard, device management, reporting, E2E control APIs, and
-  Compose-based deployment are implemented. The server uses Phoenix, Ash, and Ecto migrations.
 
 ## FRP (Fast Reverse Proxy)
 

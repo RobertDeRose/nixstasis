@@ -9,6 +9,27 @@ identity:
 poll:
   interval: 30s
 
+# For Lite, point api.url at the Worker and adapt this block before registration.
+# Install cloudflared separately. SSH also requires nixstasis-lite-sshd.service.
+# lite:
+#   enabled: true
+#   ssh_enabled: false
+#   team_name: "example"
+#   zone: "example.com"
+#   origin: "http://127.0.0.1:9090"
+#   cloudflared_path: "/usr/bin/cloudflared"
+#   label: "AP-4821"
+#   host: "apollo-4821.local"
+#   actions:
+#     - id: flash-leds
+#       label: Flash LEDs
+#       type: quick
+#       script: /etc/nixstasis/actions/flash-leds.stary
+#     - id: check-hostname
+#       label: Check hostname
+#       type: menu
+#       script: /etc/nixstasis/actions/check-hostname.stary
+
 scripts:
   dir: "/var/lib/nixstasis/scripts"
 

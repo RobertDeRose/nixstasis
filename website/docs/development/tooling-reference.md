@@ -19,6 +19,7 @@
 | `website/docusaurus.config.ts`      | Configures the Docusaurus site, Markdown parsing, Mermaid, search, and OpenAPI generation.                                   |
 | `website/sidebars.ts`               | Defines documentation navigation; every durable page is registered here.                                                     |
 | `website/package-lock.json`         | Locks the documentation site's npm dependencies; commit it.                                                                  |
+| `packages/lite/package-lock.json`   | Locks the Lite Worker and dashboard dependencies.                                                                            |
 | `site/`                             | The Pages-root product page, `brand.css` (tokens the docs share), and `social-preview.png`, the sites' share image.          |
 | `.github/workflows/pages.yml`       | Builds the gated Pages site on pushes to `main`, when a successful E2E report run on `main` calls it, or on manual dispatch. |
 
@@ -35,6 +36,7 @@ when matching files change.
 | Deployment         | `compose-stack` and `frps-render`; see [Local Stack](local-stack.md#contract-validation).                                                                                               |
 | Server             | `server-compile` with warnings as errors, `server-deps` for unused lock entries, and `server-format`.                                                                                   |
 | Client             | `go-fmt` (`gofumpt`, then `goimports` with local import grouping), `go-mod` for module tidiness, and `go-lint`.                                                                         |
+| Lite               | `lite` runs `mise run lite:check` for changes to `packages/lite/`, the Full theme in `assets/css/app.css`, the shared logo, or the Noto Sans font files.                                |
 | Commit messages    | Cocogitto, Conventional Commit format, line lengths, required scopes, and the `Beads:` footer.                                                                                          |
 
 Custom steps exist only where hk has no equivalent built-in, and independent steps run in parallel without ordering
@@ -83,6 +85,8 @@ subsystem here, update `AGENTS.md` to match, and run `cog check`.
 | `check`                                                                                                                               | root                             | Run every hk check without fixing.                                                                                       |
 | `fix`                                                                                                                                 | root                             | Apply deterministic hk fixes.                                                                                            |
 | `lock`                                                                                                                                | root                             | Regenerate every `mise.lock`; `--bump` upgrades to the latest versions.                                                  |
+| `lite:install`                                                                                                                        | root                             | Install Lite dependencies with `npm ci` when the package manifest or lockfile changes.                                   |
+| `lite:check`                                                                                                                          | root                             | Run `lite:install`, check Worker types, formatting and lint, run local tests and build Lite.                             |
 | `docs:install`                                                                                                                        | root                             | Install site dependencies with `npm ci` when the npm lock changes.                                                       |
 | `docs:build`                                                                                                                          | root                             | Build the site into `website/build`.                                                                                     |
 | `docs:serve`                                                                                                                          | root                             | Serve the site with hot reload on port 3000 or a supplied port.                                                          |

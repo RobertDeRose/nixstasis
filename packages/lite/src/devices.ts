@@ -24,7 +24,7 @@ import {
 	type LeaseViewRow,
 } from "./leases.ts";
 import { validDisplayName, type Snapshot } from "./operator.ts";
-import { deviceListLimit, minute, onlineWindow, uuid } from "./constants.ts";
+import { deviceListLimit, macAddress, minute, onlineWindow, uuid } from "./constants.ts";
 
 /**
  * Binds the exact proposed runtime token to a paired enrollment, allowing retries.
@@ -37,11 +37,7 @@ export async function register(req: Request, env: Env) {
 	const source = req.headers.get("CF-Connecting-IP") ?? "unknown";
 	await limit(env, source);
 	const { mac_address, product_name, registration_token, replacement_token } = await body(req);
-	check(
-		typeof mac_address === "string" && /^([a-f\d]{2}:){5}[a-f\d]{2}$/i.test(mac_address),
-		400,
-		"Invalid MAC",
-	);
+	check(typeof mac_address === "string" && macAddress.test(mac_address), 400, "Invalid MAC");
 	check(
 		credential(registration_token) &&
 			credential(replacement_token) &&
@@ -253,6 +249,8 @@ type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash"> &
 export async function listDevices(env: Env, user: Operator, req: Request) {
 	const net = await networkHint(req, env);
 	const now = Date.now();
+	const mac = new URL(req.url).searchParams.get("pendingMac") ?? "";
+	const pendingMac = user.admin && macAddress.test(mac) ? mac.toLowerCase() : "";
 
 	const { results } =
 		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
@@ -264,7 +262,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
     LEFT JOIN device_icons i ON i.device_id=d.id
     LEFT JOIN action_runs r ON r.device_id=d.id AND r.scope=d.scope
     WHERE (d.status='pending' AND ?=1) OR (d.status='approved' AND d.scope=?)
-    ORDER BY pressed_at DESC,(l.id IS NOT NULL) DESC, (d.last_seen>=?) DESC,
+    ORDER BY (d.status='pending' AND d.mac=?) DESC, pressed_at DESC,(l.id IS NOT NULL) DESC, (d.last_seen>=?) DESC,
        coalesce(d.display_name,d.label,d.name) COLLATE NOCASE,d.mac LIMIT ?`)
 			.bind(
 				now - minute,
@@ -272,6 +270,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 				user.email,
 				Number(user.admin),
 				user.scope,
+				pendingMac,
 				now - onlineWindow,
 				deviceListLimit + 1,
 			)

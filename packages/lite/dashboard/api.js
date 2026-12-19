@@ -194,10 +194,12 @@ export function fetchProfile() {
 /**
  * Fetch and validate the operator's device list.
  * @param {AbortSignal} signal Cancel a superseded read.
+ * @param {string} [pendingMac] Prioritize an exact pending enrollment before truncation.
  * @return {Promise<Snapshot>} Latest operator snapshot.
  */
-export function fetchDevices(signal) {
-	return request("/devices", { signal }, validSnapshot);
+export function fetchDevices(signal, pendingMac = "") {
+	const query = pendingMac ? "?pendingMac=" + encodeURIComponent(pendingMac) : "";
+	return request("/devices" + query, { signal }, validSnapshot);
 }
 
 /**

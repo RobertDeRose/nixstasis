@@ -139,13 +139,17 @@ it("limits registration, pairing and physical button events with separate keys",
 	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
 });
 
-it("flags a truncated operator snapshot only when another device exists", async () => {
+async function seedApprovedDevices(count: number) {
 	await config.DB.prepare(`WITH RECURSIVE ids(i) AS (
   VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<?)
   INSERT INTO devices(id,mac,name,status,scope,last_seen)
   SELECT printf('id-%d',i),printf('mac-%d',i),'unit','approved','lab',? FROM ids`)
-		.bind(deviceListLimit + 1, Date.now())
+		.bind(count, Date.now())
 		.run();
+}
+
+it("flags a truncated operator snapshot only when another device exists", async () => {
+	await seedApprovedDevices(deviceListLimit + 1);
 	const list = async () =>
 		(await (await call(api, undefined, support)).json<{ data: Snapshot }>()).data;
 	const truncated = await list();
@@ -155,6 +159,32 @@ it("flags a truncated operator snapshot only when another device exists", async 
 	const full = await list();
 	expect(full.devices).toHaveLength(deviceListLimit);
 	expect(full.limited).toBe(false);
+});
+
+it("prioritizes an exact pending MAC before the cap only for administrators", async () => {
+	await seedApprovedDevices(deviceListLimit);
+	const mac = "aa:bb:cc:dd:ee:ff";
+	await call(registration, { ...payload, product_name: "zzz", mac_address: mac });
+	expect((await devices(admin)).some((d) => d.pending)).toBe(false);
+	const query = api + "?pendingMac=" + encodeURIComponent(mac.toUpperCase());
+	const lookup = async (email: string) =>
+		(await (await call(query, undefined, email)).json<{ data: Snapshot }>()).data;
+	expect((await lookup(support)).devices.some((d) => d.pending)).toBe(false);
+	const result = await lookup(admin);
+	expect(result.limited).toBe(true);
+	expect(result.devices).toHaveLength(deviceListLimit);
+	const candidate = result.devices[0];
+	expect(candidate).toMatchObject({ mac, pending: true });
+	expect(
+		(
+			await call(
+				api + "/" + candidate.id + "/approve",
+				{ code: "66d34fba71f8", scope: "lab" },
+				admin,
+			)
+		).status,
+	).toBe(200);
+	expect((await lookup(other)).devices).toEqual([]);
 });
 
 it("persists a scoped name across check-ins and resets to the latest reported label", async () => {

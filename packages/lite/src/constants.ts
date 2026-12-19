@@ -10,6 +10,8 @@ export const day = 1440 * minute;
 export const onlineWindow = 6 * minute;
 /** Heartbeat freshness required to present an active route. */
 export const readyWindow = 30_000;
+/** Colon-separated hardware address used for enrollment and pending lookup. */
+export const macAddress = /^([a-f\d]{2}:){5}[a-f\d]{2}$/i;
 /** Canonical lowercase identifier shared by Lite devices, leases and events. */
 export const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
 /** Stable Cloudflare resource name for provisioning, login checks and cleanup. */

@@ -29,13 +29,12 @@ async function connect() {
 		const sent = performance.now();
 		const model = await fetchDevices(controller.signal);
 		const now = model.now + (performance.now() - sent);
-		const d = launchDevice(model, job, lease);
+		const d = launchDevice(model, job, lease, now);
 		const url = browserUrl(model, d, now);
 		if (url) {
 			location.replace(url);
 			return;
 		}
-		if (d.session?.state === "ready") throw new Error("Connection unavailable. Check Devices.");
 		text(progress, accessStatus(d, now, undefined, undefined, true));
 		await new Promise((resolve) => setTimeout(resolve, 2500));
 	}

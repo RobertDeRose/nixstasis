@@ -152,7 +152,7 @@ export async function grantFor(
 	) {
 		// A late heartbeat must never revive a stopped, expired or replaced session.
 		const renewed = await env.DB.prepare(`UPDATE leases SET expires=max(expires,?1)
-			WHERE id=?2 AND phase='waiting' AND expires>?3
+			WHERE id=?2 AND phase='waiting' AND expires>max(?3,CAST(unixepoch('subsec')*1000 AS INTEGER))
 			AND EXISTS (SELECT 1 FROM devices WHERE id=leases.device_id
 				AND status='approved' AND scope=?4 AND active_id=leases.id)
 			RETURNING expires`)

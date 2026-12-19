@@ -801,6 +801,14 @@ describe("device list launches", () => {
 		expect(browserUrl({ ...operator, ssh: false }, t, 1000)).toBe("");
 		expect(browserUrl(operator, t, 92000)).toBe("");
 	});
+	it("waits for refreshed readiness but rejects expired leases and malformed links", () => {
+		const d = { ...unit, session: { ...web, id: lease } };
+		const ready = { ...operator, now: 30995, devices: [d] };
+		expect(browserUrl(ready, launchDevice(ready, job, lease, 31015), 31015)).toBe("");
+		expect(() => launchDevice(ready, job, lease, web.expires)).toThrow();
+		d.session.url = "http://unit.example.test/";
+		expect(() => launchDevice(ready, job, lease, 31015)).toThrow();
+	});
 	it("consumes tab-local setup once and leaves no action in the URL", () => {
 		const store = new Map<string, string>();
 		const tab = {

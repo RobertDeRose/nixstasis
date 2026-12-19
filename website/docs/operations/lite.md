@@ -35,7 +35,9 @@ Use the package's `cf` executable and check that the active account owns the zon
 In [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/) add
 `domains: ["console.example.com"],` inside `worker` alongside `name`, substituting your hostname.
 The configuration already disables `workersDev` and `previewUrls`. Keep the
-`/api/*` Worker routing rule and the once-per-minute scheduled trigger. Check that the
+`/api/*` Worker routing rule and the once-per-minute scheduled trigger. Keep
+`global_fetch_strictly_public` enabled so same-zone readiness checks reach Cloudflare Access
+through the public edge. Check that the
 [rate limit namespace](../reference/lite.md#worker-bindings) is available in this account.
 
 If a device serves its UI below the root, set its approved enrollment UUID in `worker.env.WEB_PATHS`

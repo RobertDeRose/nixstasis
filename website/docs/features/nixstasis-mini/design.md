@@ -46,6 +46,11 @@ The same client runs in Full or Lite mode. A device administrator selects local 
 The Worker rechecks scope and claims a request once. A missing response leaves an uncertain result because
 retrying a script can repeat a physical operation.
 
+Group advertised choices by action ID and label on Devices. Let technicians check eligible devices
+and review the exact targets before dispatch. Keep visit membership separate. Invalidate a review
+when an identity, registration or eligibility changes. Use bounded parallel requests with the
+individual catalog revisions and report unconfirmed requests separately.
+
 ### Identification and access
 
 Use the authenticated button event to prioritize recently pressed devices within the [highlight window](../../reference/lite.md#button).
@@ -79,6 +84,8 @@ invalidates the SSH reservation even if the original key reappears.
 - With local D1 and simulated Cloudflare responses, exercise enrollment retries and token substitution, scope
   and role changes, competing web and SSH requests, owner-only disclosure, interrupted creation and cleanup retries.
   Check button ordering, duplicate events and action acknowledgment.
+- Check that bulk actions exclude unavailable devices, preserve visit membership, revalidate changed
+  registrations and report individual failures without sending duplicate requests.
 - Exercise the agent with malformed, missing and expired grants, a stalled heartbeat and a stopped connector.
   Check local script permissions, host key changes, exact SSH key lookup and revocation. Test the native command
   with mismatched lease IDs and pins. Verify the packaged daemon, wrapper and socket selection on Linux.

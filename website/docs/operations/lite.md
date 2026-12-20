@@ -301,6 +301,23 @@ page, choose **Check hostname** under **Actions**, then **Run action**. **Comple
 ran and the output matched the schema. The hostname itself stays on the device. If the result is
 unknown, inspect the device before requesting another run. A lost response can follow a successful run.
 
+### Run an action on multiple devices
+
+1. On **Devices**, narrow the list with search or a status filter if needed. Open **Bulk actions**
+   and choose a task such as **APT upgrade**. The number beside each task counts eligible devices.
+   Lite groups quick buttons and menu actions by matching ID and label across device types.
+2. Check individual devices or choose **Select all**. Only approved, online devices offering the
+   task with no action in progress are eligible. Filtering removes hidden selections. Your visit
+   stays unchanged. **Cancel** exits without sending anything.
+3. Choose **Review** and check each device name and MAC address. If a selected device changes or
+   becomes unavailable, go back and review the selection again. Choose **Run action** to confirm.
+4. Check the queue summary for individual errors. Each device picks up its request independently
+   on a check-in, so start times can differ. A queued request does not guarantee completion.
+   Inspect any device with an uncertain result before retrying.
+
+Use the same action ID and label only for tasks with the same meaning. Each device runs its own
+local script. Lite cannot compare the contents of those scripts.
+
 ### Add a quick action
 
 Set `type: quick` on at most one action per device to put a button on its row and detail page. The

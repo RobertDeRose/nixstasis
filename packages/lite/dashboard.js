@@ -4,6 +4,8 @@ import { macAddress } from "./src/constants.ts";
 import { bindTheme } from "./dashboard/theme.js";
 import { fetchDevices, fetchProfile, postAction } from "./dashboard/api.js";
 import { bindActions, updateActions } from "./dashboard/actions.js";
+import { dispatch } from "./dashboard/batch.js";
+import { bindBulk, updateBulk } from "./dashboard/bulk.js";
 import { bindControls } from "./dashboard/controls.js";
 import { bindDialog, closeDialog, revalidateDecision } from "./dashboard/dialog.js";
 import { bindRename, updateRename } from "./dashboard/rename.js";
@@ -16,6 +18,7 @@ import { render, showOperator, unavailable, updateTimes } from "./dashboard/view
 /** @import {Action, Device, Snapshot} from "./src/operator.ts" */
 /** @typedef {typeof getView} GetView */
 /** @typedef {typeof change} Change */
+/** @typedef {typeof runBatch} RunBatch */
 /** @typedef {typeof mark} Mark */
 /** @import {Pending, View} from "./dashboard/state.js" */
 /** @import {Visit, VisitEdit} from "./dashboard/visit.js" */
@@ -136,6 +139,27 @@ async function change(d, action, input, report = (reason) => message("error", re
 }
 
 /**
+ * Lock all reviewed devices before starting requests. Reconcile the group with
+ * one fresh read so individual responses cannot abort each other's refresh.
+ * @param {Device[]} targets Validated checkbox selection.
+ * @param {string} action Shared registered action ID.
+ * @return {Promise<import("./dashboard/batch.js").Failure[]>} Requests without a positive acknowledgement.
+ */
+async function runBatch(targets, action) {
+	const owner = visit;
+	const keys = targets.map((device) => lockKey(device.id, "run"));
+	for (const key of keys) pending.set(key, "run");
+	message("error");
+	redraw();
+	try {
+		return await dispatch(targets, action, () => (visit === owner ? getView() : null), postAction);
+	} finally {
+		for (const key of keys) completed.add(key);
+		await refresh();
+	}
+}
+
+/**
  * Supersede older reads. Release completed writes only after a fresh snapshot,
  * even if another write or manual refresh cancels this request.
  * @return {Promise<void>} Resolves after reconciliation or cancellation.
@@ -185,6 +209,7 @@ async function refresh() {
 		updateSsh(null);
 		updateRename(null);
 		updateActions(null);
+		updateBulk(null);
 		closeDialog();
 		unavailable(error instanceof Error ? error.message : "Service unavailable");
 	} finally {
@@ -213,6 +238,7 @@ bindDialog(getView, change);
 bindSsh(getView, change);
 bindRename(getView, change);
 bindActions(getView, change);
+bindBulk(redraw, runBatch);
 bindControls(getView, mark, change, redraw);
 el("clear-visit").onclick = () => {
 	if (visit?.cleared) updateVisit("undo", "Visit restored.");

@@ -14,6 +14,7 @@ import {
 	takeLaunch,
 } from "../dashboard/launch.js";
 import { editVisit, loadVisit, saveVisit } from "../dashboard/visit.js";
+import { dispatch, groupActions, sameTarget } from "../dashboard/batch.js";
 import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboard/api.js";
 import {
 	name,
@@ -426,8 +427,127 @@ describe("SSH", () => {
 	});
 });
 
+const upgrade = { id: "apt-upgrade", label: "APT upgrade", type: "menu" as const };
+function board(id: string): Device {
+	return { ...device, id, actions: { revision: id.toUpperCase().repeat(26), items: [upgrade] } };
+}
+
+describe("bulk actions", () => {
+	const first = board("a");
+	const second = board("b");
+	const view: View = {
+		model: { ...operator, devices: [first, second] },
+		selected: undefined,
+		now: operator.now,
+		pending: new Map(),
+		fresh: true,
+		dark: false,
+		found: new Set(),
+		visitKey: "lab",
+	};
+
+	it("groups by public ID and label across revisions and presentation types", () => {
+		const devices = [
+			first,
+			...[
+				{ ...upgrade, type: "quick" as const },
+				{ ...upgrade, id: "other" },
+				{ ...upgrade, label: "Something else" },
+			].map((item, i) => ({
+				...board(["b", "c", "d"][i]),
+				actions: { revision: "B".repeat(26), items: [item] },
+			})),
+		];
+		const groups = groupActions(devices, new Map());
+		expect([...groups.values()].map((group) => group.devices.map((d) => d.id))).toEqual([
+			["a", "b"],
+			["c"],
+			["d"],
+		]);
+	});
+
+	it("excludes unsupported, offline, unapproved, busy and locally locked devices", () => {
+		const groups = groupActions(
+			[
+				device,
+				first,
+				{ ...board("c"), pending: true },
+				{ ...board("d"), online: false },
+				{ ...board("e"), run: { state: "queued", label: "Other" } },
+				{ ...board("f"), run: { state: "sent", label: "Other" } },
+				second,
+			],
+			new Map([[lockKey("b", "run"), "run"]]),
+		);
+		expect([...groups.values()].map((group) => group.devices)).toEqual([[first]]);
+	});
+
+	it("checks device identity and catalog without invalidating ordinary heartbeats", () => {
+		expect(sameTarget(first, { ...first, lastSeen: 42 })).toBe(true);
+		for (const d of [
+			undefined,
+			second,
+			{ ...first, mac: "other" },
+			{ ...first, host: "other.local" },
+			{ ...first, displayName: "Another board" },
+			{ ...first, actions: second.actions },
+			{
+				...first,
+				actions: { revision: "A".repeat(26), items: [{ ...upgrade, label: "Changed" }] },
+			},
+		])
+			expect(sameTarget(first, d)).toBe(false);
+	});
+
+	it("starts concurrent independent requests and reports a failure without retry", async () => {
+		const send = vi
+			.fn<typeof import("../dashboard/api.js").postAction>()
+			.mockRejectedValueOnce(new Error("Lost response"))
+			.mockResolvedValueOnce({ ok: true });
+		const result = dispatch([first, second], upgrade.id, () => view, send);
+		expect(send.mock.calls).toEqual([
+			["a", "run", { action: upgrade.id, revision: first.actions?.revision }],
+			["b", "run", { action: upgrade.id, revision: second.actions?.revision }],
+		]);
+		expect(await result).toEqual([{ device: first, reason: "Lost response" }]);
+		expect(send).toHaveBeenCalledTimes(2);
+	});
+
+	it("bounds concurrency and skips remaining devices after an operator change", async () => {
+		const devices = Array.from("abcdefghi", board);
+		let current: View | null = { ...view, model: { ...operator, devices } };
+		const send = vi
+			.fn<typeof import("../dashboard/api.js").postAction>()
+			.mockResolvedValue({ ok: true });
+		const result = dispatch(devices, upgrade.id, () => current, send);
+		expect(send).toHaveBeenCalledTimes(8);
+		current = null;
+		expect(await result).toMatchObject([{ device: devices[8] }]);
+		expect(send).toHaveBeenCalledTimes(8);
+	});
+
+	it("skips stale devices, unregistered actions and inactive snapshots", async () => {
+		const send = vi.fn<typeof import("../dashboard/api.js").postAction>();
+		for (const current of [
+			null,
+			{ ...view, fresh: false },
+			{ ...view, model: { ...operator, devices: [{ ...first, online: false }] } },
+		])
+			expect(await dispatch([first], upgrade.id, () => current, send)).toHaveLength(1);
+		expect(await dispatch([first], "other", () => view, send)).toHaveLength(1);
+		expect(send).not.toHaveBeenCalled();
+	});
+});
+
 describe("device panel handlers", () => {
 	class Control {
+		open = false;
+		showModal() {
+			this.open = true;
+		}
+		close() {
+			this.open = false;
+		}
 		dataset: Record<string, string> = {};
 		disabled = false;
 		add = vi.fn();
@@ -440,6 +560,7 @@ describe("device panel handlers", () => {
 		textContent = "";
 		classList = { toggle: vi.fn() };
 		setAttribute = vi.fn();
+		scrollIntoView = vi.fn();
 		removeAttribute = vi.fn();
 		select = vi.fn();
 		focus = vi.fn();
@@ -455,7 +576,7 @@ describe("device panel handlers", () => {
 		}
 		return node;
 	}
-	const page = { hidden: false, querySelector: control };
+	const page = { hidden: false, querySelector: control, createElement: () => new Control() };
 	const writeText = vi.fn<(line: string) => Promise<void>>();
 	let panel: typeof import("../dashboard/ssh.js");
 	beforeAll(async () => {
@@ -466,6 +587,7 @@ describe("device panel handlers", () => {
 			"HTMLButtonElement",
 			"HTMLFormElement",
 			"HTMLSelectElement",
+			"HTMLDialogElement",
 			"Option",
 		])
 			vi.stubGlobal(type, Control);
@@ -493,6 +615,46 @@ describe("device panel handlers", () => {
 		panel.updateSsh(view);
 		return { view, change };
 	}
+	it("protects visit membership and requires new review when a checked catalog changes", async () => {
+		const { bindBulk, pickTarget, updateBulk } = await import("../dashboard/bulk.js");
+		const a = board("a"),
+			b = board("b");
+		const { view } = setup(a);
+		view.selected = undefined;
+		view.found.add("saved");
+		view.model = { ...operator, devices: [a, b] };
+		const run = vi.fn<Parameters<typeof bindBulk>[1]>().mockResolvedValue([]);
+		const render = () => updateBulk(view, view.model.devices);
+		bindBulk(render, run);
+		render();
+		const menu = control("#bulk-action");
+		menu.value = [...groupActions(view.model.devices, view.pending).keys()][0];
+		menu.onchange();
+		await control("#bulk-all").onclick();
+		expect(updateBulk(view, [b])?.checked.size).toBe(1);
+		expect(updateBulk(view, [])?.checked.size).toBe(0);
+		expect(render()?.checked.size).toBe(0);
+		await control("#bulk-all").onclick();
+		await control("#bulk-review").onclick();
+		expect(control("#bulk-dialog").open).toBe(true);
+		view.model.devices = [b, { ...a, actions: b.actions }];
+		await control("#bulk-run").onclick();
+		expect(run).not.toHaveBeenCalled();
+		expect(control("#bulk-warning").hidden).toBe(false);
+		await control("#bulk-back").onclick();
+		expect([...(render()?.checked.keys() ?? [])]).toEqual(["b"]);
+		pickTarget(b, false);
+		expect(render()?.checked.size).toBe(0);
+		pickTarget(b, true);
+		await control("#bulk-review").onclick();
+		await control("#bulk-run").onclick();
+		await control("#bulk-run").onclick();
+		expect(run).toHaveBeenCalledExactlyOnceWith([b], upgrade.id);
+		expect([...view.found]).toEqual(["saved"]);
+		expect(control("#bulk-summary").textContent).toContain("Queued on 1 of 1");
+		updateBulk({ ...view, visitKey: "other" }, [a, b]);
+		expect(control("#bulk-result").hidden).toBe(true);
+	});
 	it("keeps an action only for the same device, visit and current registration", async () => {
 		const { bindActions, updateActions } = await import("../dashboard/actions.js");
 		const quick = { id: "pulse", label: "Ring bell", type: "quick" as const };

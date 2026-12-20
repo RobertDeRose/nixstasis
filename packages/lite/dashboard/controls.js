@@ -1,6 +1,7 @@
 /** @fileoverview Navigation, filters and device actions for the list and detail views. */
 
 import { bindAccessMenu } from "./access-menu.js";
+import { pickTarget } from "./bulk.js";
 import { browserUrl } from "./launch.js";
 import { child, el } from "./dom.js";
 import { ask, closeDialog } from "./dialog.js";
@@ -94,7 +95,12 @@ export function bindControls(getView, mark, change, render) {
 		const box = event.target;
 		if (!(box instanceof HTMLInputElement) || box.type !== "checkbox") return;
 		const device = getView()?.model.devices.find((d) => d.id === box.value);
-		if (device) mark(device, box.checked);
+		if (!device) return;
+		if (location.hash === "#review/select") mark(device, box.checked);
+		else {
+			pickTarget(device, box.checked);
+			render();
+		}
 	});
 	filters.onsubmit = (event) => event.preventDefault();
 	filters.oninput = render;

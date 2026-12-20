@@ -92,6 +92,9 @@
 				<div class="heading">
 					<h1 tabindex="-1">Devices</h1>
 					<p></p>
+					<select id="bulk-action" aria-label="Bulk actions" hidden>
+						<option value="">Bulk actions</option>
+					</select>
 					<a id="edit-visit" class="button" href="#review/select" hidden>Edit visit</a>
 					<a id="finish-visit" class="button primary" href="#review" hidden>Done</a>
 					<form id="filters" role="search" class="flex">
@@ -109,6 +112,19 @@
 						</select>
 						<button type="reset" class="link">Clear</button>
 					</form>
+				</div>
+				<div id="bulk-bar" class="flex" hidden>
+					<strong id="bulk-label"></strong>
+					<button type="button" class="link" id="bulk-all">Select all</button>
+					<button type="button" id="bulk-cancel">Cancel</button>
+					<button type="button" class="primary" id="bulk-review" disabled>Review (0)</button>
+				</div>
+				<div id="bulk-result" hidden>
+					<div class="between">
+						<strong id="bulk-summary" role="status"></strong>
+						<button type="button" class="link" id="bulk-dismiss">Dismiss</button>
+					</div>
+					<ul id="bulk-errors"></ul>
 				</div>
 				<div class="card">
 					<div class="list-head between">
@@ -388,6 +404,22 @@
 			></span>
 		</template>
 
+		<dialog id="bulk-dialog" aria-labelledby="bulk-title" aria-describedby="bulk-note">
+			<h2 id="bulk-title"></h2>
+			<small>Action ID <code id="bulk-id"></code></small>
+			<ul id="bulk-targets" aria-label="Selected devices"></ul>
+			<p id="bulk-warning" role="alert" hidden>
+				A selected device changed or is unavailable. Go back and review the selection again.
+			</p>
+			<p id="bulk-note">
+				Each device starts on its next check-in. Background jobs can continue after the request is
+				accepted.
+			</p>
+			<div class="flex">
+				<button type="button" id="bulk-back" autofocus>Back</button>
+				<button type="button" id="bulk-run" class="primary">Run action</button>
+			</div>
+		</dialog>
 		<dialog id="decision" aria-labelledby="title" aria-describedby="details">
 			<form id="confirm-form">
 				<h2 id="title"></h2>

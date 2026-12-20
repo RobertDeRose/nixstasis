@@ -27,6 +27,11 @@ The Worker decides who can connect. The agent controls which local service the t
   device and revision. The client's `internal/lite/actions.go` runs the selected file through the
   [shared Stary runtime](client-starlark-runtime.md) independently of the connector. One optional `quick` action appears
   as a button. The other registrations appear in the device's `Actions` menu.
+- `dashboard/bulk.js` keeps the [bulk selection](../operations/lite.md#run-an-action-on-multiple-devices)
+  separate from visit storage. `dashboard/batch.js` groups visible devices by action ID and label.
+  It sends up to eight concurrent operator requests, each with the reviewed device's own revision.
+  The Worker authorizes and audits each request independently. A rejection leaves other requests
+  intact and the dashboard never automatically retries a write.
 - Keep `src/operator.ts` dependency-free. It defines the [operator API](../reference/lite.md#operator-api)
   shared by the dashboard and Worker. Keep `src/constants.ts` and `src/keys.ts` usable in the browser,
   Worker and Node tests without runtime-specific imports.

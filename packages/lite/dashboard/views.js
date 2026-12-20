@@ -2,6 +2,7 @@
 
 import { deviceListLimit } from "../src/constants.ts";
 import { checkAccessMenu } from "./access-menu.js";
+import { updateBulk } from "./bulk.js";
 import { browserUrl, launchChoice } from "./launch.js";
 import { actionStatus } from "./actions.js";
 import { child, el, message, text } from "./dom.js";
@@ -186,9 +187,10 @@ function showDetail(d, view) {
  * @param {Device} d Listed device.
  * @param {View} view Current dashboard state.
  * @param {ReturnType<typeof visitList>} mode List page and selection state.
+ * @param {Map<string,Device>} [checked] Bulk targets, independent of the current visit.
  * @return {HTMLElement} Stable list item.
  */
-function row(d, view, { review, selecting }) {
+function row(d, view, { review, selecting }, checked) {
 	const { now } = view;
 	let item = rows.get(d.id);
 	if (!item) {
@@ -201,13 +203,13 @@ function row(d, view, { review, selecting }) {
 	updateUnit(item, d, view, review ? "review" : "devices");
 	const link = child(item, ".name", HTMLAnchorElement);
 	const pick = child(item, ".pick");
-	pick.hidden = !selecting;
-	child(item, ".actions").hidden = selecting;
-	if (selecting) {
+	pick.hidden = !selecting && !checked;
+	child(item, ".actions").hidden = !pick.hidden;
+	if (!pick.hidden) {
 		link.removeAttribute("href");
 		const box = child(pick, "input", HTMLInputElement);
 		box.value = d.id;
-		box.checked = view.found.has(d.id);
+		box.checked = (checked ?? view.found).has(d.id);
 		box.setAttribute("aria-label", name(d) + " · " + d.mac);
 	} else {
 		link.href = deviceHash(d);
@@ -237,27 +239,31 @@ function showList(view, mode, count) {
 	const clear = el("clear-visit");
 	clear.hidden = !review || (!found.size && !view.cleared);
 	text(clear, view.cleared ? "Undo" : "Clear visit");
-	list.classList.toggle("selecting", selecting);
 	text(child(finder, "h1"), selecting ? "Edit visit" : review ? "Review visit" : "Devices");
-	text(
-		child(finder, ".heading p"),
-		selecting
-			? "Check devices to add them. Uncheck to remove them."
-			: review
-				? "Devices you added in this browser tab."
-				: "Press the device button to move it to the top of the list.",
-	);
 	el("help").hidden = review || selecting;
 	el("filters", HTMLFormElement).hidden = review;
 
 	const query = el("search", HTMLInputElement).value;
 	const filter = el("filter", HTMLSelectElement).value;
 	child(finder, '[type="reset"]').hidden = !query && filter === "all";
-	const devices = model.devices.filter((d) =>
+	const filtered = model.devices.filter((d) =>
 		review ? found.has(d.id) : matchesFilter(d, query, filter),
 	);
+	const bulk = updateBulk(view, review || selecting ? undefined : filtered);
+	const devices = bulk?.devices ?? filtered;
+	list.classList.toggle("selecting", selecting || !!bulk);
+	text(
+		child(finder, ".heading p"),
+		bulk
+			? "Select devices for this action. Filtering clears hidden selections."
+			: selecting
+				? "Check devices to add them. Uncheck to remove them."
+				: review
+					? "Devices you added in this browser tab."
+					: "Press the device button to move it to the top of the list.",
+	);
 	const summary = listCount(devices, review);
-	text(el("count"), summary.text);
+	text(el("count"), bulk ? devices.length + " eligible" : summary.text);
 	el("count").classList.toggle("online", summary.online > 0);
 	/** @param {Device} d Listed device. */
 	const rank = (d) => (pressed(d, now) ? d.pressedAt : d.sharedIp && d.online ? 1 : 0);
@@ -271,7 +277,7 @@ function showList(view, mode, count) {
 		}
 	}
 	devices.forEach((d, index) => {
-		const item = row(d, view, mode);
+		const item = row(d, view, mode, bulk?.checked);
 		if (list.children[index] === item) return;
 		const focused = document.activeElement;
 		list.insertBefore(item, list.children[index] ?? null);
@@ -284,7 +290,9 @@ function showList(view, mode, count) {
 			? ""
 			: review && view.cleared
 				? "Visit cleared."
-				: emptyMessage(review, model.devices.length),
+				: bulk
+					? "No eligible devices. Check your filters or choose another action."
+					: emptyMessage(review, model.devices.length),
 	);
 }
 
@@ -358,8 +366,10 @@ export function render(view) {
 			link.setAttribute("aria-current", "page");
 		else link.removeAttribute("aria-current");
 	}
-	if (selected) showDetail(selected, view);
-	else showList(view, mode, count);
+	if (selected) {
+		updateBulk(view);
+		showDetail(selected, view);
+	} else showList(view, mode, count);
 	checkAccessMenu();
 }
 

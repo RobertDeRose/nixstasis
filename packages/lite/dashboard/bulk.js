@@ -1,0 +1,206 @@
+/** @fileoverview Transient Devices selection, independent of saved visit membership. */
+import { groupActions, sameTarget } from "./batch.js";
+import { el, text } from "./dom.js";
+import { name } from "./state.js";
+
+/** @import {RunBatch} from "../dashboard.js" */
+/** @import {View} from "./state.js" */
+/** @import {Device} from "../src/operator.ts" */
+/** @import {Group} from "./batch.js" */
+
+const menu = el("bulk-action", HTMLSelectElement);
+const bar = el("bulk-bar");
+const all = el("bulk-all", HTMLButtonElement);
+const review = el("bulk-review", HTMLButtonElement);
+const dialog = el("bulk-dialog", HTMLDialogElement);
+const confirm = el("bulk-run", HTMLButtonElement);
+const result = el("bulk-result");
+/** @type {Map<string, Device>} */
+const checked = new Map();
+/** @type {Group|undefined} */
+let active;
+let owner = "";
+let sending = false;
+let showResult = false;
+
+/** Clear transient targets on cancel, navigation or loss of a fresh view. */
+function reset() {
+	if (dialog.open) dialog.close();
+	checked.clear();
+	active = undefined;
+	menu.value = "";
+	bar.hidden = true;
+}
+
+/**
+ * Avoid rebuilding the native picker during polls unless choices or counts change.
+ * @param {Map<string,Group>} groups Registrations shared by the current rows.
+ */
+function options(groups) {
+	const sorted = [...groups].sort(
+		([, a], [, b]) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id),
+	);
+	const labels = new Set();
+	const duplicates = new Set();
+	for (const [, { label }] of sorted) {
+		if (labels.has(label)) duplicates.add(label);
+		labels.add(label);
+	}
+	const choices = sorted.map(([key, { id, label, devices }]) => {
+		const title = duplicates.has(label) ? label + " (" + id + ")" : label;
+		return { key, title: title + " · " + devices.length };
+	});
+	const signature = JSON.stringify(choices);
+	if (menu.dataset.choices === signature) return;
+	menu.dataset.choices = signature;
+	const value = menu.value;
+	menu.replaceChildren(new Option("Bulk actions", ""));
+	for (const { key, title } of choices) menu.add(new Option(title, key));
+	menu.value = groups.has(value) ? value : "";
+}
+
+/**
+ * Restrict selection to visible devices. A changed target invalidates an open
+ * confirmation, even if another device with the same name just appeared.
+ * @param {View|null} view Current operator snapshot.
+ * @param {Device[]} [devices] Filtered list, omitted outside Devices.
+ * @return {{devices:Device[], checked:Map<string,Device>}|undefined} Checkbox mode and eligible rows.
+ */
+export function updateBulk(view, devices) {
+	if (view && view.visitKey !== owner) {
+		reset();
+		showResult = false;
+		owner = view.visitKey;
+	}
+	result.hidden = !devices || !showResult;
+	if (!view?.fresh || !devices) {
+		reset();
+		menu.hidden = true;
+		return;
+	}
+	const groups = groupActions(devices, view.pending);
+	// Keep the selection controls usable even when a filter leaves zero matches.
+	if (active && menu.value && !groups.has(menu.value)) {
+		groups.set(menu.value, { ...active, devices: [] });
+	}
+	active = groups.get(menu.value);
+	options(groups);
+	menu.hidden = !groups.size;
+	menu.disabled = sending;
+	bar.hidden = !active;
+	if (!active) return;
+	const available = new Map(active.devices.map((d) => [d.id, d]));
+	for (const [id, original] of checked) {
+		if (!sameTarget(original, available.get(id))) {
+			checked.delete(id);
+			if (dialog.open) {
+				confirm.disabled = true;
+				el("bulk-warning").hidden = false;
+			}
+		}
+	}
+	text(el("bulk-label"), active.label);
+	all.disabled = !available.size;
+	text(all, checked.size && checked.size === available.size ? "Deselect all" : "Select all");
+	text(review, "Review (" + checked.size + ")");
+	review.disabled = !checked.size;
+	return { devices: active.devices, checked };
+}
+
+/**
+ * @param {Device} device Target selected by the operator.
+ * @param {string} [reason] Per-device error detail.
+ * @return {HTMLLIElement} Plain text, including the MAC for duplicate names.
+ */
+function deviceLine(device, reason) {
+	const item = document.createElement("li");
+	text(item, name(device) + " · " + device.mac + (reason ? " — " + reason : ""));
+	return item;
+}
+
+/**
+ * @param {Device} device Row from the current snapshot.
+ * @param {boolean} include Requested checkbox state.
+ */
+export function pickTarget(device, include) {
+	if (!active?.devices.includes(device) || dialog.open) return;
+	if (include) checked.set(device.id, device);
+	else checked.delete(device.id);
+}
+
+/**
+ * @param {() => void} redraw Revalidate rows against the current snapshot.
+ * @param {RunBatch} run Submit a confirmed set and reconcile it once.
+ */
+export function bindBulk(redraw, run) {
+	menu.onchange = () => {
+		if (dialog.open) dialog.close();
+		checked.clear();
+		showResult = false;
+		redraw();
+	};
+	el("bulk-cancel").onclick = () => {
+		reset();
+		redraw();
+		menu.focus();
+	};
+	all.onclick = () => {
+		if (!active) return;
+		if (checked.size === active.devices.length) checked.clear();
+		else for (const d of active.devices) checked.set(d.id, d);
+		redraw();
+	};
+	review.onclick = () => {
+		redraw();
+		if (!active || !checked.size || sending || document.hidden) return;
+		const count = checked.size + (checked.size === 1 ? " device" : " devices");
+		text(el("bulk-title"), "Run " + active.label + " on " + count + "?");
+		text(el("bulk-id"), active.id);
+		el("bulk-targets").replaceChildren(...Array.from(checked.values(), (d) => deviceLine(d)));
+		confirm.disabled = false;
+		el("bulk-warning").hidden = true;
+		dialog.showModal();
+	};
+	el("bulk-back").onclick = () => dialog.close();
+	el("bulk-dismiss").onclick = () => {
+		showResult = false;
+		result.hidden = true;
+	};
+	confirm.onclick = async () => {
+		redraw();
+		if (!dialog.open || confirm.disabled || !active || !checked.size || sending || document.hidden)
+			return;
+		const { id, label } = active;
+		const targets = [...checked.values()];
+		const key = owner;
+		reset();
+		sending = true;
+		showResult = true;
+		text(el("bulk-summary"), "Sending " + label + " to " + targets.length + "…");
+		const errors = el("bulk-errors");
+		errors.replaceChildren();
+		el("bulk-dismiss").hidden = true;
+		try {
+			const request = run(targets, id);
+			result.scrollIntoView({ block: "nearest" });
+			const failures = await request;
+			if (key !== owner) return;
+			const queued = targets.length - failures.length;
+			text(
+				el("bulk-summary"),
+				label +
+					" · Queued on " +
+					queued +
+					" of " +
+					targets.length +
+					(targets.length === 1 ? " device." : " devices.") +
+					(failures.length ? " Check the devices below before retrying." : ""),
+			);
+			errors.replaceChildren(...failures.map(({ device, reason }) => deviceLine(device, reason)));
+		} finally {
+			sending = false;
+			el("bulk-dismiss").hidden = false;
+			redraw();
+		}
+	};
+}

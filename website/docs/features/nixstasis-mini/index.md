@@ -14,6 +14,9 @@ The original plan is in the [design record](design.md).
   including immediately after a quick action, or select several devices at once.
 - A device can advertise one [local Stary action](../../operations/lite.md#register-local-actions) as
   a quick button such as **Flash LEDs**. Other actions appear in the **Actions** dropdown.
+- Technicians can [run a shared action on multiple devices](../../operations/lite.md#run-an-action-on-multiple-devices)
+  from **Bulk actions**. They review the selected devices before queuing requests and can see which
+  requests were acknowledged.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after
   the device connects and the Access sign-in page is available. SSH also requires a pinned host key
   and confirmation of a temporary public key. The poller generates the key pair for xterm.js.

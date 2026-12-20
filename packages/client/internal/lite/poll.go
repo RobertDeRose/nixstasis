@@ -124,6 +124,9 @@ func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeat
 func (s *session) delay(idle time.Duration) time.Duration {
 	delay := min(max(idle, time.Second), maxIdleInterval)
 	// Allow multiple polls within the 90-second action pickup window.
+	if s.actions.job != nil {
+		delay = min(delay, 5*time.Second)
+	}
 	if s.actions.catalog != nil {
 		delay = min(delay, maxActionInterval)
 	}
@@ -153,7 +156,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		s.fail("SSH host key changed or unavailable")
 	}
 	report := transport.LiteReport{
-		Actions: s.actions.catalog, Result: s.actions.result, Icons: s.icons,
+		Actions: s.actions.catalog, Result: s.actions.result, Progress: s.actions.observe(), Icons: s.icons,
 		Status: s.status(ctx), LeaseID: s.active.leaseID, Label: s.cfg.Label, Host: s.cfg.Host,
 		SSHHostKey:       s.access.hostKey,
 		TerminalKey:      s.browser.offer(s.access.hostKey),

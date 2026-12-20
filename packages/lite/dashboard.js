@@ -5,7 +5,7 @@ import { bindTheme } from "./dashboard/theme.js";
 import { fetchDevices, fetchProfile, postAction } from "./dashboard/api.js";
 import { bindActions, updateActions } from "./dashboard/actions.js";
 import { dispatch } from "./dashboard/batch.js";
-import { bindBulk, updateBulk } from "./dashboard/bulk.js";
+import { bindBulk, updateBulk, trackRun } from "./dashboard/bulk.js";
 import { bindControls } from "./dashboard/controls.js";
 import { bindDialog, closeDialog, revalidateDecision } from "./dashboard/dialog.js";
 import { bindRename, updateRename } from "./dashboard/rename.js";
@@ -152,7 +152,15 @@ async function runBatch(targets, action) {
 	message("error");
 	redraw();
 	try {
-		return await dispatch(targets, action, () => (visit === owner ? getView() : null), postAction);
+		return await dispatch(
+			targets,
+			action,
+			() => (visit === owner ? getView() : null),
+			postAction,
+			(d, id) => {
+				if (visit === owner) trackRun(d, id);
+			},
+		);
 	} finally {
 		for (const key of keys) completed.add(key);
 		await refresh();

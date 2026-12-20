@@ -588,6 +588,7 @@ describe("device panel handlers", () => {
 			"HTMLFormElement",
 			"HTMLSelectElement",
 			"HTMLDialogElement",
+			"HTMLDetailsElement",
 			"Option",
 		])
 			vi.stubGlobal(type, Control);

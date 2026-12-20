@@ -9,7 +9,7 @@ import {
 	type Operator,
 	limit,
 } from "./common.ts";
-import { actionGrant, actionView, catalogJSON, type ActionRow } from "./actions.ts";
+import { actionGrant, actionView, catalogJSON, runColumns, type ActionRow } from "./actions.ts";
 import { credential, credentialHash } from "./auth.ts";
 import { reportWithIcon } from "./icons.ts";
 import { networkHint } from "./identify.ts";
@@ -144,7 +144,7 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 	const grant = await grantFor(env, id, device.scope, ctx, used);
 
 	const selected = catalog
-		? await actionGrant(env, id, device.scope, catalog, data.action_result)
+		? await actionGrant(env, id, device.scope, catalog, data.action_result, data.action_progress)
 		: undefined;
 	return json({ commands: [], ...grant, action: selected });
 }
@@ -258,7 +258,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 
 	const { results } =
 		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
-    d.action_catalog,i.digest AS icon_digest,i.dark_digest,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
+    d.action_catalog,i.digest AS icon_digest,i.dark_digest,${runColumns},
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
     l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,
     json_extract(l.resources,'$.access_path') AS access_path

@@ -305,8 +305,39 @@ unknown, inspect the device before requesting another run. A lost response can f
 
 For a long operation, use a fixed helper that starts a specific background service and returns
 within the five-second script deadline. Restrict the helper's arguments and privileges to that
-operation. Check the service journal on the device for the final outcome. Lite reports only
-whether the script successfully submitted the job.
+operation. Without a status file, Lite can confirm only that the script submitted the job.
+
+### Report a background job
+
+To track a service through completion, add an `async` block to its registration. The service must
+also publish status. Create a private, persistent directory writable by the poller and use a
+different file for each action. Keep the launcher and service definition read-only to the poller.
+
+```yaml
+lite:
+  actions:
+    - id: apt-upgrade
+      label: Start APT upgrade
+      script: /usr/local/share/nixstasis/actions/apt-upgrade.stary
+      async:
+        status: /var/lib/nixstasis/actions/apt-upgrade.json
+        timeout: 1h
+```
+
+1. At service start, read `apt-upgrade.json.request` and bind its `id` to this invocation. The
+   poller writes that file before calling the script. Never take a command or arguments from it.
+2. Atomically replace `apt-upgrade.json` with a [status record](../reference/lite.md#device-api)
+   for that ID at each stage. Use a public summary such as `Installing packages`. Keep logs local.
+3. For a systemd oneshot service, use `ExecStopPost` to publish the final outcome. Require both a
+   successful `SERVICE_RESULT` and completion of all upgrade steps. Include the exit code when
+   available. Run the reporting helper as the poller user before accessing the status directory.
+4. Open **Action history** in the device view for the ten most recent requests, who requested
+   them and the time from dispatch to the result. **Completed** confirms the tracked job succeeded.
+   For **Failed**, check the message and service journal. If the result is unknown, verify the
+   service before retrying. The reporting timeout does not stop the service.
+
+The poller resumes tracking on restart without launching the service again. Test both a successful
+and a failing service on a disposable job before enabling a maintenance action.
 
 ### Run an action on multiple devices
 
@@ -320,7 +351,8 @@ whether the script successfully submitted the job.
    becomes unavailable, go back and review the selection again. Choose **Run action** to confirm.
 4. Check the queue summary for individual errors. Each device picks up its request independently
    on a check-in, so start times can differ. A queued request does not guarantee completion.
-   Inspect any device with an uncertain result before retrying.
+   The summary follows each request while the page stays open. **Accepted** counts untracked
+   menu submissions separately from completed jobs. Inspect uncertain results before retrying.
 
 Use the same action ID and label only for tasks with the same meaning. Each device runs its own
 local script. Lite cannot compare the contents of those scripts.

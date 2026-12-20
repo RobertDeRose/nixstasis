@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/actionjob"
 )
 
 const (
@@ -58,9 +60,10 @@ type PollConfig struct {
 
 // LiteAction registers a named local Stary action on the Lite dashboard.
 type LiteAction struct {
-	Type  string `mapstructure:"type"`  // Optional "quick" button or "menu" entry (default).
-	ID    string `mapstructure:"id"`    // Stable lowercase slug, up to 32 characters.
-	Label string `mapstructure:"label"` // Short human-readable menu entry.
+	Async *actionjob.Config `mapstructure:"async"` // Optional durable background status.
+	Type  string            `mapstructure:"type"`  // Optional "quick" button or "menu" entry (default).
+	ID    string            `mapstructure:"id"`    // Stable lowercase slug, up to 32 characters.
+	Label string            `mapstructure:"label"` // Short human-readable menu entry.
 	// Script must be an absolute .stary path. Keep actions outside periodic
 	// discovery directories to avoid scheduling them in Full mode.
 	Script string `mapstructure:"script"`

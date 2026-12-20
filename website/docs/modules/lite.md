@@ -27,6 +27,9 @@ The Worker decides who can connect. The agent controls which local service the t
   device and revision. The client's `internal/lite/actions.go` runs the selected file through the
   [shared Stary runtime](client-starlark-runtime.md) independently of the connector. One optional `quick` action appears
   as a button. The other registrations appear in the device's `Actions` menu.
+- `internal/actionjob` persists a pending request and validates local status records. The Lite
+  poller delivers progress on heartbeats. `migrations/0009_action_feedback.sql` archives replaced
+  requests. `dashboard/history.js` loads scoped history and `dashboard/outcome.js` formats results.
 - `dashboard/bulk.js` keeps the [bulk selection](../operations/lite.md#run-an-action-on-multiple-devices)
   separate from visit storage. `dashboard/batch.js` groups visible devices by action ID and label.
   It sends up to eight concurrent operator requests, each with the reviewed device's own revision.

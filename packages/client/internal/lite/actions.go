@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"regexp"
 	"time"
 
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/actionjob"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
@@ -21,10 +23,13 @@ var (
 // actionRunner belongs to the poll loop. Its worker receives only immutable
 // local code and reports a boolean so output and diagnostics stay on the device.
 type actionRunner struct {
-	catalog *transport.ActionCatalog
-	run     map[string]func(context.Context) bool
-	done    <-chan transport.ActionResult
-	result  *transport.ActionResult
+	catalog  *transport.ActionCatalog
+	run      map[string]func(context.Context) bool
+	done     <-chan transport.ActionResult
+	result   *transport.ActionResult
+	async    map[string]actionjob.Config
+	job      *actionjob.Job
+	progress *actionjob.Report
 }
 
 // validAction checks the public fields and the local script path before opening the file.
@@ -43,6 +48,8 @@ func loadActions(entries []config.LiteAction, runtime script.RuntimeConfig) (act
 	if len(entries) > 12 {
 		return jobs, fmt.Errorf("lite.actions allows at most 12 actions")
 	}
+	jobs.async = make(map[string]actionjob.Config)
+	paths := map[string]bool{}
 	jobs.run = make(map[string]func(context.Context) bool)
 	jobs.catalog = &transport.ActionCatalog{Revision: rand.Text()}
 	labels := map[string]bool{}
@@ -76,7 +83,11 @@ func loadActions(entries []config.LiteAction, runtime script.RuntimeConfig) (act
 			closeErr := rt.Close()
 			return err == nil && closeErr == nil && script.ValidateOutput(schema, out) == nil
 		}
-		jobs.catalog.Items = append(jobs.catalog.Items, transport.ActionChoice{ID: entry.ID, Label: entry.Label, Type: entry.Type})
+		choice := transport.ActionChoice{ID: entry.ID, Label: entry.Label, Type: entry.Type}
+		if err := jobs.registerJob(entry, &choice, paths); err != nil {
+			return actionRunner{}, err
+		}
+		jobs.catalog.Items = append(jobs.catalog.Items, choice)
 		labels[entry.Label] = true
 	}
 	return jobs, nil
@@ -85,7 +96,9 @@ func loadActions(entries []config.LiteAction, runtime script.RuntimeConfig) (act
 // receive retires the acknowledged result and consumes a single-use selection.
 // The poller stays responsive to access revocation during a run.
 func (a *actionRunner) receive(ctx context.Context, req *transport.ActionRequest) {
-	a.result = nil
+	if !a.acknowledge() {
+		return
+	}
 	if req == nil || a.catalog == nil || a.done != nil || req.Revision != a.catalog.Revision ||
 		!validUUID(req.ID) || ctx.Err() != nil {
 		return
@@ -94,6 +107,16 @@ func (a *actionRunner) receive(ctx context.Context, req *transport.ActionRequest
 	left := time.Until(time.UnixMilli(req.ExpiresAtMS))
 	if run == nil || left <= 0 || left > 90*time.Second {
 		return
+	}
+	if cfg, ok := a.async[req.Action]; ok {
+		job, err := cfg.Begin(req.ID, time.Now())
+		if err != nil {
+			slog.Warn("Cannot persist action request", "error", err)
+			a.progress = &actionjob.Report{ID: req.ID, State: "failed", Message: "Cannot record request"}
+			a.catalog = &transport.ActionCatalog{Revision: rand.Text(), Items: a.catalog.Items}
+			return
+		}
+		a.job = job
 	}
 	done := make(chan transport.ActionResult, 1)
 	a.done = done
@@ -107,6 +130,55 @@ func (a *actionRunner) receive(ctx context.Context, req *transport.ActionRequest
 // finish rotates the revision before the next heartbeat, including on failure.
 func (a *actionRunner) finish(result transport.ActionResult) {
 	a.done = nil
-	a.result = &result
+	if a.job == nil {
+		a.result = &result
+	} else if !result.Success {
+		a.progress = &actionjob.Report{ID: result.ID, State: "failed", Message: "Could not start job"}
+	}
 	a.catalog = &transport.ActionCatalog{Revision: rand.Text(), Items: a.catalog.Items}
+}
+
+// observe publishes only the configured job and retains the final report until acknowledged.
+func (a *actionRunner) observe() *actionjob.Report {
+	if a.job != nil && a.done == nil && (a.progress == nil || a.progress.State == "running") {
+		report := a.job.Observe(time.Now())
+		a.progress = &report
+	}
+	return a.progress
+}
+
+// registerJob resumes an outstanding request before advertising a fresh catalog.
+func (a *actionRunner) registerJob(entry config.LiteAction, choice *transport.ActionChoice, paths map[string]bool) error {
+	if cfg := entry.Async; cfg != nil {
+		if cfg.Validate() != nil || paths[cfg.Status] {
+			return fmt.Errorf("invalid or duplicate async status for %s", entry.ID)
+		}
+		paths[cfg.Status] = true
+		a.async[entry.ID] = *cfg
+		choice.Timeout = int(cfg.Timeout / time.Second)
+		job, err := cfg.Resume()
+		if err != nil || (job != nil && a.job != nil) {
+			return fmt.Errorf("cannot recover async action %s", entry.ID)
+		}
+		if job != nil {
+			a.job = job
+		}
+	}
+	return nil
+}
+
+// acknowledge keeps the device slot locked until delivery of a terminal result.
+func (a *actionRunner) acknowledge() bool {
+	a.result = nil
+	if a.progress != nil && a.progress.State != "running" {
+		if a.job != nil {
+			if err := a.job.Acknowledge(); err != nil {
+				slog.Warn("Cannot release action request", "error", err)
+				return false
+			}
+		}
+		a.job = nil
+		a.progress = nil
+	}
+	return a.job == nil
 }

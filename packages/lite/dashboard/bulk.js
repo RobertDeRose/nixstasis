@@ -1,4 +1,5 @@
 /** @fileoverview Transient Devices selection, independent of saved visit membership. */
+import { describeRun } from "./outcome.js";
 import { groupActions, sameTarget } from "./batch.js";
 import { el, text } from "./dom.js";
 import { name } from "./state.js";
@@ -22,6 +23,8 @@ let active;
 let owner = "";
 let sending = false;
 let showResult = false;
+/** @type {Map<string,string>} Device ID to the precise run acknowledged for this group. */
+const tracked = new Map();
 
 /** Clear transient targets on cancel, navigation or loss of a fresh view. */
 function reset() {
@@ -71,8 +74,10 @@ export function updateBulk(view, devices) {
 		reset();
 		showResult = false;
 		owner = view.visitKey;
+		tracked.clear();
 	}
 	result.hidden = !devices || !showResult;
+	if (view && !result.hidden) renderProgress(view);
 	if (!view?.fresh || !devices) {
 		reset();
 		menu.hidden = true;
@@ -174,7 +179,9 @@ export function bindBulk(redraw, run) {
 		const targets = [...checked.values()];
 		const key = owner;
 		reset();
+		tracked.clear();
 		sending = true;
+		el("bulk-progress").hidden = true;
 		showResult = true;
 		text(el("bulk-summary"), "Sending " + label + " to " + targets.length + "…");
 		const errors = el("bulk-errors");
@@ -203,4 +210,63 @@ export function bindBulk(redraw, run) {
 			redraw();
 		}
 	};
+}
+
+/** @param {Device} device Reviewed target.
+ * @param {string} id Worker-issued request ID.
+ */
+export function trackRun(device, id) {
+	tracked.set(device.id, id);
+}
+
+/** @param {View} view Current scoped snapshot, independent of search filters. */
+function renderProgress(view) {
+	el("bulk-progress").hidden = !tracked.size || sending;
+	if (!tracked.size || sending) return;
+	let done = 0,
+		failed = 0,
+		accepted = 0,
+		unknown = 0;
+	const rows = [];
+	for (const [id, request] of tracked) {
+		const device = view.model.devices.find((d) => d.id === id);
+		const run = device?.run?.id === request ? device.run : null;
+		const row = document.createElement("li");
+		row.dataset.outcome = run?.state ?? "unconfirmed";
+		const menu =
+			device?.actions?.items.some((item) => item.label === run?.label && item.type === "menu") ??
+			true;
+		if (!run || ["unconfirmed", "expired", "cancelled"].includes(run.state)) unknown++;
+		else if (run.state === "failed") failed++;
+		else if (run.state === "succeeded") {
+			if (run.tracked || (run.type ? run.type === "quick" : !menu)) done++;
+			else accepted++;
+		}
+		text(
+			row,
+			(device ? name(device) + " · " + device.mac : "Device unavailable") +
+				" — " +
+				(run ? describeRun(run, menu) : "Check action history"),
+		);
+		rows.push(row);
+	}
+	const waiting = tracked.size - done - failed - accepted - unknown;
+	text(
+		el("bulk-totals"),
+		[
+			done + " completed",
+			failed + " failed",
+			waiting + " pending",
+			accepted ? accepted + " accepted" : "",
+			unknown ? unknown + " unconfirmed" : "",
+		]
+			.filter(Boolean)
+			.join(" · "),
+	);
+	const list = el("bulk-jobs");
+	const signature = JSON.stringify(rows.map((row) => row.textContent));
+	if (list.dataset.content !== signature) {
+		list.dataset.content = signature;
+		list.replaceChildren(...rows);
+	}
 }

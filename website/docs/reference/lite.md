@@ -90,6 +90,8 @@ also apply to explicitly configured intervals.
   matter and invalid schemas prevent the configured poller from starting.
 - `type` defaults to `menu`. At most one action per device may use `quick`. Both use the same
   permissions, execution policy and request lifecycle.
+- Optional `async.status` is a unique, absolute, normalized path ending in `.json`. Set
+  `async.timeout` to a whole number of seconds from `90s` through `24h` using duration syntax.
 
 ## Device API
 
@@ -136,9 +138,23 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
   `icon_png` clears both.
 
 With `actions-v1`, `actions` carries a `revision` (26 uppercase base32 characters) and `items`, each
-containing only `id`, `label` and `type` (`quick` or `menu`). The revision changes on startup and after each execution. A missing
-or malformed catalog withdraws the choices. A matching `action_result` contains a request UUID in `id`
-and a boolean `success`. No output or diagnostics are returned.
+containing `id`, `label`, `type` (`quick` or `menu`) and, for background jobs, `timeout` in seconds.
+The revision changes on startup and after each script execution. A missing or malformed catalog
+withdraws the choices. Ordinary scripts return `action_result` with the request UUID in `id` and a
+boolean `success`. Background jobs return `action_progress` using the following local contract.
+
+The poller writes `<status>.request` with `id` and `deadline` (Unix milliseconds). The job writes
+a regular JSON file of at most 1,024 bytes at the configured status path. For example,
+
+```json
+{"id":"e40bb4e0-e3e3-4efb-bf35-d12401e8c601","state":"failed","message":"Package upgrade failed","exit_code":100}
+```
+
+Use the matching request ID and `running`, `succeeded` or `failed` in `state`. Optional `message`
+allows up to 96 ASCII letters, digits, spaces and punctuation from `.,:()/_+-`. Optional
+`exit_code` accepts 0–255 on failure or 0 on success. Do not include process output. A missing,
+invalid or stale record cannot confirm success. The poller reports `unconfirmed` at the deadline
+if no valid final result is available. It keeps the request until a successful heartbeat.
 
 HTTP 200 returns `commands: []`. Lite rejects nonempty command lists. An optional `action` supplies
 a request UUID in `id`, the chosen ID in `action`, the device revision and `expires_at_ms`. The
@@ -202,8 +218,9 @@ following fields can be null.
   Revoking the device removes both images.
 - `displayName` holds the administrator's override or null. Heartbeats update the reported `label`
   independently. The dashboard searches both values.
-- `actions` contains the public registration or null. `run` contains the last action label and state
-  or null. The states are `queued`, `sent`, `succeeded`, `failed`, `cancelled`, `expired` and `unconfirmed`.
+- `actions` contains the public registration or null. `run` contains the last request's `id`, `label`
+  and `state` or is null. The states are `queued`, `sent`, `running`, `succeeded`, `failed`, `cancelled`,
+  `expired` and `unconfirmed`. Optional fields include `type`, `tracked`, `busy`, `message` and `exitCode`.
 - `ssh` contains `fingerprint`, `pinned` and `changed` when a host key is available to an administrator or SSH operator.
   The optional `terminal: true` indicates support for browser SSH.
 - `session` contains `id`, `kind`, `expires`, `state`, `url` and `sshConnection`. Only the owner and scoped
@@ -240,10 +257,16 @@ For `rename`, send the previous `displayName` in `previous`, using an empty stri
 single line of up to 64 characters in `name` or an empty string to restore the reported name. HTTP 409
 means the previous value, scope or enrollment state no longer matches. Refresh before editing again.
 
-A `run` request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
+`GET /api/operator/devices/{id}/history` returns up to ten scoped requests for an approved device,
+newest first. Each run includes `actor` (operator email), `queued`, `started` and `finished` in Unix
+milliseconds. Dispatch and result times are null until known.
+
+A `run` request returns `data.runId` and waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
 A changed catalog, device revocation or lost scope cancels pending work. The Worker marks a selection
-sent before returning it once, with a 30-second execution deadline. If no result arrives within 90
-seconds of dispatch the outcome is unconfirmed. A new operator request is required to try again.
+sent before returning it once, with a 30-second delivery deadline. After 90 seconds without a
+report the outcome is unconfirmed. A tracked job retains the device slot until its final report
+or its advertised timeout plus 90 seconds from dispatch, whichever comes first. A new operator
+request is required to try again.
 See [Register local actions](../operations/lite.md#register-local-actions) for a working example.
 
 ### Native SSH
@@ -330,6 +353,6 @@ custom action, or null for enrollment, renaming and pinning.
 - Enrollment and pinning record `approved`, `rejected` (including revocation) and `ssh-host-pinned`.
 - Setting or clearing a display name records `renamed`.
 - Custom actions record `action:<id>`, then `action-sent` or `action-cancelled` on a delivery decision
-  and `action-succeeded` or `action-failed` for an accepted result.
+  and `action-succeeded`, `action-failed` or `action-unconfirmed` for an accepted final report.
 - Access records `requested`, `ssh-requested` or `terminal-requested`, `provisioned`, `failed`, `stopped`, `withdrawn` and `closed`.
   `stopped` records an operator's request. `closed` records completed cleanup.

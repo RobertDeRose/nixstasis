@@ -17,6 +17,8 @@ The original plan is in the [design record](design.md).
 - Technicians can [run a shared action on multiple devices](../../operations/lite.md#run-an-action-on-multiple-devices)
   from **Bulk actions**. They review the selected devices before queuing requests and can see which
   requests were acknowledged.
+- [Background jobs](../../operations/lite.md#report-a-background-job) can report progress and final
+  results. The device view shows recent requests, operators and elapsed time.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after
   the device connects and the Access sign-in page is available. SSH also requires a pinned host key
   and confirmation of a temporary public key. The poller generates the key pair for xterm.js.

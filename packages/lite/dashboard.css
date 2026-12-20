@@ -1206,3 +1206,45 @@ dialog input {
 		transform: rotate(1turn);
 	}
 }
+
+#action-history,
+#bulk-progress {
+	margin-top: 0.75rem;
+	overflow-wrap: anywhere;
+}
+#action-history summary,
+#bulk-progress summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+#history-list,
+#bulk-jobs {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+#history-list li,
+#bulk-jobs li {
+	display: block;
+	background: transparent;
+	padding: 0.65rem 0;
+	border-top: var(--line);
+}
+#history-list small {
+	color: var(--muted);
+	display: block;
+	margin-top: 0.25rem;
+}
+
+[data-outcome="failed"] {
+	color: var(--color-error);
+}
+[data-outcome="succeeded"] {
+	color: var(--color-success);
+}
+[data-outcome="running"] {
+	color: var(--color-primary);
+}
+[data-outcome="unconfirmed"] {
+	color: var(--color-warning);
+}

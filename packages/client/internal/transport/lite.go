@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/actionjob"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
@@ -80,6 +81,7 @@ type LiteIcons struct {
 type LiteReport struct {
 	Icons            LiteIcons
 	Actions          *ActionCatalog
+	Progress         *actionjob.Report
 	Result           *ActionResult
 	Status           telemetry.ConnectionStatus
 	InUse            bool // Traffic through this lease, distinct from connector readiness.
@@ -92,9 +94,10 @@ type LiteReport struct {
 
 // ActionChoice is public metadata. Paths and script content stay on the device.
 type ActionChoice struct {
-	Type  string `json:"type"`
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	Timeout int    `json:"timeout,omitzero"` // Background observation window in seconds.
+	Type    string `json:"type"`
+	ID      string `json:"id"`
+	Label   string `json:"label"`
 }
 
 // ActionCatalog binds menu choices to a single-use revision of the local registry.
@@ -143,9 +146,10 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 		return LiteResponse{}, errors.New("invalid Lite device credentials")
 	}
 	body := struct {
-		Actions      *ActionCatalog `json:"actions,omitempty"`
-		Result       *ActionResult  `json:"action_result,omitempty"`
-		Capabilities []string       `json:"capabilities"`
+		Actions      *ActionCatalog    `json:"actions,omitempty"`
+		Result       *ActionResult     `json:"action_result,omitempty"`
+		Progress     *actionjob.Report `json:"action_progress,omitempty"`
+		Capabilities []string          `json:"capabilities"`
 		Status       struct {
 			Active bool   `json:"active"`
 			InUse  bool   `json:"in_use,omitzero"`
@@ -177,7 +181,7 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 	}
 	if report.Actions != nil {
 		body.Capabilities = append(body.Capabilities, "actions-v1")
-		body.Actions, body.Result = report.Actions, report.Result
+		body.Actions, body.Result, body.Progress = report.Actions, report.Result, report.Progress
 	}
 
 	var raw jsontext.Value

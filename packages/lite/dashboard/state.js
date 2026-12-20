@@ -82,7 +82,13 @@ export function lockKey(id, action) {
  */
 export function canRun(d) {
 	return (
-		!!d.actions && d.online && !d.pending && d.run?.state !== "queued" && d.run?.state !== "sent"
+		!!d.actions &&
+		d.online &&
+		!d.pending &&
+		!d.run?.busy &&
+		d.run?.state !== "running" &&
+		d.run?.state !== "queued" &&
+		d.run?.state !== "sent"
 	);
 }
 

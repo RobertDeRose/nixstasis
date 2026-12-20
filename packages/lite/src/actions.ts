@@ -2,7 +2,7 @@
 import { roleFor } from "./auth.ts";
 import { audit, check, type Operator } from "./common.ts";
 import { onlineWindow, uuid } from "./constants.ts";
-import { validCatalog, type ActionRun, type Catalog } from "./operator.ts";
+import { validCatalog, type HistoryEntry, type ActionRun, type Catalog } from "./operator.ts";
 
 const pickupWindow = 90_000;
 
@@ -26,15 +26,16 @@ export async function queueAction(
 	const id = crypto.randomUUID();
 	const now = Date.now();
 	const [queued] = await env.DB.batch([
-		env.DB.prepare(`INSERT INTO action_runs(device_id,id,scope,email,revision,action,label,state,expires)
- SELECT d.id,?1,d.scope,?2,?3,?4,json_extract(choice.value,'$.label'),'queued',?5
+		env.DB.prepare(`INSERT INTO action_runs(device_id,id,scope,email,revision,action,label,state,expires,queued_at,timeout,choice_type)
+ SELECT d.id,?1,d.scope,?2,?3,?4,json_extract(choice.value,'$.label'),'queued',?5,?9,json_extract(choice.value,'$.timeout'),json_extract(choice.value,'$.type')
  FROM devices d,json_each(d.action_catalog,'$.items') AS choice
  WHERE d.id=?6 AND d.status='approved' AND d.scope=?7 AND d.last_seen>=?8
  AND json_extract(d.action_catalog,'$.revision')=?3 AND json_extract(choice.value,'$.id')=?4
  ON CONFLICT(device_id) DO UPDATE SET id=excluded.id,scope=excluded.scope,email=excluded.email,
- revision=excluded.revision,action=excluded.action,label=excluded.label,state='queued',expires=excluded.expires
+ revision=excluded.revision,action=excluded.action,label=excluded.label,state='queued',expires=excluded.expires,
+ queued_at=excluded.queued_at,timeout=excluded.timeout,choice_type=excluded.choice_type,started=NULL,reported=NULL,message=NULL,exit_code=NULL
  WHERE (action_runs.state NOT IN ('queued','sent') OR action_runs.expires<=?9)
- AND (action_runs.state NOT IN ('succeeded','failed') OR action_runs.revision!=excluded.revision)`).bind(
+ AND (action_runs.state NOT IN ('succeeded','failed') OR action_runs.revision!=excluded.revision) RETURNING id`).bind(
 			id,
 			user.email,
 			revision,
@@ -48,10 +49,11 @@ export async function queueAction(
 		audit(env.DB, device, user.subject, "action:" + action, id),
 	]);
 	check(
-		queued.meta.changes === 1,
+		queued.results.length === 1,
 		409,
 		"Action unavailable or already requested. Refresh the device.",
 	);
+	return id;
 }
 
 /** @return A validated catalog, or null to withdraw all choices on a missing or malformed report. */
@@ -71,9 +73,11 @@ export async function actionGrant(
 	scope: string,
 	catalog: string,
 	result: unknown,
+	progress?: unknown,
 ) {
 	const db = env.DB;
 	const now = Date.now();
+	if (progress) await recordProgress(db, device, scope, progress, now);
 	if (
 		result &&
 		typeof result === "object" &&
@@ -87,9 +91,9 @@ export async function actionGrant(
 		await db.batch([
 			db
 				.prepare(
-					"UPDATE action_runs SET state=? WHERE device_id=? AND scope=? AND id=? AND state='sent' AND expires>?",
+					"UPDATE action_runs SET state=?,reported=? WHERE device_id=? AND scope=? AND id=? AND state='sent' AND timeout IS NULL AND expires>?",
 				)
-				.bind(state, device, scope, result.id, now),
+				.bind(state, now, device, scope, result.id, now),
 			audit(db, device, "system", "action-" + state, result.id),
 		]);
 	}
@@ -103,43 +107,152 @@ export async function actionGrant(
 	const allowed = roleFor(env, job.email)?.scope === scope;
 	const [claim] = await db.batch<{ id: string; action: string; revision: string }>([
 		db
-			.prepare(`UPDATE action_runs SET state=?1,expires=?2
+			.prepare(`UPDATE action_runs SET state=?1,started=?2,expires=?2+coalesce(timeout*1000+?8,?8)
     WHERE id=?3 AND device_id=?4 AND scope=?5 AND state='queued' AND expires>?6
     AND EXISTS (SELECT 1 FROM devices WHERE id=?4 AND scope=?5 AND status='approved'
      AND action_catalog=?7 AND json_extract(action_catalog,'$.revision')=action_runs.revision)
     RETURNING id,action,revision`)
-			.bind(
-				allowed ? "sent" : "cancelled",
-				now + pickupWindow,
-				job.id,
-				device,
-				scope,
-				now,
-				catalog,
-			),
+			.bind(allowed ? "sent" : "cancelled", now, job.id, device, scope, now, catalog, pickupWindow),
 		audit(db, device, "system", allowed ? "action-sent" : "action-cancelled", job.id),
 	]);
 	const sent = claim.results[0];
 	if (allowed && sent) return { ...sent, expires_at_ms: now + 30_000 };
 }
 
-/** Joined projection for the last request. */
+/**
+ * Accept only a matching asynchronous delivery. Duplicate final reports are
+ * harmless. Keep the original deadline even while the board is reporting.
+ */
+async function recordProgress(
+	db: D1Database,
+	device: string,
+	scope: string,
+	input: unknown,
+	now: number,
+) {
+	if (!input || typeof input !== "object") return;
+	const { id, state, message, exit_code: code } = input as Record<string, unknown>;
+	if (
+		typeof id !== "string" ||
+		!uuid.test(id) ||
+		(state !== "running" &&
+			state !== "failed" &&
+			state !== "succeeded" &&
+			state !== "unconfirmed") ||
+		(message !== undefined &&
+			(typeof message !== "string" || !/^[A-Za-z0-9 .,:()/_+-]{1,96}$/.test(message))) ||
+		(code !== undefined &&
+			(typeof code !== "number" ||
+				!Number.isInteger(code) ||
+				code < 0 ||
+				code > 255 ||
+				(state !== "failed" && !(state === "succeeded" && code === 0))))
+	)
+		return;
+	const running = state === "running";
+	const uncertain = state === "unconfirmed";
+	const write = db
+		.prepare(`UPDATE action_runs SET
+ state=?1, reported=?2, message=?3, exit_code=?4, expires=CASE WHEN ?5 THEN 0 ELSE expires END
+ WHERE device_id=?6 AND scope=?7 AND id=?8 AND state='sent' AND timeout IS NOT NULL AND expires>0
+ AND (?9=0 OR (expires>?2 AND (reported IS NULL OR reported<=?2)))`)
+		.bind(
+			running || uncertain ? "sent" : state,
+			now,
+			message ?? null,
+			code ?? null,
+			Number(uncertain),
+			device,
+			scope,
+			id,
+			Number(running),
+		);
+	if (running) await write.run();
+	else await db.batch([write, audit(db, device, "system", "action-" + state, id)]);
+}
+
+/** Columns common to the current device slot and archived requests. */
+export const runColumns = `r.id AS run_id,r.label AS run_label,r.state AS run_state,r.expires AS run_expires,
+ r.choice_type AS run_type,r.started AS run_started,r.timeout AS run_timeout,r.reported AS run_reported,r.message AS run_message,r.exit_code AS run_code`;
+
+/** Nullable when a device has never received an action. */
 export type ActionRow = {
 	action_catalog: string | null;
+	run_id: string | null;
 	run_label: string | null;
 	run_state: "queued" | "sent" | "failed" | "cancelled" | "succeeded" | null;
 	run_expires: number | null;
+	run_timeout: number | null;
+	run_started: number | null;
+	run_type: "quick" | "menu" | null;
+	run_reported: number | null;
+	run_message: string | null;
+	run_code: number | null;
 };
 
-/** @return Only public choices and the latest bounded outcome, including a lost delivery. */
+/** Stale feedback is unknown. A still-reserved job cannot be queued again. */
+function runView(row: Omit<ActionRow, "action_catalog">, now: number): ActionRun | null {
+	const { run_id: id, run_label: label, run_state: state, run_expires: expires } = row;
+	if (!id || !label || !state || expires === null) return null;
+	const run: ActionRun = { id, label, state };
+	if (row.run_type) run.type = row.run_type;
+	if (row.run_timeout) run.tracked = true;
+	if (state === "queued" && expires <= now) run.state = "expired";
+	if (state === "sent") {
+		if (expires <= now) run.state = "unconfirmed";
+		else if (row.run_timeout) {
+			run.busy = true;
+			if (now - (row.run_reported ?? row.run_started ?? now) > pickupWindow)
+				run.state = "unconfirmed";
+			else if (row.run_reported !== null) run.state = "running";
+		}
+	}
+	if (run.state !== "unconfirmed" && run.state !== "cancelled") {
+		if (row.run_message) run.message = row.run_message;
+		if (row.run_code !== null) run.exitCode = row.run_code;
+	}
+	return run;
+}
+
+/** Return the public catalog and most recent outcome. */
 export function actionView(
 	row: ActionRow,
 	now: number,
 ): { actions: Catalog | null; run: ActionRun | null } {
-	const actions: Catalog | null = row.action_catalog ? JSON.parse(row.action_catalog) : null;
-	const { run_label: label, run_state: state, run_expires: expires } = row;
-	if (!label || !state || expires === null) return { actions, run: null };
-	if (expires <= now && state === "sent") return { actions, run: { label, state: "unconfirmed" } };
-	if (expires <= now && state === "queued") return { actions, run: { label, state: "expired" } };
-	return { actions, run: { label, state } };
+	return {
+		actions: row.action_catalog ? JSON.parse(row.action_catalog) : null,
+		run: runView(row, now),
+	};
+}
+
+/** Return scoped history only while the device remains approved in this scope. */
+export async function actionHistory(
+	env: Env,
+	user: Operator,
+	device: string,
+): Promise<HistoryEntry[]> {
+	const select = (
+		source: string,
+	) => `SELECT ${runColumns},r.email,r.queued_at,r.started FROM ${source} r
+ JOIN devices d ON d.id=r.device_id AND d.status='approved' AND d.scope=r.scope
+ WHERE d.id=?1 AND d.scope=?2 AND r.queued_at IS NOT NULL`;
+	const { results } =
+		await env.DB.prepare(`${select("action_runs")} UNION ALL ${select("action_history")}
+ ORDER BY queued_at DESC LIMIT 10`)
+			.bind(device, user.scope)
+			.all<ActionRow & { email: string; queued_at: number; started: number | null }>();
+	const now = Date.now();
+	return results.flatMap((row) => {
+		const run = runView(row, now);
+		if (!run) return [];
+		return [
+			{
+				...run,
+				actor: row.email,
+				queued: row.queued_at,
+				started: row.started,
+				finished: run.state === "failed" || run.state === "succeeded" ? row.run_reported : null,
+			},
+		];
+	});
 }

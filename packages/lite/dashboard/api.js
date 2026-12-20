@@ -1,5 +1,6 @@
 /** @fileoverview Same-origin dashboard requests and operator response validation. */
 
+import { uuid } from "../src/constants.ts";
 import {
 	validDisplayName,
 	validCatalog,
@@ -42,7 +43,7 @@ function validDevice(d) {
 		typeof d.id !== "string" ||
 		!d.id ||
 		(d.actions !== null && !validCatalog(d.actions)) ||
-		(d.run !== null && (!RUN_STATES.includes(d.run?.state) || typeof d.run?.label !== "string")) ||
+		(d.run !== null && !validRun(d.run)) ||
 		typeof d.name !== "string" ||
 		typeof d.mac !== "string" ||
 		!nullableText(d.host) ||
@@ -95,10 +96,14 @@ export function validSnapshot(data) {
 
 /**
  * @param {any} data Untrusted JSON payload.
- * @return {data is {ok: true, lease?:string}} Whether the operation was acknowledged.
+ * @return {data is {ok: true, lease?:string,runId?:string}} Whether the operation was acknowledged.
  */
 export function isAck(data) {
-	return data?.ok === true && (data.lease === undefined || typeof data.lease === "string");
+	return (
+		data?.ok === true &&
+		(data.runId === undefined || (typeof data.runId === "string" && uuid.test(data.runId))) &&
+		(data.lease === undefined || typeof data.lease === "string")
+	);
 }
 
 /**
@@ -208,7 +213,7 @@ export function fetchDevices(signal, pendingMac = "") {
  * @param {string} id Device ID.
  * @param {Action} action Operator action.
  * @param {Record<string,string>} input Action-specific fields.
- * @return {Promise<{ok:true, lease?:string}>} Acknowledgement and new browser reservation, if any.
+ * @return {Promise<{ok:true, lease?:string,runId?:string}>} Acknowledgement and new browser reservation, if any.
  * @throws {Error} When the Worker rejects the request.
  */
 export function postAction(id, action, input) {
@@ -233,4 +238,42 @@ export function postDevice(id, action, input, validate) {
 		},
 		validate,
 	);
+}
+
+/** @param {any} run Untrusted action status. */
+function validRun(run) {
+	return (
+		RUN_STATES.includes(run?.state) &&
+		typeof run.label === "string" &&
+		(run.id === undefined || (typeof run.id === "string" && uuid.test(run.id))) &&
+		(run.message === undefined || (typeof run.message === "string" && run.message.length <= 96)) &&
+		(run.exitCode === undefined || Number.isInteger(run.exitCode)) &&
+		(run.tracked === undefined || typeof run.tracked === "boolean") &&
+		(run.busy === undefined || typeof run.busy === "boolean")
+	);
+}
+
+/** @param {any} value Scoped history from the Worker.
+ * @return {value is import("../src/operator.ts").HistoryEntry[]} Validated rows.
+ */
+function validHistory(value) {
+	return (
+		Array.isArray(value) &&
+		value.length <= 10 &&
+		value.every(
+			(row) =>
+				validRun(row) &&
+				typeof row.actor === "string" &&
+				Number.isFinite(row.queued) &&
+				(row.started === null || Number.isFinite(row.started)) &&
+				(row.finished === null || Number.isFinite(row.finished)),
+		)
+	);
+}
+
+/** @param {string} id Approved device.
+ * @param {AbortSignal} signal Cancel when selection changes.
+ */
+export function fetchHistory(id, signal) {
+	return request("/devices/" + encodeURIComponent(id) + "/history", { signal }, validHistory);
 }

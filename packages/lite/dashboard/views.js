@@ -114,7 +114,11 @@ function updateUnit(root, d, view, page) {
 	root.classList.toggle("online", usable(d));
 	root.classList.toggle("pending", d.pending);
 	text(child(root, ".host"), d.host || d.mac);
-	if (root !== detail) text(child(root, ".state"), actionStatus(d));
+	if (root !== detail) {
+		const state = child(root, ".state");
+		state.dataset.outcome = d.run?.state ?? "";
+		text(state, actionStatus(d));
+	}
 	const quick = child(root, ".quick", HTMLButtonElement);
 	const choice = quickAction(d);
 	quick.hidden = !choice;

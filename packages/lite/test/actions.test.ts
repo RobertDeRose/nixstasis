@@ -92,7 +92,7 @@ it.each([true, false])("delivers once and records a bounded result (%s)", async 
 	};
 	await call(beat, updated, runtime);
 	await call(beat, updated, runtime);
-	expect((await devices(support))[0].run).toEqual({
+	expect((await devices(support))[0].run).toMatchObject({
 		label: "Check panel",
 		state: success ? "succeeded" : "failed",
 	});
@@ -145,7 +145,102 @@ it("routes quick and menu choices through one scoped registry and request slot",
 	expect((await call(run, selection, admin)).status).toBe(409);
 	const response = await call(beat, mixed, runtime);
 	expect(await response.json()).toMatchObject({ data: { action: request } });
-	expect((await devices(support))[0].run).toEqual({ label: fast.label, state: "sent" });
+	expect((await devices(support))[0].run).toMatchObject({ label: fast.label, state: "sent" });
 	expect((await call(path + "/flash", {}, admin)).status).toBe(404);
 	expect((await call(path + "/stop", {}, admin)).status).toBe(404);
+});
+
+it.each(["succeeded", "failed"])(
+	"ties asynchronous %s to one delivery and archives it",
+	async (state) => {
+		const { beat, path, run } = await setup();
+		const choice = { ...items[0], timeout: 3600 };
+		for (const timeout of [0, 89, 100000, 1.2, "3600"])
+			expect(validCatalog({ revision, items: [{ ...choice, timeout }] })).toBe(false);
+		const first = { ...report, actions: { revision, items: [choice] } };
+		await call(beat, first, runtime);
+		const ack = await (await call(run, selection, support)).json<{ data: { runId: string } }>();
+		const id = ack.data.runId;
+		expect(await (await call(beat, first, runtime)).json()).toMatchObject({
+			data: { action: { id } },
+		});
+		const next = { ...report, actions: { revision: "C".repeat(26), items: [choice] } };
+		const progress = { id, state: "running", message: "Updating indexes" };
+		for (const bad of [
+			{ ...progress, id: crypto.randomUUID() },
+			{ ...progress, message: "bad\noutput" },
+			{ ...progress, state: "succeeded", exit_code: 2 },
+		]) {
+			await call(
+				beat,
+				{ ...next, action_progress: bad, action_result: { id, success: true } },
+				runtime,
+			);
+			expect((await devices(support))[0].run?.state).toBe("sent");
+		}
+		await call(beat, { ...next, action_progress: progress }, runtime);
+		expect((await devices(support))[0].run).toMatchObject({
+			tracked: true,
+			busy: true,
+			...progress,
+		});
+		await config.DB.prepare("UPDATE action_runs SET reported=reported-100000").run();
+		expect((await devices(support))[0].run).toMatchObject({ busy: true, state: "unconfirmed" });
+		const second = { ...selection, revision: next.actions.revision };
+		expect((await call(run, second, support)).status).toBe(409);
+		const code = state === "failed" ? 100 : 0;
+		const final = { id, state, message: "Final result", exit_code: code };
+		for (const update of [final, final, progress])
+			await call(beat, { ...next, action_progress: update }, runtime);
+		expect((await devices(support))[0].run).toMatchObject({ id, state, exitCode: code });
+		expect((await call(run, second, support)).status).toBe(200);
+		const history = async (actor: string) =>
+			(await (await call(path + "/history", undefined, actor)).json<{ data: unknown[] }>()).data;
+		expect(await history(other)).toEqual([]);
+		expect(await history(admin)).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					id,
+					state,
+					actor: support,
+					started: expect.any(Number),
+					finished: expect.any(Number),
+					exitCode: code,
+				}),
+			]),
+		);
+		expect(
+			await config.DB.prepare("SELECT count(*) AS n FROM audit WHERE lease_id=?")
+				.bind(id)
+				.first("n"),
+		).toBe(3);
+		await call(path + "/reject", {}, admin);
+		expect(await history(support)).toEqual([]);
+	},
+);
+
+it("bounds history and keeps newer actions separate after a reporting timeout", async () => {
+	const { run, beat, path } = await setup();
+	const timed = { ...report, actions: { revision, items: [{ ...items[0], timeout: 600 }] } };
+	await call(beat, timed, runtime);
+	let previous = "";
+	for (let i = 0; i < 12; i++) {
+		const response = await call(run, selection, support);
+		expect(response.status).toBe(200);
+		const {
+			data: { runId },
+		} = await response.json<{ data: { runId: string } }>();
+		await call(beat, timed, runtime);
+		await call(beat, { ...timed, action_progress: { id: previous, state: "succeeded" } }, runtime);
+		expect((await devices(admin))[0].run?.state).toBe("sent");
+		await call(beat, { ...timed, action_progress: { id: runId, state: "unconfirmed" } }, runtime);
+		expect((await devices(admin))[0].run?.state).toBe("unconfirmed");
+		previous = runId;
+	}
+	const history = await (
+		await call(path + "/history", undefined, support)
+	).json<{ data: { id: string }[] }>();
+	expect(history.data).toHaveLength(10);
+	expect(history.data[0].id).toBe(previous);
+	expect(await config.DB.prepare("SELECT count(*) AS n FROM action_history").first("n")).toBe(9);
 });

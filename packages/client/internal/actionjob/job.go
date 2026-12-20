@@ -1,0 +1,154 @@
+// Package actionjob tracks a local background task independently of its launcher
+// and transport. The launcher and job share a private, durable state directory.
+package actionjob
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"syscall"
+	"time"
+)
+
+// Config binds one local action to a status file and an observation deadline.
+type Config struct {
+	Status  string        `mapstructure:"status"`
+	Timeout time.Duration `mapstructure:"timeout"`
+}
+
+// Report is the only data published from a job. Never forward process output.
+type Report struct {
+	ID       string `json:"id"`
+	State    string `json:"state"`
+	Message  string `json:"message,omitempty"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+}
+
+// Job identifies an outstanding request, including across poller restarts.
+type Job struct {
+	ID       string `json:"id"`
+	Deadline int64  `json:"deadline"`
+	status   string
+}
+
+var (
+	publicMessage = regexp.MustCompile(`^[A-Za-z0-9 .,:()/_+-]{0,96}$`)
+	requestID     = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+)
+
+// Validate requires a distinct local JSON path with a bounded whole-second timeout.
+func (c Config) Validate() error {
+	if !filepath.IsAbs(c.Status) || filepath.Clean(c.Status) != c.Status || filepath.Ext(c.Status) != ".json" ||
+		c.Timeout < 90*time.Second || c.Timeout > 24*time.Hour || c.Timeout%time.Second != 0 {
+		return errors.New("invalid async status path or timeout")
+	}
+	return nil
+}
+
+// read rejects links, devices, pipes and oversized or unrecognized fields.
+func read(path string, dst any) error {
+	// #nosec G304 -- Only the administrator-configured local path or its fixed sidecar.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("invalid action job file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 1025))
+	if err != nil || len(data) > 1024 {
+		return errors.New("invalid action job size")
+	}
+	return json.Unmarshal(data, dst, json.RejectUnknownMembers(true))
+}
+
+// Resume recovers a pending job without starting it again.
+func (c Config) Resume() (*Job, error) {
+	j := &Job{status: c.Status}
+	err := read(c.Status+".request", j)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil || !requestID.MatchString(j.ID) || j.Deadline <= 0 {
+		return nil, errors.New("invalid action request file")
+	}
+	return j, nil
+}
+
+// Begin publishes an immutable request before any side effect. Link rather
+// than rename so a second process cannot replace an existing request.
+func (c Config) Begin(id string, now time.Time) (*Job, error) {
+	if !requestID.MatchString(id) {
+		return nil, errors.New("invalid job ID")
+	}
+	j := &Job{ID: id, Deadline: now.Add(c.Timeout).UnixMilli(), status: c.Status}
+	data, err := json.Marshal(j)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(c.Status)
+	f, err := os.CreateTemp(dir, ".job-*")
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if removeErr := os.Remove(f.Name()); removeErr != nil {
+			slog.Warn("Could not remove action request temporary file", "error", removeErr)
+		}
+	}()
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		return nil, err
+	}
+	if err := os.Link(f.Name(), c.Status+".request"); err != nil {
+		return nil, err
+	}
+	return j, nil
+}
+
+// Observe never treats a missing, stale or malformed status as success.
+// Check for a terminal result first in case connectivity returned after expiry.
+func (j *Job) Observe(now time.Time) Report {
+	var r Report
+	if read(j.status, &r) == nil && r.ID == j.ID && publicMessage.MatchString(r.Message) &&
+		(r.ExitCode == nil || (*r.ExitCode >= 0 && *r.ExitCode <= 255)) {
+		switch r.State {
+		case "succeeded":
+			if r.ExitCode == nil || *r.ExitCode == 0 {
+				return r
+			}
+		case "failed":
+			return r
+		case "running":
+			if r.ExitCode == nil && now.UnixMilli() < j.Deadline {
+				return r
+			}
+		}
+	}
+	if now.UnixMilli() >= j.Deadline {
+		return Report{ID: j.ID, State: "unconfirmed"}
+	}
+	return Report{ID: j.ID, State: "running", Message: "Waiting for job status"}
+}
+
+// Acknowledge releases only the matching job after a successful heartbeat.
+func (j *Job) Acknowledge() error {
+	var stored Job
+	path := j.status + ".request"
+	if err := read(path, &stored); err != nil {
+		return err
+	}
+	if stored.ID != j.ID {
+		return errors.New("action request changed")
+	}
+	return os.Remove(path)
+}

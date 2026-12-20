@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/actionjob"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
@@ -176,5 +177,52 @@ func TestQuickActionUsesLocalStaryPolicy(t *testing.T) {
 	}
 	if got, err := os.ReadFile(helper + ".log"); err != nil || string(got) != "start\n" {
 		t.Fatalf("expected one local request, got %q (%v)", got, err)
+	}
+}
+
+func TestAsyncRecovery(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "job.stary")
+	status := filepath.Join(dir, "job.json")
+	if err := os.WriteFile(path, []byte("---\nname: test\nschema: {type: object}\n---\ndef main():\n    return {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry := config.LiteAction{ID: "job", Label: "Start job", Script: path, Async: &actionjob.Config{Status: status, Timeout: time.Hour}}
+	load := func() actionRunner {
+		t.Helper()
+		a, err := loadActions([]config.LiteAction{entry}, script.RuntimeConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := load()
+	if a.catalog.Items[0].Timeout != 3600 {
+		t.Fatal("missing timeout")
+	}
+	req := &transport.ActionRequest{ID: testRequestID, Revision: a.catalog.Revision, Action: entry.ID, ExpiresAtMS: time.Now().Add(time.Minute).UnixMilli()}
+	a.receive(t.Context(), req)
+	if a.done == nil {
+		t.Fatal("launcher not started")
+	}
+	a.finish(<-a.done)
+	if a.result != nil || a.observe().State != "running" {
+		t.Fatal("launcher mistaken for completion")
+	}
+	a = load()
+	req.Revision = a.catalog.Revision
+	a.receive(t.Context(), req)
+	if a.done != nil || a.observe().ID != req.ID {
+		t.Fatal("replayed after restart")
+	}
+	if err := os.WriteFile(status, []byte(`{"id":"`+req.ID+`","state":"succeeded","message":"Done","exit_code":0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if a.observe().State != "succeeded" || a.observe().Message != "Done" {
+		t.Fatal("lost final report")
+	}
+	a.receive(t.Context(), nil)
+	if a.observe() != nil || load().job != nil {
+		t.Fatal("acknowledged report not retired")
 	}
 }

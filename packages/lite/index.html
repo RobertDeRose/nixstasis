@@ -125,6 +125,10 @@
 						<button type="button" class="link" id="bulk-dismiss">Dismiss</button>
 					</div>
 					<ul id="bulk-errors"></ul>
+					<details id="bulk-progress" hidden>
+						<summary id="bulk-totals"></summary>
+						<ul id="bulk-jobs"></ul>
+					</details>
 				</div>
 				<div class="card">
 					<div class="list-head between">
@@ -239,6 +243,11 @@
 							<button type="submit" class="primary" id="run-selected">Run action</button>
 						</form>
 						<p id="action-status" role="status"></p>
+						<details id="action-history">
+							<summary>Action history</summary>
+							<p id="history-status" role="status"></p>
+							<ol id="history-list"></ol>
+						</details>
 					</section>
 					<section id="ssh" aria-labelledby="ssh-title" hidden>
 						<div class="between">

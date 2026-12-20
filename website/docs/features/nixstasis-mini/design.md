@@ -46,6 +46,10 @@ The same client runs in Full or Lite mode. A device administrator selects local 
 The Worker rechecks scope and claims a request once. A missing response leaves an uncertain result because
 retrying a script can repeat a physical operation.
 
+Separate launch from completion for long jobs. Bind local status to a persistent request ID and
+resume observation across restarts. Use the existing heartbeat for bounded progress and final
+results. Keep the service journal local and show recent requests only in the approved scope.
+
 Group advertised choices by action ID and label on Devices. Let technicians check eligible devices
 and review the exact targets before dispatch. Keep visit membership separate. Invalidate a review
 when an identity, registration or eligibility changes. Use bounded parallel requests with the

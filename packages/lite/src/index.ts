@@ -1,4 +1,4 @@
-import { queueAction } from "./actions.ts";
+import { actionHistory, queueAction } from "./actions.ts";
 import { deviceIcon } from "./icons.ts";
 import { operatorProfile } from "./profile.ts";
 import { operator } from "./auth.ts";
@@ -26,6 +26,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		return json(await operatorProfile(req, env, user));
 	if (path === "/api/operator/devices" && req.method === "GET") return listDevices(env, user, req);
 	if (req.method === "GET") {
+		const history = path.match(/^\/api\/operator\/devices\/([^/]+)\/history$/);
+		if (history && uuid.test(history[1])) return json(await actionHistory(env, user, history[1]));
 		const icon = path.match(/^\/api\/operator\/devices\/([^/]+)\/icon\/([a-f0-9]{64})$/);
 		if (icon && uuid.test(icon[1])) return deviceIcon(env, user, icon[1], icon[2]);
 	}
@@ -53,8 +55,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 			await decide(env, user, id, op === "approve", input.code, input.scope);
 			break;
 		case "run":
-			await queueAction(env, user, id, input);
-			break;
+			return json({ ok: true, runId: await queueAction(env, user, id, input) });
 		case "open":
 			return json({ ok: true, lease: await open(env, user, id, "web") });
 		case "pin-ssh":

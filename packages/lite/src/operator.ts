@@ -15,13 +15,14 @@ export const SESSION_STATES = [
 /** Public local choices for this generation of the device process. */
 export type Catalog = {
 	revision: string;
-	items: { id: string; label: string; type: "quick" | "menu" }[];
+	items: { id: string; label: string; type: "quick" | "menu"; timeout?: number }[];
 };
 
 /** Outcomes that may appear in the device detail view. */
 export const RUN_STATES = [
 	"queued",
 	"sent",
+	"running",
 	"succeeded",
 	"failed",
 	"cancelled",
@@ -29,7 +30,24 @@ export const RUN_STATES = [
 	"expired",
 ] as const;
 /** Public status without script content, output or actor identity. */
-export type ActionRun = { label: string; state: (typeof RUN_STATES)[number] };
+export type ActionRun = {
+	id?: string;
+	label: string;
+	state: (typeof RUN_STATES)[number];
+	tracked?: boolean;
+	type?: "quick" | "menu";
+	busy?: boolean;
+	message?: string;
+	exitCode?: number;
+};
+
+/** Last ten requests for the selected device in the current scope. */
+export type HistoryEntry = ActionRun & {
+	actor: string;
+	queued: number;
+	started: number | null;
+	finished: number | null;
+};
 
 /** Validate registrations in both the Worker and browser. Reject paths and extra fields. */
 export function validCatalog(value: unknown): value is Catalog {
@@ -57,7 +75,9 @@ export function validCatalog(value: unknown): value is Catalog {
 		if (
 			!item ||
 			typeof item !== "object" ||
-			Object.keys(item).length !== 3 ||
+			Object.keys(item).length !== (item.timeout === undefined ? 3 : 4) ||
+			(item.timeout !== undefined &&
+				(!Number.isInteger(item.timeout) || item.timeout < 90 || item.timeout > 86400)) ||
 			(item.type !== "menu" && item.type !== "quick") ||
 			(item.type === "quick" && hasQuick) ||
 			typeof item.id !== "string" ||

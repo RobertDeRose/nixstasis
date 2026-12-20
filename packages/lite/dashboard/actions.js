@@ -1,4 +1,6 @@
 /** @fileoverview Run a device-advertised choice after an explicit selection. */
+import { updateHistory } from "./history.js";
+import { describeRun } from "./outcome.js";
 import { el, text } from "./dom.js";
 import { canRun, lockKey, name } from "./state.js";
 
@@ -14,16 +16,6 @@ const rowMenu = el("row-choice", HTMLSelectElement);
 const rowRun = el("row-run", HTMLButtonElement);
 /** @type {string|undefined} */
 let rowId;
-const outcomes = {
-	queued: "Waiting for device",
-	sent: "Waiting for result",
-	succeeded: "Completed",
-	failed: "Failed",
-	cancelled: "Cancelled",
-	expired: "Expired before delivery",
-	unconfirmed: "Result unknown. Check the device before retrying.",
-};
-
 /**
  * @param {import("../src/operator.ts").Device|undefined} device Current device.
  * @return {string} The last reported outcome, without script output.
@@ -31,9 +23,10 @@ const outcomes = {
 export function actionStatus(device) {
 	const run = device?.run;
 	if (!run) return "";
-	const accepted =
-		run.state === "succeeded" && menuItems(device).some((item) => item.label === run.label);
-	return run.label + " · " + (accepted ? "Request accepted" : outcomes[run.state]);
+	return describeRun(
+		run,
+		menuItems(device).some((item) => item.label === run.label),
+	);
 }
 
 /**
@@ -115,6 +108,7 @@ function rowTarget(view) {
  */
 export function updateActions(view) {
 	rowTarget(view);
+	updateHistory(view);
 	const d = view?.selected;
 	const key = identity(view, d);
 	el("actions").hidden = !key && !d?.run;
@@ -122,6 +116,7 @@ export function updateActions(view) {
 	if (menu.dataset.identity !== key) populate(menu, d, key);
 	menu.disabled = !view?.fresh || !d || !canRun(d) || view.pending.has(lockKey(d.id, "run"));
 	submit.disabled = menu.disabled || !menu.value;
+	status.dataset.outcome = d?.run?.state ?? "";
 	text(status, actionStatus(d));
 }
 

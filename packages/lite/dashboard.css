@@ -565,6 +565,18 @@ li.pressed {
 .actions {
 	flex-wrap: wrap;
 }
+li .more-actions {
+	order: 1;
+	gap: 0;
+}
+#row-actions {
+	overflow-wrap: anywhere;
+}
+#row-choice {
+	display: block;
+	width: 100%;
+	margin-top: 0.5rem;
+}
 li .confirm {
 	min-width: 7rem;
 }
@@ -1038,11 +1050,18 @@ dialog input {
 		flex: none;
 		order: 2;
 	}
+	li .actions .more-actions {
+		flex: 0 0 auto;
+		padding-inline: 0.75rem;
+	}
 	li .actions .confirm {
 		order: 1;
 		flex: 1 0 52%;
 		justify-content: flex-start;
 		padding-inline: 0.5rem;
+	}
+	li .actions:has(.more-actions:not([hidden])) .confirm {
+		flex-basis: 7rem;
 	}
 	.back {
 		margin-bottom: 0.5rem;

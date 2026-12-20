@@ -4,7 +4,7 @@ import { deviceListLimit } from "../src/constants.ts";
 import { checkAccessMenu } from "./access-menu.js";
 import { updateBulk } from "./bulk.js";
 import { browserUrl, launchChoice } from "./launch.js";
-import { actionStatus } from "./actions.js";
+import { actionStatus, menuItems } from "./actions.js";
 import { child, el, message, text } from "./dom.js";
 import {
 	operatorLabels,
@@ -122,6 +122,13 @@ function updateUnit(root, d, view, page) {
 	quick.dataset.choice = choice?.id ?? "";
 	quick.dataset.revision = d.actions?.revision ?? "";
 	text(quick, choice?.label ?? "");
+	if (root !== detail) {
+		const button = child(root, ".more-actions", HTMLButtonElement);
+		button.hidden = !menuItems(d).length;
+		button.disabled = quick.disabled;
+		button.dataset.revision = quick.dataset.revision;
+		button.setAttribute("aria-label", "Actions for " + name(d));
+	}
 	const confirm = child(root, ".confirm");
 	const added = found.has(d.id);
 	const label = visitAction(added, page);
@@ -150,7 +157,7 @@ function setupUnit(root) {
 	image.onload = () =>
 		image.classList.toggle("loaded", image.naturalWidth === 128 && image.naturalHeight === 128);
 	image.onerror = () => image.classList.remove("loaded");
-	child(root, ".actions").append(el("controls", HTMLTemplateElement).content.cloneNode(true));
+	child(root, ".actions").prepend(el("controls", HTMLTemplateElement).content.cloneNode(true));
 	const web = el("web-controls", HTMLTemplateElement).content.cloneNode(true);
 	if (root === detail) child(root, ".access").append(web);
 	else child(root, ".quick").after(web);

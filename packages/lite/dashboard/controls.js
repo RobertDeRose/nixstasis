@@ -1,6 +1,7 @@
 /** @fileoverview Navigation, filters and device actions for the list and detail views. */
 
 import { bindAccessMenu } from "./access-menu.js";
+import { openActions } from "./actions.js";
 import { pickTarget } from "./bulk.js";
 import { browserUrl } from "./launch.js";
 import { child, el } from "./dom.js";
@@ -61,6 +62,9 @@ export function bindControls(getView, mark, change, render) {
 		}
 		if (!view.fresh) return;
 		switch (action) {
+			case "menu":
+				if (button.dataset.revision === d.actions?.revision) openActions(view, d);
+				break;
 			case "quick": {
 				const choice = quickAction(d);
 				if (

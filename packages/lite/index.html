@@ -150,8 +150,9 @@
 						device list is limited. Use all six pairs separated by colons.
 					</p>
 					<p>
-						Choose the device name for details and registered actions. Use Open device to open the
-						web UI or SSH terminal in a new tab. If only one is available, open it directly.
+						Choose a device name for details or Actions to run a registered task. Use Open device to
+						open the web UI or SSH terminal in a new tab. If only one is available, open it
+						directly.
 					</p>
 					<p>
 						Choose Add to visit on a device. Tap In visit to remove it. To select several devices at
@@ -343,7 +344,17 @@
 					</div>
 				</div>
 				<div class="matches"><span class="status"></span><small></small></div>
-				<div class="actions flex"></div>
+				<div class="actions flex">
+					<button
+						type="button"
+						class="more-actions"
+						data-action="menu"
+						aria-haspopup="dialog"
+						hidden
+					>
+						Actions<span aria-hidden="true">…</span>
+					</button>
+				</div>
 			</li>
 		</template>
 
@@ -419,6 +430,19 @@
 				<button type="button" id="bulk-back" autofocus>Back</button>
 				<button type="button" id="bulk-run" class="primary">Run action</button>
 			</div>
+		</dialog>
+		<dialog id="row-actions" aria-labelledby="row-title" aria-describedby="row-device">
+			<form id="row-action">
+				<h2 id="row-title"></h2>
+				<p id="row-device"></p>
+				<label for="row-choice">Device action</label>
+				<select id="row-choice" required></select>
+				<p>Background jobs can continue after the device accepts the request.</p>
+				<div class="flex">
+					<button type="button" id="row-cancel" autofocus>Cancel</button>
+					<button type="submit" id="row-run" class="primary">Run action</button>
+				</div>
+			</form>
 		</dialog>
 		<dialog id="decision" aria-labelledby="title" aria-describedby="details">
 			<form id="confirm-form">

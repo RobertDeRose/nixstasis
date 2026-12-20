@@ -296,10 +296,17 @@ runtime:
     - /etc/hostname
 ```
 
-Restart `nixstasis-poll.service` after changing a registration or its script. On the device detail
-page, choose **Check hostname** under **Actions**, then **Run action**. **Completed** means the script
-ran and the output matched the schema. The hostname itself stays on the device. If the result is
+Restart `nixstasis-poll.service` after changing a registration or its script. On the Devices list,
+choose **Actions** on the device row. Verify the device and select **Check hostname**, then choose
+**Run action**. Lite preselects the only menu entry when there is just one. You can also select a
+task under **Actions** on the device detail page. **Request accepted** means the script ran and
+its output matched the schema. The hostname itself stays on the device. If the result is
 unknown, inspect the device before requesting another run. A lost response can follow a successful run.
+
+For a long operation, use a fixed helper that starts a specific background service and returns
+within the five-second script deadline. Restrict the helper's arguments and privileges to that
+operation. Check the service journal on the device for the final outcome. Lite reports only
+whether the script successfully submitted the job.
 
 ### Run an action on multiple devices
 
@@ -322,7 +329,7 @@ local script. Lite cannot compare the contents of those scripts.
 
 Set `type: quick` on at most one action per device to put a button on its row and detail page. The
 button uses the registered label and runs the action in one click. Remaining actions use `type: menu`
-by default and appear in the **Actions** dropdown on the detail page.
+by default and appear under **Actions** on the device row and the detail page.
 
 For example, copy `packages/lite/examples/flash-leds.stary` to `/etc/nixstasis/actions/flash-leds.stary`.
 Install a trusted, administrator-owned helper that accepts `start`, schedules a short LED pattern and

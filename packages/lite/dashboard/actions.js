@@ -1,13 +1,19 @@
 /** @fileoverview Run a device-advertised choice after an explicit selection. */
 import { el, text } from "./dom.js";
-import { canRun, lockKey } from "./state.js";
+import { canRun, lockKey, name } from "./state.js";
 
 /** @import {Change, GetView} from "../dashboard.js" */
 /** @import {View} from "./state.js" */
+/** @import {Catalog, Device} from "../src/operator.ts" */
 
 const menu = el("action-choice", HTMLSelectElement);
 const submit = el("run-selected", HTMLButtonElement);
 const status = el("action-status");
+const dialog = el("row-actions", HTMLDialogElement);
+const rowMenu = el("row-choice", HTMLSelectElement);
+const rowRun = el("row-run", HTMLButtonElement);
+/** @type {string|undefined} */
+let rowId;
 const outcomes = {
 	queued: "Waiting for device",
 	sent: "Waiting for result",
@@ -24,7 +30,82 @@ const outcomes = {
  */
 export function actionStatus(device) {
 	const run = device?.run;
-	return run ? run.label + " · " + outcomes[run.state] : "";
+	if (!run) return "";
+	const accepted =
+		run.state === "succeeded" && menuItems(device).some((item) => item.label === run.label);
+	return run.label + " · " + (accepted ? "Request accepted" : outcomes[run.state]);
+}
+
+/**
+ * @param {Device|undefined} d Current device.
+ * @return {Catalog["items"]} Menu entries available to an approved device.
+ */
+export function menuItems(d) {
+	return d?.pending ? [] : (d?.actions?.items.filter((item) => item.type === "menu") ?? []);
+}
+
+/**
+ * @param {View|null} view Current visit.
+ * @param {Device|undefined} d Device displayed to the operator.
+ * @return {string} Identity of the target, including all displayed choices.
+ */
+function identity(view, d) {
+	return view?.fresh && d && menuItems(d).length
+		? JSON.stringify([view.visitKey, d.id, d.mac, d.host, name(d), d.actions])
+		: "";
+}
+
+/**
+ * @param {HTMLSelectElement} select Action picker to populate.
+ * @param {Device|undefined} d Approved device.
+ * @param {string} key Identity captured when the options were displayed.
+ * @return {void}
+ */
+function populate(select, d, key) {
+	select.dataset.identity = key;
+	select.replaceChildren(new Option("Choose an action", ""));
+	if (key) for (const choice of menuItems(d)) select.add(new Option(choice.label, choice.id));
+}
+
+/**
+ * @param {View} view Visit when the button was pressed.
+ * @param {Device} d Listed device.
+ * @return {void}
+ */
+export function openActions(view, d) {
+	const key = identity(view, d);
+	if (!key || !canRun(d) || view.pending.has(lockKey(d.id, "run")) || document.hidden) return;
+	rowId = d.id;
+	text(el("row-title"), "Actions for " + name(d));
+	text(el("row-device"), d.host || d.mac);
+	populate(rowMenu, d, key);
+	const items = menuItems(d);
+	if (items.length === 1) rowMenu.value = items[0].id;
+	rowRun.disabled = !rowMenu.value;
+	dialog.showModal();
+}
+
+/**
+ * Dismiss the dialog if a refresh changed the device, catalog or operator.
+ * @param {View|null} view Latest permissions and device list.
+ * @return {Device|undefined} Original target if the request is still valid.
+ */
+function rowTarget(view) {
+	if (!dialog.open) return;
+	const d = view?.model.devices.find((item) => item.id === rowId);
+	if (
+		!view ||
+		!d ||
+		view.selected ||
+		document.hidden ||
+		!canRun(d) ||
+		view.pending.has(lockKey(d.id, "run")) ||
+		identity(view, d) !== rowMenu.dataset.identity
+	) {
+		dialog.close();
+		return;
+	}
+	return d;
 }
 
 /**
@@ -33,17 +114,12 @@ export function actionStatus(device) {
  * @return {void}
  */
 export function updateActions(view) {
+	rowTarget(view);
 	const d = view?.selected;
-	const choices = d?.actions?.items.filter((choice) => choice.type === "menu");
-	const actions = view?.fresh && !d?.pending && choices?.length ? d?.actions : null;
-	el("actions").hidden = !actions && !d?.run;
-	el("run-action").hidden = !actions;
-	const identity = actions && d ? JSON.stringify([view?.visitKey, d.id, actions]) : "";
-	if (menu.dataset.identity !== identity) {
-		menu.dataset.identity = identity;
-		menu.replaceChildren(new Option("Choose an action", ""));
-		if (actions) for (const choice of choices ?? []) menu.add(new Option(choice.label, choice.id));
-	}
+	const key = identity(view, d);
+	el("actions").hidden = !key && !d?.run;
+	el("run-action").hidden = !key;
+	if (menu.dataset.identity !== key) populate(menu, d, key);
 	menu.disabled = !view?.fresh || !d || !canRun(d) || view.pending.has(lockKey(d.id, "run"));
 	submit.disabled = menu.disabled || !menu.value;
 	text(status, actionStatus(d));
@@ -56,6 +132,17 @@ export function updateActions(view) {
  * @return {void}
  */
 export function bindActions(getView, change) {
+	el("row-cancel").onclick = () => dialog.close();
+	rowMenu.onchange = () => {
+		rowRun.disabled = !rowMenu.value;
+	};
+	el("row-action", HTMLFormElement).onsubmit = (event) => {
+		event.preventDefault();
+		const d = rowTarget(getView());
+		if (!d?.actions || !menuItems(d).some((item) => item.id === rowMenu.value)) return;
+		dialog.close();
+		void change(d, "run", { action: rowMenu.value, revision: d.actions.revision });
+	};
 	menu.onchange = () => updateActions(getView());
 	el("run-action", HTMLFormElement).onsubmit = (event) => {
 		event.preventDefault();
@@ -66,7 +153,7 @@ export function bindActions(getView, change) {
 			document.hidden ||
 			submit.disabled ||
 			!d?.actions ||
-			!d.actions.items.some((item) => item.type === "menu" && item.id === menu.value)
+			!menuItems(d).some((item) => item.id === menu.value)
 		)
 			return;
 		const action = menu.value;

@@ -655,6 +655,58 @@ describe("device panel handlers", () => {
 		updateBulk({ ...view, visitKey: "other" }, [a, b]);
 		expect(control("#bulk-result").hidden).toBe(true);
 	});
+	it("targets the listed device and rechecks the visit, catalog and availability on submit", async () => {
+		const { bindActions, openActions, updateActions, actionStatus } =
+			await import("../dashboard/actions.js");
+		const quick = { id: "pulse", label: "Ring bell", type: "quick" as const };
+		const task = { id: "test", label: "Run test", type: "menu" as const };
+		const actions = { revision: "A".repeat(26), items: [quick, task] };
+		const d = { ...device, actions };
+		const { view, change } = setup(d);
+		view.selected = undefined;
+		view.model = { ...operator, devices: [{ ...d, id: "other" }, d] };
+		bindActions(() => view, change);
+		const dialog = control("#row-actions");
+		const choice = control("#row-choice");
+		const submit = () => control("#row-action").onsubmit({ preventDefault: vi.fn() });
+		openActions(view, d);
+		expect(choice.value).toBe(task.id);
+		await control("#row-cancel").onclick();
+		submit();
+		expect(change).not.toHaveBeenCalled();
+		for (const replacement of [
+			{ ...d, online: false },
+			{ ...d, pending: true },
+			{ ...d, displayName: "Different name" },
+			{ ...d, actions: { ...actions, revision: "B".repeat(26) } },
+			{ ...d, run: { state: "queued" as const, label: task.label } },
+		]) {
+			openActions(view, d);
+			expect(dialog.open).toBe(true);
+			view.model.devices[1] = replacement;
+			submit();
+			expect(dialog.open).toBe(false);
+			view.model.devices[1] = d;
+		}
+		openActions(view, d);
+		view.visitKey = "new visit";
+		submit();
+		openActions(view, d);
+		updateActions(null);
+		expect(dialog.open).toBe(false);
+		openActions(view, d);
+		choice.value = quick.id;
+		submit();
+		expect(change).not.toHaveBeenCalled();
+		choice.value = task.id;
+		submit();
+		submit();
+		expect(change).toHaveBeenCalledTimes(1);
+		expect(change).toHaveBeenCalledWith(d, "run", { action: task.id, revision: actions.revision });
+		expect(actionStatus({ ...d, run: { state: "succeeded", label: task.label } })).toBe(
+			"Run test · Request accepted",
+		);
+	});
 	it("keeps an action only for the same device, visit and current registration", async () => {
 		const { bindActions, updateActions } = await import("../dashboard/actions.js");
 		const quick = { id: "pulse", label: "Ring bell", type: "quick" as const };

@@ -63,6 +63,7 @@ defmodule Nixstasis.CommandAllowlists.PolicyResolver do
        %{
          commands: commands,
          provenance: provenance(grouped),
+         entry_versions: Map.new(selected_entries, &{&1.id, &1.version}),
          conflicts: conflicts,
          diff: diff(current_commands, commands),
          payload: %{"commands" => commands},

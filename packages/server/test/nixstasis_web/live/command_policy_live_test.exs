@@ -470,6 +470,30 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
     refute Enum.any?(assignments, &(&1.device_id == device.id))
   end
 
+  test "confirmation rechecks and pins direct manual and catalog versions even when paths stay the same", %{conn: conn} do
+    %{command: catalog} = create_catalog_fixture()
+    {:ok, manual} = Domain.create_command_allowlist_entry(%{name: "uname", command_path: "/usr/bin/uname"})
+    device = approved_device!("AA:BB:CC:AA:BC:16", "versioned")
+    inventory!(device, package_installed: true, command_path: "/usr/bin/df")
+    {:ok, view, _} = live(conn, ~p"/scripts/command-policies")
+
+    view
+    |> form("form[phx-submit='preview_assignment']",
+      assignment: %{device_ids: [device.id], entry_ids: [manual.id], catalog_command_ids: [catalog.id]}
+    )
+    |> render_submit()
+
+    {:ok, _} = Domain.update_command_allowlist_entry(manual, %{current_version: 2})
+    assert render_click(element(view, "button", "Confirm and queue")) =~ "Review the updated preview"
+    {:ok, _} = Domain.update_command_catalog_command(catalog, %{current_version: 3})
+    assert render_click(element(view, "button", "Confirm and queue")) =~ "Review the updated preview"
+    assert {:ok, []} = Domain.list_command_policy_assignments()
+
+    render_click(element(view, "button", "Confirm and queue"))
+    assert {:ok, sources} = Domain.list_command_policy_assignment_sources()
+    assert Map.new(sources, &{&1.source_id, &1.source_version}) == %{manual.id => 2, catalog.id => 3}
+  end
+
   test "each device gets the manual entry and its own catalog path", %{conn: conn} do
     %{category: category, command: command} = create_catalog_fixture()
     {:ok, entry} = Domain.create_command_allowlist_entry(%{name: "uname", command_path: "/usr/bin/uname"})

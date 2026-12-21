@@ -154,9 +154,11 @@ defmodule Nixstasis.CommandAllowlists do
   end
 
   defp queue_assignments(preview) do
+    sources = assignment_sources(preview)
+
     Enum.reduce(preview.assignments, {0, 0}, fn {id, policy}, {ok, failed} ->
       save_sources = fn assignment ->
-        create_assignment_sources(assignment, preview.selection, policy.snapshot, id)
+        create_assignment_sources(assignment, sources, policy.snapshot, id)
       end
 
       case queue_revision(id, policy.commands, policy.snapshot, :assignment_queued, save_sources) do
@@ -200,28 +202,30 @@ defmodule Nixstasis.CommandAllowlists do
     end
   end
 
-  defp create_assignment_sources(assignment, form, snapshot, device_id) do
-    entry_sources = Enum.map(form["entry_ids"], &{:command_entry, &1})
-    category_sources = Enum.map(form["category_ids"], &{:category, &1})
-    catalog_command_sources = Enum.map(form["catalog_command_ids"], &{:catalog_command, &1})
-    catalog_category_sources = Enum.map(form["catalog_category_ids"], &{:catalog_category, &1})
+  defp assignment_sources(preview) do
+    form = preview.selection
+    entries = Enum.map(form["entry_ids"], &{:command_entry, &1, Map.fetch!(preview.entry_versions, &1)})
+    catalog = Enum.map(form["catalog_command_ids"], &{:catalog_command, &1, Map.fetch!(preview.catalog_versions, &1)})
 
-    Enum.reduce_while(
-      entry_sources ++ category_sources ++ catalog_command_sources ++ catalog_category_sources,
-      :ok,
-      fn {kind, source_id}, :ok ->
-        case Domain.create_command_policy_assignment_source(%{
-               assignment_id: assignment.id,
-               source_kind: Atom.to_string(kind),
-               source_id: source_id,
-               source_version: 1,
-               source_snapshot: source_snapshot(kind, source_id, snapshot, device_id)
-             }) do
-          {:ok, _} -> {:cont, :ok}
-          _ -> {:halt, {:error, :source_failed}}
-        end
+    # Category tags have no version counter. Their source rows use the initial version.
+    categories = Enum.map(form["category_ids"], &{:category, &1, 1})
+    catalog_categories = Enum.map(form["catalog_category_ids"], &{:catalog_category, &1, 1})
+    entries ++ categories ++ catalog ++ catalog_categories
+  end
+
+  defp create_assignment_sources(assignment, sources, snapshot, device_id) do
+    Enum.reduce_while(sources, :ok, fn {kind, source_id, version}, :ok ->
+      case Domain.create_command_policy_assignment_source(%{
+             assignment_id: assignment.id,
+             source_kind: Atom.to_string(kind),
+             source_id: source_id,
+             source_version: version,
+             source_snapshot: source_snapshot(kind, source_id, snapshot, device_id)
+           }) do
+        {:ok, _} -> {:cont, :ok}
+        _ -> {:halt, {:error, :source_failed}}
       end
-    )
+    end)
   end
 
   defp source_snapshot(kind, source_id, snapshot, device_id) when kind in [:catalog_command, :catalog_category] do

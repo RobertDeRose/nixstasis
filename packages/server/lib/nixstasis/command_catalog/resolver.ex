@@ -107,6 +107,7 @@ defmodule Nixstasis.CommandCatalog.Resolver do
        %{
          catalog_version: catalog_version(),
          selected_catalog_command_ids: Enum.map(selected_commands, & &1.id),
+         command_versions: Map.new(selected_commands, &{&1.id, &1.current_version}),
          source_row_count: bounds.source_row_count,
          resolved_command_count: bounds.resolved_command_count,
          devices:
@@ -209,7 +210,7 @@ defmodule Nixstasis.CommandCatalog.Resolver do
       CatalogCommand
       |> Ash.Query.filter(id in ^command_ids and active == true)
       |> Ash.Query.sort(name: :asc)
-      |> Ash.Query.select([:id, :name])
+      |> Ash.Query.select([:id, :name, :current_version])
       |> Ash.read!(domain: Domain)
 
     {:ok, commands}

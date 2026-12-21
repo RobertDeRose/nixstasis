@@ -11,7 +11,7 @@ defmodule Nixstasis.CommandAllowlists.AssignmentPreview do
          {:ok, device_ids} <- Resolver.normalize_device_ids(attrs["device_ids"]),
          {:ok, manual} <- PolicyResolver.preview_from_bounds(bounds.manual, %{}),
          {:ok, catalog} <- Resolver.preview_from_bounds(bounds.catalog, device_ids),
-         :ok <- check_selection(device_ids, bounds, catalog) do
+         :ok <- check_selection(device_ids, bounds, manual, catalog) do
       selection = %{
         "device_ids" => device_ids,
         "entry_ids" => Enum.sort(bounds.manual.active_entry_ids),
@@ -52,6 +52,8 @@ defmodule Nixstasis.CommandAllowlists.AssignmentPreview do
 
     %{
       selection: selection,
+      entry_versions: manual.entry_versions,
+      catalog_versions: catalog.command_versions,
       commands: manual.commands,
       conflicts: manual.conflicts,
       manual_sources: Map.new(manual.provenance, fn {name, sources} -> {name, MapSet.new(sources)} end),
@@ -64,16 +66,21 @@ defmodule Nixstasis.CommandAllowlists.AssignmentPreview do
   @doc "Compares a ready selection with the targets, sources and paths previously shown."
   def unchanged?(previous, current) do
     ready?(previous) and previous.selection == current.selection and
-      previous.manual_sources == current.manual_sources and previous.assignments == current.assignments
+      previous.manual_sources == current.manual_sources and previous.catalog_versions == current.catalog_versions and
+      previous.assignments == current.assignments
   end
 
   @doc "Returns whether every selected device can receive the complete policy."
   def ready?(preview), do: preview.conflicts == [] and preview.catalog_blockers == []
 
-  defp check_selection(ids, bounds, catalog) do
+  defp check_selection(ids, bounds, manual, catalog) do
     cond do
       ids == [] or length(ids) != map_size(catalog.devices) ->
         {:error, :invalid_device_selection}
+
+      map_size(manual.entry_versions) != length(bounds.manual.active_entry_ids) ->
+        missing = bounds.manual.active_entry_ids -- Map.keys(manual.entry_versions)
+        {:error, {:invalid_manual_source, %{entry_ids: missing, category_ids: []}}}
 
       MapSet.new(bounds.catalog.command_ids) != MapSet.new(catalog.selected_catalog_command_ids) ->
         {:error, {:invalid_catalog_source, bounds.catalog.command_ids}}

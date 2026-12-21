@@ -31,8 +31,9 @@ In the **Device Assignments** section:
    confirming.
 4. Confirm once the preview shows no conflicts and every catalog command works on every selected device.
 
-Confirmation rechecks the entire selection before queueing anything. A blocked preview leaves every device's
-existing policy in place.
+Confirmation rechecks the entire selection before queueing anything. A change to a command's version requires
+a new confirmation even if its path stays the same. The assignment records the confirmed versions of directly
+selected manual entries and catalog commands. A blocked preview leaves every device's existing policy in place.
 
 - If the preview changes, review the remaining targets, sources and resolved paths before confirming again.
 - If no approved targets remain, the preview clears. Select at least one available approved device and preview again.

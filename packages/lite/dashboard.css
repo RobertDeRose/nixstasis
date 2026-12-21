@@ -415,7 +415,7 @@ nav a[aria-current] {
 #filters {
 	display: contents;
 }
-#device-tools :is(input, select) {
+#device-tools :is(input, select, .button) {
 	height: 2.5rem;
 }
 #device-tools select {

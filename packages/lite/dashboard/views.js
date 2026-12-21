@@ -249,15 +249,13 @@ function row(d, view, { review, selecting }, checked) {
 function showList(view, mode, count) {
 	const { model, found, now } = view;
 	const { review, selecting } = mode;
-	el("edit-visit").hidden = !review;
 	el("finish-visit").hidden = !selecting;
 	message("selected-count", selecting ? count + " selected" : "");
 	const clear = el("clear-visit");
-	clear.hidden = !review || (!found.size && !view.cleared);
 	text(clear, view.cleared ? "Undo" : "Clear list");
 	text(child(finder, "h1"), selecting ? "Edit list" : review ? "Review" : "Devices");
 	el("help").hidden = review || selecting;
-	el("device-tools").hidden = review;
+	el("filters").hidden = review;
 
 	const query = el("search", HTMLInputElement).value;
 	const filter = el("filter", HTMLSelectElement).value;
@@ -265,13 +263,17 @@ function showList(view, mode, count) {
 	const filtered = model.devices.filter((d) =>
 		review ? found.has(d.id) : matchesFilter(d, query, filter),
 	);
-	const bulk = updateBulk(view, review || selecting ? undefined : filtered);
+	const bulk = updateBulk(view, selecting ? undefined : filtered, review);
+	el("edit-visit").hidden = !review || !!bulk;
+	clear.hidden = !review || !!bulk || (!found.size && !view.cleared);
 	const devices = bulk?.devices ?? filtered;
 	list.classList.toggle("selecting", selecting || !!bulk);
 	text(
 		child(finder, ".heading p"),
 		bulk
-			? "Select devices for this action. Filtering clears hidden selections."
+			? review
+				? "Select devices from your review list for this action."
+				: "Select devices for this action. Filtering clears hidden selections."
 			: selecting
 				? "Check devices to add them. Uncheck to remove them."
 				: review
@@ -307,7 +309,9 @@ function showList(view, mode, count) {
 			: review && view.cleared
 				? "Review list cleared."
 				: bulk
-					? "No eligible devices. Check your filters or choose another action."
+					? review
+						? "No devices in this review list can run this action."
+						: "No eligible devices. Check your filters or choose another action."
 					: emptyMessage(review, model.devices.length),
 	);
 }

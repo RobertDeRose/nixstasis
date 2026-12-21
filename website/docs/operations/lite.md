@@ -408,12 +408,14 @@ or **Failed** when the service finishes. For **Unknown**, check the device befor
 
 ### Run an action on multiple devices
 
-1. On **Devices**, narrow the list with search or a status filter if needed. Open **Bulk actions**
-   and choose a task such as **APT upgrade**. The number beside each task counts eligible devices.
+1. Open **Review** to work only with devices on your review list, or use **Devices** to search or
+   filter the full list. Open **Bulk actions** and choose a task such as **APT upgrade**. The number
+   beside each task counts eligible devices in the current list.
    Lite groups quick buttons and menu actions by matching ID and label across device types.
 2. Check individual devices or choose **Select all**. Only approved, online devices offering the
-   task with no action in progress are eligible. Filtering removes hidden selections. Your review list
-   stays unchanged. **Cancel** exits without sending anything.
+   task with no action in progress are eligible. Filtering removes hidden selections. Switching
+   between **Review** and **Devices** clears the action selection. Your review list stays unchanged.
+   **Cancel** exits without sending anything.
 3. Choose **Review** and check each device name and MAC address. If a selected device changes or
    becomes unavailable, go back and review the selection again. Choose **Run action** to confirm.
 4. Check the queue summary for individual errors. Each device picks up its request independently

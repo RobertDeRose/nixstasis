@@ -1,4 +1,4 @@
-/** @fileoverview Transient Devices selection, independent of saved visit membership. */
+/** @fileoverview Transient bulk selection, independent of saved visit membership. */
 import { describeRun, submissionOnly } from "./outcome.js";
 import { groupActions, sameTarget } from "./batch.js";
 import { el, text } from "./dom.js";
@@ -23,7 +23,9 @@ let active;
 let owner = "";
 let sending = false;
 // Count every reviewed target, including requests that never returned a run ID.
-let resultSize = 0;
+/** @type {{size:number, review:boolean}|undefined} */
+let batch;
+let reviewing = false;
 /** @type {ReturnType<typeof setTimeout>|undefined} */
 let dismissTimer;
 /** @type {Map<string,string>} Device ID to the precise run acknowledged for this group. */
@@ -38,7 +40,7 @@ function cancelDismissal() {
 /** Retire the current notification and stop following its requests. */
 function dismissResult() {
 	cancelDismissal();
-	resultSize = 0;
+	batch = undefined;
 	tracked.clear();
 	result.hidden = true;
 }
@@ -83,16 +85,21 @@ function options(groups) {
  * Restrict selection to visible devices. A changed target invalidates an open
  * confirmation, even if another device with the same name just appeared.
  * @param {View|null} view Current operator snapshot.
- * @param {Device[]} [devices] Filtered list, omitted outside Devices.
+ * @param {Device[]} [devices] Devices eligible for selection on this page, before action checks.
+ * @param {boolean} [inReview] Keep Review selections separate from Devices.
  * @return {{devices:Device[], checked:Map<string,Device>}|undefined} Checkbox mode and eligible rows.
  */
-export function updateBulk(view, devices) {
+export function updateBulk(view, devices, inReview = false) {
+	if (reviewing !== inReview) {
+		reset();
+		reviewing = inReview;
+	}
 	if (view && view.visitKey !== owner) {
 		reset();
 		dismissResult();
 		owner = view.visitKey;
 	}
-	result.hidden = !devices || !resultSize;
+	result.hidden = !devices || batch?.review !== reviewing;
 	if (view && !result.hidden) renderProgress(view);
 	if (!view?.fresh || !devices) {
 		reset();
@@ -192,7 +199,7 @@ export function bindBulk(redraw, run) {
 		const targets = [...checked.values()];
 		const key = owner;
 		reset();
-		resultSize = targets.length;
+		batch = { size: targets.length, review: reviewing };
 		sending = true;
 		el("bulk-progress").hidden = true;
 		text(el("bulk-summary"), "Sending " + label + " to " + targets.length + "…");
@@ -263,7 +270,7 @@ function renderProgress(view) {
 		rows.push(row);
 	}
 	// Polls must not restart the ten seconds after the last confirmed success.
-	if (done !== resultSize) cancelDismissal();
+	if (done !== batch?.size) cancelDismissal();
 	else dismissTimer ??= setTimeout(dismissResult, 10_000);
 
 	const waiting = tracked.size - done - failed - accepted - unknown;

@@ -657,6 +657,44 @@ describe("device panel handlers", () => {
 		updateBulk({ ...view, visitKey: "other" }, [a, b]);
 		expect(control("#bulk-result").hidden).toBe(true);
 	});
+	it("keeps bulk selection and results on the list where the action starts", async () => {
+		const { bindBulk, updateBulk } = await import("../dashboard/bulk.js");
+		const a = board("a"),
+			b = board("b");
+		const { view } = setup(a);
+		view.selected = undefined;
+		view.found.add(a.id);
+		view.model = { ...operator, devices: [a, b] };
+		let review = false;
+		const render = () => updateBulk(view, review ? [a] : [a, b], review);
+		const run = vi.fn<Parameters<typeof bindBulk>[1]>().mockResolvedValue([]);
+		bindBulk(render, run);
+		const select = async () => {
+			render();
+			const menu = control("#bulk-action");
+			menu.value = [...groupActions([a], view.pending).keys()][0];
+			menu.onchange();
+			await control("#bulk-all").onclick();
+			await control("#bulk-review").onclick();
+		};
+		await select();
+		expect(render()?.checked.size).toBe(2);
+		review = true;
+		expect(render()).toBeUndefined();
+		expect(control("#bulk-dialog").open).toBe(false);
+		await select();
+		await control("#bulk-run").onclick();
+		expect(run).toHaveBeenCalledExactlyOnceWith([a], upgrade.id);
+		expect(control("#bulk-result").hidden).toBe(false);
+		review = false;
+		render();
+		expect(control("#bulk-result").hidden).toBe(true);
+		review = true;
+		render();
+		expect(control("#bulk-result").hidden).toBe(false);
+		await control("#bulk-dismiss").onclick();
+		expect([...view.found]).toEqual([a.id]);
+	});
 	it("dismisses only a fully confirmed batch 10 seconds after its last success", async () => {
 		const { bindBulk, trackRun, updateBulk } = await import("../dashboard/bulk.js");
 		const a = board("a"),

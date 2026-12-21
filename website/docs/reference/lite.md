@@ -218,8 +218,8 @@ out of the response. A failed identity lookup leaves the device list and authori
 
 ### Device list
 
-`GET /api/operator/devices` returns `now`, `email`, `scope`, `admin`, `ssh`, `limited` and `devices` in
-`data`. The optional `issuedAt` is the verified Access assertion's issue time in Unix seconds.
+`GET /api/operator/devices` returns `now`, `email`, `scope`, `admin`, `ssh`, `limited`, `review` and
+`devices` in `data`. The optional `issuedAt` is the verified Access assertion's issue time in Unix seconds.
 A change triggers a new profile lookup without fetching photos on every device poll.
 The list includes approved devices in scope and, for administrators, pending candidates. It returns
 up to 250 entries and sets `limited` when more match. Recent presses sort first, followed by reservations,
@@ -227,6 +227,15 @@ online status, display name (falling back to label then registered name) and MAC
 Administrators may supply `pendingMac` as a complete colon-separated MAC address. The Worker
 places that exact pending match first before applying the limit. Partial addresses and requests
 from non-administrators leave the order unchanged. The same visibility and pairing rules apply.
+
+`review.ids` contains the signed-in operator's saved device IDs in this scope, including eligible
+selections beyond the device list cutoff. `review.key` is an opaque guard for account and scope
+changes. Send it to `POST /api/operator/review` with a matching `Origin`, `X-Lite-Action: 1` and
+a JSON body containing `key`, `add` (boolean) and `ids` (1–250 distinct device UUIDs).
+The Worker derives ownership from the verified Access subject and current scope. It returns HTTP
+409 if the guard is stale, an addition is inaccessible or the list would exceed 250 devices.
+A successful response contains `data.ids` with the accepted additions or the IDs actually removed.
+Clear and Undo use the same operations. Review membership grants no device access.
 
 Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `lastSeen`, `online`, `web`, `failed`,
 `pressedAt` and `sharedIp`. The last field compares daily digests of public client IPs. The

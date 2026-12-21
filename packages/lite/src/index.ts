@@ -1,6 +1,7 @@
 import { actionHistory, queueAction } from "./actions.ts";
 import { deviceIcon } from "./icons.ts";
 import { operatorProfile } from "./profile.ts";
+import { editReview } from "./review.ts";
 import { operator } from "./auth.ts";
 import { body, check, json, problem } from "./common.ts";
 import { ACTIONS } from "./operator.ts";
@@ -37,13 +38,15 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		const icon = path.match(/^\/api\/operator\/devices\/([^/]+)\/icon\/([a-f0-9]{64})$/);
 		if (icon && uuid.test(icon[1])) return deviceIcon(env, user, icon[1], icon[2]);
 	}
-	const action = path.match(/^\/api\/operator\/devices\/([^/]+)\/([^/]+)$/);
-	check(req.method === "POST" && action && uuid.test(action[1]), 404, "Not found");
+	check(req.method === "POST", 404, "Not found");
 	check(
 		req.headers.get("origin") === origin && req.headers.get("X-Lite-Action") === "1",
 		403,
 		"Use the dashboard to change access",
 	);
+	if (path === "/api/operator/review") return json(await editReview(env.DB, user, await body(req)));
+	const action = path.match(/^\/api\/operator\/devices\/([^/]+)\/([^/]+)$/);
+	check(action && uuid.test(action[1]), 404, "Not found");
 	const [, id, operation] = action;
 	if (operation === "ticket") {
 		await body(req);

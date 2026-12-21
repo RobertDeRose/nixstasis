@@ -1,6 +1,6 @@
 /** @fileoverview Same-origin dashboard requests and operator response validation. */
 
-import { uuid } from "../src/constants.ts";
+import { deviceListLimit, uuid } from "../src/constants.ts";
 import {
 	activityLimit,
 	validAvatar,
@@ -80,6 +80,15 @@ function validDevice(d) {
 	);
 }
 
+/** @param {unknown} ids Device identifiers from a Review read or edit. */
+function validIds(ids) {
+	return (
+		Array.isArray(ids) &&
+		ids.length <= deviceListLimit &&
+		ids.every((id) => typeof id === "string" && uuid.test(id))
+	);
+}
+
 /**
  * @param {any} data Untrusted JSON payload.
  * @return {data is Snapshot} Whether the entire operator snapshot is valid.
@@ -93,6 +102,9 @@ export function validSnapshot(data) {
 		typeof data.admin === "boolean" &&
 		typeof data.ssh === "boolean" &&
 		typeof data.limited === "boolean" &&
+		typeof data.review?.key === "string" &&
+		/^[a-f0-9]{64}$/.test(data.review.key) &&
+		validIds(data.review.ids) &&
 		Array.isArray(data.devices) &&
 		data.devices.every(validDevice)
 	);
@@ -246,6 +258,33 @@ export function postDevice(id, action, input, validate) {
 			body: JSON.stringify(input),
 		},
 		validate,
+	);
+}
+
+/** @param {any} value Response with the IDs actually changed by this edit.
+ * @return {value is {ids:string[]}} Whether the acknowledgement is usable for undo.
+ */
+function validReviewEdit(value) {
+	return validIds(value?.ids);
+}
+
+/**
+ * Send only the edited IDs, including when navigating away from the dashboard.
+ * @param {string} key Account and group guard from the snapshot.
+ * @param {boolean} add Whether to include the IDs.
+ * @param {string[]} ids Changed selection.
+ * @return {Promise<{ids:string[]}>} Acknowledged IDs.
+ */
+export function postReview(key, add, ids) {
+	return request(
+		"/review",
+		{
+			method: "POST",
+			keepalive: true,
+			headers: { "Content-Type": "application/json", "X-Lite-Action": "1" },
+			body: JSON.stringify({ key, add, ids }),
+		},
+		validReviewEdit,
 	);
 }
 

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import {
 	SESSION_KINDS,
 	SESSION_STATES,
@@ -13,7 +13,7 @@ import {
 	openTab,
 	takeLaunch,
 } from "../dashboard/launch.js";
-import { editVisit, loadVisit, saveVisit } from "../dashboard/visit.js";
+import { editVisit, loadVisit } from "../dashboard/visit.js";
 import { dispatch, groupActions, sameTarget } from "../dashboard/batch.js";
 import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboard/api.js";
 import {
@@ -75,6 +75,7 @@ const device: Device = {
 	ssh: { fingerprint: "SHA256:verified", pinned: true, changed: false },
 };
 const operator: Snapshot = {
+	review: { key: "a".repeat(64), ids: [] },
 	now: 1000,
 	scope: "lab",
 	email: "operator@example.test",
@@ -205,55 +206,50 @@ describe("identification", () => {
 	});
 });
 
-describe("visit storage", () => {
-	afterEach(() => {
-		vi.unstubAllGlobals();
-	});
-	it("retains confirmations per tab identity", () => {
-		const storage = { getItem: vi.fn(() => '["a",null,12,"a"]'), setItem: vi.fn() };
-		vi.stubGlobal("sessionStorage", storage);
-		const first = loadVisit(operator, undefined);
-		expect([...first.found]).toEqual(["a"]);
-		expect(saveVisit(first)).toBe(true);
-		expect(storage.setItem).toHaveBeenCalledWith(first.visitKey, '["a"]');
-		expect(loadVisit(operator, first)).toBe(first);
-		storage.getItem.mockReturnValue("{");
-		for (const change of [{ scope: "other" }, { email: "other@example.test" }]) {
-			const next = loadVisit({ ...operator, ...change }, first);
-			expect(next.visitKey).not.toBe(first.visitKey);
-			expect(next.found.size).toBe(0);
-		}
-	});
-	it("clears all IDs, including hidden devices, and restores them across polls", () => {
-		const storage = { getItem: vi.fn(() => '["a","hidden"]'), setItem: vi.fn() };
-		vi.stubGlobal("sessionStorage", storage);
-		const visit = loadVisit(operator, undefined);
-		editVisit(visit, "clear");
+describe("saved Review membership", () => {
+	const first = { ...operator, review: { ...operator.review, ids: ["a"] } };
+	const save = async (_key: string, _add: boolean, ids: string[]) => ({ ids });
+	it("reconciles another browser's edits on the same identity and isolates other accounts", () => {
+		const visit = loadVisit(first, undefined);
+		expect([...visit.found]).toEqual(["a"]);
+		expect(loadVisit(operator, visit)).toBe(visit);
 		expect(visit.found.size).toBe(0);
-		expect(saveVisit(visit)).toBe(true);
-		expect(storage.setItem).toHaveBeenCalledWith(visit.visitKey, "[]");
-		editVisit(loadVisit(operator, visit), "undo");
-		expect([...visit.found]).toEqual(["a", "hidden"]);
+		expect(loadVisit({ ...first, review: { key: "b".repeat(64), ids: [] } }, visit)).not.toBe(
+			visit,
+		);
+	});
+	it("keeps pending edits through stale polls and rolls back only a failed edit", async () => {
+		const visit = loadVisit(first, undefined);
+		const fail = Promise.withResolvers<{ ids: string[] }>();
+		const write = editVisit(visit, { id: "b", add: true }, () => fail.promise);
+		await editVisit(visit, { id: "c", add: true }, save);
+		expect([...loadVisit(first, visit).found]).toEqual(["a", "b", "c"]);
+		fail.reject(new Error("Denied"));
+		await expect(write).rejects.toThrow("Denied");
+		expect([...visit.found]).toEqual(["a", "c"]);
+		expect(visit.savingReview.size).toBe(0);
+	});
+	it("restores only the devices actually removed, leaving new selections intact", async () => {
+		const visit = loadVisit({ ...first, review: { ...first.review, ids: ["a", "b"] } }, undefined);
+		await editVisit(visit, "clear", async () => ({ ids: ["b"] }));
+		expect(visit.found.size).toBe(0);
+		loadVisit(first, visit);
+		expect(loadVisit(first, undefined).cleared).toBeUndefined();
+		const post = vi.fn(save);
+		await editVisit(visit, "undo", post);
+		expect(post).toHaveBeenCalledWith(first.review.key, true, ["b"]);
+		expect([...visit.found]).toEqual(["a", "b"]);
 		expect(visit.cleared).toBeUndefined();
 	});
-	it("drops undo on reload, operator changes or a new selection", () => {
-		vi.stubGlobal("sessionStorage", undefined);
-		const visit = loadVisit(operator, undefined);
-		editVisit(visit, { id: "a", add: true });
-		editVisit(visit, "clear");
-		expect(loadVisit(operator, undefined).cleared).toBeUndefined();
-		expect(loadVisit({ ...operator, scope: "other" }, visit).cleared).toBeUndefined();
-		editVisit(visit, { id: "b", add: true });
-		editVisit(visit, "undo");
-		expect([...visit.found]).toEqual(["b"]);
-		expect(visit.cleared).toBeUndefined();
-	});
-	it("retains in-memory confirmations when storage is blocked", () => {
-		vi.stubGlobal("sessionStorage", undefined);
-		const visit = loadVisit(operator, undefined);
-		visit.found.add("a");
-		expect(saveVisit(visit)).toBe(false);
-		expect(loadVisit(operator, visit).found.has("a")).toBe(true);
+	it("checks server membership before rendering the dashboard", () => {
+		for (const review of [
+			null,
+			{},
+			{ key: true, ids: [] },
+			{ key: first.review.key, ids: [null] },
+			{ key: first.review.key, ids: ["../"] },
+		])
+			expect(validSnapshot({ ...operator, review })).toBe(false);
 	});
 });
 

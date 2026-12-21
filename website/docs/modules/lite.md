@@ -51,7 +51,10 @@ The Worker decides who can connect. The agent controls which local service the t
   Worker and Node tests without runtime-specific imports.
 - `dashboard.js` coordinates the browser modules in `dashboard/`. `api.js` sends requests and validates
   responses. `state.js` holds pure display and action rules. `controls.js` handles navigation, filters and
-  actions. `visit.js` keeps visit selections in this tab. `views.js`, `ssh.js` and `dialog.js` render the
+  actions. `visit.js` reconciles saved selections with pending edits. `src/review.ts` stores each
+  selection by Access subject, scope and device in D1. The Worker checks device visibility on
+  reads and additions. Revoking or reassigning a device removes obsolete selections.
+  `views.js`, `ssh.js` and `dialog.js` render the
   device views, SSH controls and dialogs using `dom.js`. `rename.js` keeps display name edits tied to
   the selected device and operator through dashboard refreshes.
 - The dashboard bundles Full's logo and Noto Sans font. `public/appearance.js` applies the saved theme

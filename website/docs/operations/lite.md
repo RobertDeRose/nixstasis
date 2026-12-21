@@ -116,7 +116,9 @@ Production `DB` selects `nixstasis-lite` by name. Start with a fresh database.
    already in use, confirm that the database belongs to this installation before proceeding.
 
 Check the exact name and copy its database UUID into `D1_ID`. The migrations command takes that UUID.
-Apply pending migrations before publishing the Worker. On an existing Lite database,
+Apply pending migrations before publishing the Worker. `0012_review_devices.sql` creates
+private Review lists and removes obsolete selections when a device changes scope or is revoked.
+On an existing Lite database,
 `0002_actions.sql` adds action registration and results without changing device identities or leases.
 `0003_retire_lights.sql` removes dedicated light requests. Register LED controls through
 [local actions](#register-local-actions).
@@ -264,7 +266,10 @@ send credentials from the previous installation to the new endpoint.
 ## Identify a device and open its web UI
 
 Open **Devices** in the sidebar or the phone's bottom navigation. **Review** shows the devices
-you have selected in this tab. The appearance controls follow the system by default. Choose light or
+you have selected for your account and group. Lite saves up to 250 selections in D1. Sign in
+with the same account and group on another device to pick up the list. Other operators have
+their own lists. Changes appear on the next refresh, normally within five seconds.
+The appearance controls follow the system by default. Choose light or
 dark to override it for this dashboard in the current browser.
 
 Search by display name, full label, the four digits after AP or the MAC. A debounced button press can
@@ -284,9 +289,10 @@ To select several devices, open **Review** and choose **Edit list**. Check or un
 rows to update the list immediately. Search and filters keep your selections. Choose **Done**
 to return to **Review**. You can also choose **Remove from review** in details or review.
 
-In **Review**, choose **Clear list** to remove all devices from this tab's list at once.
-**Undo** restores the list until you change the selection or reload the page. Clearing the list
-leaves approvals and active connections unchanged.
+In **Review**, choose **Clear list** to remove your saved selections in the current group.
+This applies across browsers. **Undo** in the same tab restores the devices you cleared until
+you change the selection or reload the page. Updates to other devices from another browser
+are preserved. Clearing the list leaves approvals and active connections unchanged.
 
 Choose **Open device** on a device row, then **Web UI** or **SSH terminal**. If only one destination
 is available, the row opens it directly. A new tab waits for the device and Cloudflare Access, then

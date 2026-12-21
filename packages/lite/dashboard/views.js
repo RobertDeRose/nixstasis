@@ -138,7 +138,8 @@ function updateUnit(root, d, view, page) {
 		button.dataset.revision = quick.dataset.revision;
 		button.setAttribute("aria-label", "Actions for " + name(d));
 	}
-	const confirm = child(root, ".confirm");
+	const confirm = child(root, ".confirm", HTMLButtonElement);
+	confirm.disabled = !view.fresh || !!view.savingReview?.has(d.id);
 	const added = found.has(d.id);
 	const label = visitAction(added, page);
 	text(confirm, label);
@@ -225,6 +226,7 @@ function row(d, view, { review, selecting }, checked) {
 		link.removeAttribute("href");
 		const box = child(pick, "input", HTMLInputElement);
 		box.value = d.id;
+		box.disabled = selecting && (!view.fresh || !!view.savingReview?.has(d.id));
 		box.checked = (checked ?? view.found).has(d.id);
 		box.setAttribute("aria-label", name(d) + " · " + d.mac);
 	} else {
@@ -251,7 +253,8 @@ function showList(view, mode, count) {
 	const { review, selecting } = mode;
 	el("finish-visit").hidden = !selecting;
 	message("selected-count", selecting ? count + " selected" : "");
-	const clear = el("clear-visit");
+	const clear = el("clear-visit", HTMLButtonElement);
+	clear.disabled = !view.fresh || !!view.savingReview?.size;
 	text(clear, view.cleared ? "Undo" : "Clear list");
 	text(child(finder, "h1"), selecting ? "Edit list" : review ? "Review" : "Devices");
 	el("help").hidden = review || selecting;
@@ -263,7 +266,11 @@ function showList(view, mode, count) {
 	const filtered = model.devices.filter((d) =>
 		review ? found.has(d.id) : matchesFilter(d, query, filter),
 	);
-	const bulk = updateBulk(view, selecting ? undefined : filtered, review);
+	const bulk = updateBulk(
+		view,
+		selecting || (review && view.savingReview?.size) ? undefined : filtered,
+		review,
+	);
 	el("edit-visit").hidden = !review || !!bulk;
 	clear.hidden = !review || !!bulk || (!found.size && !view.cleared);
 	const devices = bulk?.devices ?? filtered;
@@ -277,7 +284,7 @@ function showList(view, mode, count) {
 			: selecting
 				? "Check devices to add them. Uncheck to remove them."
 				: review
-					? "Devices you added in this browser tab."
+					? "Your list syncs wherever you sign in to this group."
 					: "Press the device button to move it to the top of the list.",
 	);
 	const summary = listCount(devices, review);

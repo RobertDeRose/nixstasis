@@ -1,59 +1,72 @@
-/** @fileoverview Tab-local visit storage scoped to the operator and scope. */
+/** @fileoverview Reconcile saved Review membership with edits in flight in this tab. */
+
+import { postReview } from "./api.js";
 
 /** @import {Snapshot} from "../src/operator.ts" */
 /** @import {View} from "./state.js" */
-/** @typedef {Pick<View,"found"|"visitKey"|"cleared">} Visit */
+/** @typedef {Pick<View,"found"|"visitKey"|"cleared"> & {savingReview:Set<string>}} Visit */
 /** @typedef {"clear"|"undo"|{id:string, add:boolean}} VisitEdit */
 
 /**
- * Reuse the current visit or restore selections from this tab's storage.
+ * Keep a stable owner for callbacks. A poll started before an edit must never
+ * undo it. The dashboard requests a fresh snapshot as the last write settles.
  * @param {Snapshot} data New operator snapshot.
  * @param {Visit|undefined} previous Last visit in this tab.
- * @return {Visit} In-memory selections scoped to this operator and scope.
+ * @return {Visit} Current selections for the verified operator and group.
  */
-export function loadVisit(data, previous) {
-	const key = "lite.visit." + JSON.stringify([data.scope, data.email]);
-	if (key === previous?.visitKey) return previous;
-	let found = new Set();
-	try {
-		const saved = JSON.parse(sessionStorage.getItem(key) ?? "null");
-		if (Array.isArray(saved)) found = new Set(saved.filter((id) => typeof id === "string"));
-	} catch {
-		// Storage can be unavailable in private browsing. Keep this visit in memory.
+export function loadVisit({ review }, previous) {
+	if (review.key !== previous?.visitKey)
+		return { found: new Set(review.ids), visitKey: review.key, savingReview: new Set() };
+	if (!previous.savingReview.size) {
+		previous.found = new Set(review.ids);
+		// Another browser may have already restored some or all cleared devices.
+		if (previous.cleared) {
+			for (const id of previous.found) previous.cleared.delete(id);
+			if (!previous.cleared.size) delete previous.cleared;
+		}
 	}
-	return { found, visitKey: key };
+	return previous;
 }
 
 /**
- * Keep one undo in memory for this operator until the next selection or reload.
- * @param {Visit} visit Current tab's visit.
- * @param {VisitEdit} edit Edit one device, clear the list or undo the clear.
- * @return {void}
+ * Update selection immediately. Independent device edits can save in parallel.
+ * Only restore IDs that this tab actually removed, even if another tab edited
+ * the list before the clear reached the Worker.
+ * @param {Visit} visit Current operator's list.
+ * @param {VisitEdit} edit Selection change.
+ * @param {typeof postReview} [save] Persist a single delta.
+ * @return {Promise<void>} Resolves after the Worker confirms the edit.
+ * @throws {Error} Reverts the optimistic change if the write fails.
  */
-export function editVisit(visit, edit) {
-	if (edit === "clear") {
-		if (!visit.found.size) return;
-		visit.cleared = visit.found;
-		visit.found = new Set();
-		return;
+export async function editVisit(visit, edit, save = postReview) {
+	const { found, savingReview } = visit;
+	const add = typeof edit === "string" ? edit === "undo" : edit.add;
+	const ids =
+		edit === "clear" ? [...found] : edit === "undo" ? [...(visit.cleared ?? [])] : [edit.id];
+	if (!ids.length || ids.some((id) => savingReview.has(id))) return;
+	const prior = visit.cleared;
+	if (edit === "clear") visit.cleared = new Set(ids);
+	else delete visit.cleared;
+	const undo = visit.cleared;
+	for (const id of ids) {
+		savingReview.add(id);
+		if (add) found.add(id);
+		else found.delete(id);
 	}
-	if (edit === "undo") {
-		if (visit.cleared) visit.found = visit.cleared;
-	} else if (edit.add) visit.found.add(edit.id);
-	else visit.found.delete(edit.id);
-	delete visit.cleared;
-}
-
-/**
- * Persist explicit selections when tab storage is available.
- * @param {Visit} visit Current in-memory visit.
- * @return {boolean} Whether selections will survive a reload.
- */
-export function saveVisit({ visitKey, found }) {
 	try {
-		sessionStorage.setItem(visitKey, JSON.stringify([...found]));
-		return true;
-	} catch {
-		return false;
+		const result = await save(visit.visitKey, add, ids);
+		if (undo && visit.cleared === undo) {
+			if (result.ids.length) visit.cleared = new Set(result.ids);
+			else delete visit.cleared;
+		}
+	} catch (error) {
+		for (const id of ids) {
+			if (add) found.delete(id);
+			else found.add(id);
+		}
+		if (visit.cleared === undo) visit.cleared = prior;
+		throw error;
+	} finally {
+		for (const id of ids) savingReview.delete(id);
 	}
 }

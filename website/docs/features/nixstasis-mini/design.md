@@ -67,6 +67,9 @@ Allow the client to mark one action as `quick` for direct access on the list and
 actions in the detail menu. The same request and authorization rules apply to both. An LED helper owns
 its own cutoff. Keep the visit toggle available on each device row regardless of the last action or
 button event. Only explicit technician confirmation adds a device to the visit.
+Persist the review list in D1 per verified Access subject and scope. Apply edits to individual
+memberships so concurrent changes to other devices survive. Keep bulk targets and Undo local
+to the browser tab.
 
 A lease has one operator, device, hostname and renewable expiry. Match both Access subject and email to
 identify the owner. Reserve the device atomically and save each Cloudflare resource ID. Verify the exact

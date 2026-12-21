@@ -12,6 +12,7 @@ The original plan is in the [design record](design.md).
   without changing the device hostname.
 - A button press prioritizes a device in the list. Technicians can choose **Add for review**
   on any row, including after a quick action, or select several devices at once in **Review**.
+  The list stays private to each operator and syncs across browsers in the same group.
 - A device can advertise one [local Stary action](../../operations/lite.md#register-local-actions) as
   a quick button such as **Flash LEDs**. Other actions appear in the **Actions** dropdown.
 - Technicians can [run a shared action on multiple devices](../../operations/lite.md#run-an-action-on-multiple-devices)

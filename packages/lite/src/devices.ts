@@ -11,6 +11,7 @@ import {
 } from "./common.ts";
 import { actionGrant, actionView, catalogJSON, runColumns, type ActionRow } from "./actions.ts";
 import { credential, credentialHash } from "./auth.ts";
+import { readReview, visibleDevice } from "./review.ts";
 import { reportWithIcon } from "./icons.ts";
 import { networkHint } from "./identify.ts";
 import { publicKey } from "./keys.ts";
@@ -256,8 +257,8 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 	const mac = new URL(req.url).searchParams.get("pendingMac") ?? "";
 	const pendingMac = user.admin && macAddress.test(mac) ? mac.toLowerCase() : "";
 
-	const { results } =
-		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
+	const [{ results }, review] = await Promise.all([
+		env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
     d.action_catalog,i.digest AS icon_digest,i.dark_digest,${runColumns},r.percent AS run_percent,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
     l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,
@@ -265,7 +266,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
     FROM devices d LEFT JOIN leases l ON l.device_id=d.id
     LEFT JOIN device_icons i ON i.device_id=d.id
     LEFT JOIN action_runs r ON r.device_id=d.id AND r.scope=d.scope
-    WHERE (d.status='pending' AND ?=1) OR (d.status='approved' AND d.scope=?)
+    WHERE ${visibleDevice}
     ORDER BY (d.status='pending' AND d.mac=?) DESC, pressed_at DESC,(l.id IS NOT NULL) DESC, (d.last_seen>=?) DESC,
        coalesce(d.display_name,d.label,d.name) COLLATE NOCASE,d.mac LIMIT ?`)
 			.bind(
@@ -278,10 +279,13 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 				now - onlineWindow,
 				deviceListLimit + 1,
 			)
-			.all<DeviceRow>();
+			.all<DeviceRow>(),
+		readReview(env.DB, user),
+	]);
 	return json({
 		now,
 		issuedAt: user.issuedAt,
+		review,
 		email: user.email,
 		scope: user.scope,
 		admin: user.admin,

@@ -13,7 +13,7 @@ import { bindRename, updateRename } from "./dashboard/rename.js";
 import { bindSsh, updateSsh } from "./dashboard/ssh.js";
 import { announce, el, message } from "./dashboard/dom.js";
 import { deviceHash, lockKey, name, nextExpiry } from "./dashboard/state.js";
-import { editVisit, loadVisit, saveVisit } from "./dashboard/visit.js";
+import { editVisit, loadVisit } from "./dashboard/visit.js";
 import { render, showOperator, unavailable, updateTimes } from "./dashboard/views.js";
 
 /** @import {Action, Device, Snapshot} from "./src/operator.ts" */
@@ -92,28 +92,44 @@ function redraw() {
 }
 
 /**
- * Update the visit in this tab without sending a device command.
+ * Save the review selection without sending a device command.
  * @param {Device} d Selected device.
  * @param {boolean} add Whether to include this device.
  * @return {void}
  */
 function mark(d, add) {
-	updateVisit({ id: d.id, add }, name(d) + (add ? " added for review." : " removed from review."));
+	void updateVisit(
+		{ id: d.id, add },
+		name(d) + (add ? " added for review." : " removed from review."),
+	);
 }
 
 /**
- * Apply one local edit, announce it and refresh all visit controls.
+ * Announce confirmed changes and reconcile the list after concurrent edits.
  * @param {VisitEdit} edit Selection change.
  * @param {string} status Screen reader announcement.
- * @return {void}
+ * @return {Promise<void>} Resolves after saving and reconciling this list.
  */
-function updateVisit(edit, status) {
-	if (!model || !visit) return;
-	editVisit(visit, edit);
-	const saved = saveVisit(visit);
-	announce(status);
+async function updateVisit(edit, status) {
+	if (!model || !visit || !fresh) return;
+	const owner = visit;
+	message("error");
+	const saving = editVisit(owner, edit);
 	redraw();
-	if (!saved) message("error", "Your review list will be lost if you reload this page.");
+	try {
+		await saving;
+		if (visit === owner) announce(status);
+	} catch (error) {
+		if (visit === owner)
+			message(
+				"error",
+				"Could not confirm your review list change. " +
+					(error instanceof Error ? error.message : "Refresh and try again."),
+			);
+	}
+	if (visit !== owner) return;
+	redraw();
+	if (!owner.savingReview.size) await refresh();
 }
 
 /**
@@ -271,8 +287,8 @@ bindActions(getView, change);
 bindBulk(redraw, runBatch);
 bindControls(getView, mark, change, redraw);
 el("clear-visit").onclick = () => {
-	if (visit?.cleared) updateVisit("undo", "Review list restored.");
-	else updateVisit("clear", "Review list cleared. Undo is available.");
+	if (visit?.cleared) void updateVisit("undo", "Review list restored.");
+	else void updateVisit("clear", "Review list cleared. Undo is available.");
 };
 el("refresh").onclick = () => {
 	message("error");

@@ -13,7 +13,7 @@ import { canClose, canOpen, canRun, quickAction, lockKey } from "./state.js";
 /**
  * Bind delegated device actions and recheck expiring links before navigation.
  * @param {GetView} getView Live snapshot and permissions.
- * @param {Mark} mark Update visit membership in this tab.
+ * @param {Mark} mark Update the operator's saved review list.
  * @param {Change} change Submit an action.
  * @param {() => void} render Reconcile both views.
  * @return {void}

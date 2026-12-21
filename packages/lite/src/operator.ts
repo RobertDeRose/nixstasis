@@ -212,6 +212,9 @@ export type Profile = {
 	entraPhotos?: EntraPhotos;
 };
 
+/** Saved selections for a verified Access subject and scope. */
+export type Review = { key: string; ids: string[] };
+
 /** A bounded device list for one verified operator. */
 export type Snapshot = {
 	now: number;
@@ -222,5 +225,6 @@ export type Snapshot = {
 	admin: boolean;
 	ssh: boolean;
 	limited: boolean;
+	review: Review;
 	devices: Device[];
 };

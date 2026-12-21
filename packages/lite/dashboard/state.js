@@ -15,6 +15,7 @@ import { publicKey } from "../src/keys.ts";
  * @property {boolean} dark Active color scheme, including the system preference.
  * @property {Pending} pending
  * @property {Set<string>} found
+ * @property {Set<string>} [savingReview] Membership writes awaiting a reply.
  * @property {Set<string>} [cleared] Previous selection available for undo.
  * @property {string} visitKey
  */

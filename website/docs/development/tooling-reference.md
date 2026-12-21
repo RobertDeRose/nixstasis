@@ -104,6 +104,10 @@ From `packages/client`, `mise run mock-api` sends request summaries to stderr. R
 directly is quiet by default. Use `-log=stderr` for console output or `-log=/path/to/file` to append logs to a file.
 If the file cannot be opened, the mock reports the error and falls back to stderr.
 
+The mock approves registrations immediately and returns a device UUID and runtime token that the CLI can
+save and use for polling. It does not enforce token authentication. Queued `ssh_authorize` commands carry
+their `public_key` through the next heartbeat, whether submitted individually or in a batch.
+
 Tests can embed `scripts/mock_api/api.NewHandler` and supply a logger through `api.Config.Logger`.
 Each handler keeps its own device state and is quiet unless given a logger.
 

@@ -3,7 +3,6 @@ package api
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/commands"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
@@ -88,7 +88,9 @@ func (s *server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	s.devices[id] = &deviceState{}
 	s.mu.Unlock()
 
-	s.writeJSON(w, http.StatusCreated, map[string]any{"data": map[string]string{"id": id}})
+	s.writeJSON(w, http.StatusCreated, map[string]any{
+		"data": map[string]string{"id": id, "api_token": identity.NewToken()},
+	})
 }
 
 func (s *server) handleDeviceRoutes(w http.ResponseWriter, r *http.Request) {
@@ -358,31 +360,34 @@ func parseCommands(payload any) ([]transport.CommandRequest, error) {
 }
 
 func decodeCommand(raw map[string]any) (transport.CommandRequest, error) {
-	commandID, ok := raw["command_id"].(string)
-	if !ok || commandID == "" {
+	commandID := commandString(raw["command_id"])
+	if commandID == "" {
 		return transport.CommandRequest{}, fmt.Errorf("command_id required")
 	}
-	typ, ok := raw["type"].(string)
-	if !ok || typ == "" {
+	typ := commandString(raw["type"])
+	if typ == "" {
 		return transport.CommandRequest{}, fmt.Errorf("type required")
 	}
 	payload, err := parseCommandPayload(raw["payload"])
 	if err != nil {
 		return transport.CommandRequest{}, err
 	}
-	payloadRef, ok := raw["payload_ref"].(string)
-	if !ok {
-		payloadRef = ""
-	}
-	args := parseCommandArgs(raw["args"])
 
 	return transport.CommandRequest{
 		CommandID:  commandID,
 		Type:       typ,
-		Args:       args,
+		Args:       parseCommandArgs(raw["args"]),
+		PublicKey:  commandString(raw["public_key"]),
 		Payload:    payload,
-		PayloadRef: payloadRef,
+		PayloadRef: commandString(raw["payload_ref"]),
 	}, nil
+}
+
+func commandString(raw any) string {
+	if value, ok := raw.(string); ok {
+		return value
+	}
+	return ""
 }
 
 func parseCommandPayload(raw any) (*transport.CommandPayload, error) {
@@ -418,11 +423,12 @@ func parseCommandArgs(raw any) []string {
 }
 
 func randomID() string {
-	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err != nil {
-		return fmt.Sprintf("device-%d", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(buf)
+	// The client identity store accepts canonical UUIDs, including version 4.
+	var id [16]byte
+	_, _ = rand.Read(id[:])
+	id[6] = (id[6] & 0x0f) | 0x40
+	id[8] = (id[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
 func (s *server) writeJSON(w http.ResponseWriter, status int, body any) {

@@ -79,9 +79,20 @@ defmodule Nixstasis.CommandCatalog.Resolver do
   end
 
   def preview(attrs) when is_map(attrs) do
-    device_ids = normalize_ids(Map.get(attrs, :device_ids, Map.get(attrs, "device_ids", [])))
+    ids = Map.get(attrs, :device_ids, Map.get(attrs, "device_ids", []))
 
-    with {:ok, bounds} <- preflight(attrs), do: preview_from_bounds(bounds, device_ids)
+    with {:ok, bounds} <- preflight(attrs),
+         {:ok, device_ids} <- normalize_device_ids(ids) do
+      preview_from_bounds(bounds, device_ids)
+    end
+  end
+
+  @doc "Returns sorted, distinct target UUIDs or rejects the entire malformed selection."
+  def normalize_device_ids(ids) do
+    case normalize_ids_with_invalid(ids) do
+      {valid, []} -> {:ok, Enum.sort(valid)}
+      _ -> {:error, :invalid_device_selection}
+    end
   end
 
   @doc "Resolves a checked catalog selection against the target devices' current inventories."
@@ -392,9 +403,4 @@ defmodule Nixstasis.CommandCatalog.Resolver do
 
   defp normalize_ids_with_invalid(nil), do: {[], []}
   defp normalize_ids_with_invalid(value), do: {[], [value]}
-
-  defp normalize_ids(ids) do
-    {valid, _invalid} = normalize_ids_with_invalid(ids)
-    valid
-  end
 end

@@ -24,7 +24,7 @@ different command names, but one command name cannot resolve to two different pa
 
 In the **Device Assignments** section:
 
-1. Select approved devices.
+1. Select at least one approved device.
 2. Select any mix of manual entries, manual categories, catalog commands, and catalog categories.
 3. Preview the result. The preview shows the commands each device would get, and whether each catalog command can be
    resolved on each device. Changing the selection afterwards discards the preview, so preview again before

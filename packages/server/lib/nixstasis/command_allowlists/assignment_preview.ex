@@ -7,9 +7,8 @@ defmodule Nixstasis.CommandAllowlists.AssignmentPreview do
 
   @doc "Checks combined selection limits before loading manual commands and per-device catalog paths."
   def build(attrs) do
-    device_ids = attrs["device_ids"] |> Enum.uniq() |> Enum.sort()
-
     with {:ok, bounds} <- Domain.preflight_command_policy(attrs),
+         {:ok, device_ids} <- Resolver.normalize_device_ids(attrs["device_ids"]),
          {:ok, manual} <- PolicyResolver.preview_from_bounds(bounds.manual, %{}),
          {:ok, catalog} <- Resolver.preview_from_bounds(bounds.catalog, device_ids),
          :ok <- check_selection(device_ids, bounds, catalog) do

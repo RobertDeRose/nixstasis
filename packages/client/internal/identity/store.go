@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/durable"
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
@@ -26,15 +28,6 @@ type Credentials struct {
 // Store handles persistence of the Device ID.
 type Store struct {
 	path string
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path) // #nosec G304 -- store directory path is provided by application configuration.
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }
 
 // NewStore creates a new Store instance.
@@ -71,15 +64,7 @@ func (s *Store) Load() (Credentials, error) {
 	if err := json.Unmarshal([]byte(trimmed), &credentials); err != nil {
 		return Credentials{}, fmt.Errorf("identity file is not valid JSON: %w", err)
 	}
-	if credentials.Pending() {
-		return Credentials{}, errors.New("device enrollment is pending")
-	}
-	if credentials.Reenrolling {
-		credentials.Token = credentials.ReplacementToken
-	}
-	return normalizeCredentials(Credentials{
-		UUID: credentials.UUID, Token: credentials.Token, MACAddress: credentials.MACAddress,
-	})
+	return credentials.runtime()
 }
 
 // Remove deletes the stored credentials if present.
@@ -87,7 +72,7 @@ func (s *Store) Remove() error {
 	if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return syncDir(filepath.Dir(s.path))
+	return durable.SyncDir(filepath.Dir(s.path))
 }
 
 // SaveUUID writes the UUID to the storage file.
@@ -165,7 +150,7 @@ func (s *Store) write(data []byte) error {
 	if err := os.Rename(tmpPath, s.path); err != nil {
 		return err
 	}
-	if err := syncDir(dir); err != nil {
+	if err := durable.SyncDir(dir); err != nil {
 		return err
 	}
 	success = true

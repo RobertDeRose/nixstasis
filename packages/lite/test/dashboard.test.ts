@@ -455,6 +455,12 @@ describe("SSH", () => {
 	});
 });
 
+const reviewedIdentity = {
+	key: operator.review.key,
+	mac: device.mac,
+	host: device.host,
+	name: device.label,
+};
 const upgrade = { id: "apt-upgrade", label: "APT upgrade", type: "menu" as const };
 function board(id: string): Device {
 	return { ...device, id, actions: { revision: id.toUpperCase().repeat(26), items: [upgrade] } };
@@ -540,8 +546,8 @@ describe("bulk actions", () => {
 			.mockResolvedValueOnce({ ok: true, runId: crypto.randomUUID() });
 		const result = dispatch([first, second], upgrade.id, () => view, send);
 		expect(send.mock.calls).toEqual([
-			["a", { action: upgrade.id, revision: first.actions?.revision }],
-			["b", { action: upgrade.id, revision: second.actions?.revision }],
+			["a", { ...reviewedIdentity, action: upgrade.id, revision: first.actions?.revision }],
+			["b", { ...reviewedIdentity, action: upgrade.id, revision: second.actions?.revision }],
 		]);
 		expect(await result).toEqual([{ device: first, reason: "Lost response" }]);
 		expect(send).toHaveBeenCalledTimes(2);
@@ -928,7 +934,11 @@ describe("device panel handlers", () => {
 		submit();
 		submit();
 		expect(change).toHaveBeenCalledTimes(1);
-		expect(change).toHaveBeenCalledWith(d, "run", { action: task.id, revision: actions.revision });
+		expect(change).toHaveBeenCalledWith(d, "run", {
+			...reviewedIdentity,
+			action: task.id,
+			revision: actions.revision,
+		});
 		expect(
 			actionStatus({
 				...d,
@@ -1001,6 +1011,7 @@ describe("device panel handlers", () => {
 		updateActions(view);
 		submit();
 		expect(change).toHaveBeenCalledWith(view.selected, "run", {
+			...reviewedIdentity,
 			action: "test",
 			revision: "B".repeat(26),
 		});

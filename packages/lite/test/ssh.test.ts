@@ -1,6 +1,7 @@
 import { it, expect, vi } from "vite-plus/test";
 import {
 	config,
+	confirmation,
 	call,
 	devices,
 	enroll,
@@ -185,7 +186,9 @@ it.each(["waiting", "closing"])(
 		await call(beat, report, runtime);
 		expect((await call(path + "/pin-ssh", { fingerprint }, admin)).status).toBe(200);
 		expect((await call(path + "/ssh", { publicKey: ephemeral }, sshOperator)).status).toBe(200);
-		expect((await call(path + "/run", quick, support)).status).toBe(200);
+		expect(
+			(await call(path + "/run", await confirmation(support, quick.action), support)).status,
+		).toBe(200);
 		const active = await call(beat, report, runtime);
 		expect(await active.json()).toMatchObject({
 			data: { action: quick, remote_access_profile: { name: "ssh" } },

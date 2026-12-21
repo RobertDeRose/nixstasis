@@ -37,14 +37,14 @@ Both use the same Go client.
 
 ## Client: `packages/client`
 
-| Path                      | Contents                                                                                                                                                         |
-|---------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `cmd/nixstasis/`          | The Cobra command tree.                                                                                                                                          |
-| `internal/`               | `actionjob`, `config`, `identity`, `transport`, `lite`, `telemetry`, `inventory`, `script`, `commands`, `commandpolicy`, `sshauth`, `frp`, `logging`, and `e2e`. |
-| `scripts/e2e/`            | The E2E entrypoints, journeys, and scaffolding.                                                                                                                  |
-| `scripts/mock_api/`       | A mock server API for client tests.                                                                                                                              |
-| `build/`                  | Packaging: the installed file tree with systemd units and templates, plus packaging scripts.                                                                     |
-| `Dockerfile`, `mise.toml` | The device simulator image, and the Go toolchain and client tasks.                                                                                               |
+| Path                      | Contents                                                                                                                                                                    |
+|---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `cmd/nixstasis/`          | The Cobra command tree.                                                                                                                                                     |
+| `internal/`               | `actionjob`, `config`, `durable`, `identity`, `transport`, `lite`, `telemetry`, `inventory`, `script`, `commands`, `commandpolicy`, `sshauth`, `frp`, `logging`, and `e2e`. |
+| `scripts/e2e/`            | The E2E entrypoints, journeys, and scaffolding.                                                                                                                             |
+| `scripts/mock_api/`       | A mock server API for client tests.                                                                                                                                         |
+| `build/`                  | Packaging: the installed file tree with systemd units and templates, plus packaging scripts.                                                                                |
+| `Dockerfile`, `mise.toml` | The device simulator image, and the Go toolchain and client tasks.                                                                                                          |
 
 ## Lite (`packages/lite`)
 

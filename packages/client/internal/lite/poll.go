@@ -100,6 +100,7 @@ func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeat
 	defer s.stop()
 
 	for ctx.Err() == nil {
+		hadJob := s.actions.job != nil
 		before := s.active.leaseID
 		wasTerminal := s.active.authorization.TerminalSecret != ""
 		s.heartbeat(ctx, client, id)
@@ -110,6 +111,10 @@ func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeat
 		} else if wasTerminal && s.active.leaseID == "" && s.failure == "" && ctx.Err() == nil {
 			// Publish a fresh key before a long idle interval after Stop access.
 			s.heartbeat(ctx, client, id)
+		}
+		if hadJob && s.actions.job == nil {
+			// Publish availability promptly after the final report and cleanup.
+			continue
 		}
 		select {
 		case <-ctx.Done():
@@ -147,6 +152,8 @@ func (s *session) observeUse(ctx context.Context, ready bool) bool {
 	return p.inUse
 }
 
+// heartbeat snapshots local access and job state before the exchange. Only a
+// successful response acknowledges that snapshot and can authorize new work.
 func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id string) {
 	s.access.hostKey = ""
 	if s.cfg.SSHEnabled {
@@ -156,7 +163,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		s.fail("SSH host key changed or unavailable")
 	}
 	report := transport.LiteReport{
-		Actions: s.actions.catalog, Result: s.actions.result, Progress: s.actions.observe(), Icons: s.icons,
+		Actions: s.actions.available(), Result: s.actions.result, Progress: s.actions.observe(), Icons: s.icons,
 		Status: s.status(ctx), LeaseID: s.active.leaseID, Label: s.cfg.Label, Host: s.cfg.Host,
 		SSHHostKey:       s.access.hostKey,
 		TerminalKey:      s.browser.offer(s.access.hostKey),
@@ -370,6 +377,8 @@ func (s *session) stop() {
 	s.active = lease{}
 }
 
+// stopConnector waits for SSH revocation and process exit before a replacement
+// can reuse the local authorization store or route.
 func (s *session) stopConnector() {
 	if s.cancel != nil {
 		s.watchdog.Stop()

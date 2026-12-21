@@ -285,7 +285,10 @@ function showList(view, mode, count) {
 	const summary = listCount(devices, review, count);
 	text(el("count"), bulk ? devices.length + " eligible" : summary.text);
 	el("count").classList.toggle("online", summary.online > 0);
-	/** @param {Device} d Listed device. */
+	/**
+	 * @param {Device} d Listed device.
+	 * @return {number} Sort priority, highest for the latest button press.
+	 */
 	const rank = (d) => (pressed(d, now) ? d.pressedAt : d.sharedIp && d.online ? 1 : 0);
 	devices.sort((a, b) => rank(b) - rank(a));
 	// Keep live controls mounted during polls so focus and clicks survive updates.

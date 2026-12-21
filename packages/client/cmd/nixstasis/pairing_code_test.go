@@ -51,7 +51,8 @@ func TestPairingCode(t *testing.T) {
 	}
 	requireNoCode()
 	for _, invalid := range []identity.Enrollment{
-		{UUID: id, Token: proof, ReplacementToken: identity.NewToken(), Reenrolling: true},
+		{UUID: id, Token: proof, ReplacementToken: identity.NewToken(), Retry: identity.LiteReenrollment},
+		{UUID: id, Token: proof, ReplacementToken: identity.NewToken(), Retry: identity.FullRotation},
 		{Token: proof, ReplacementToken: proof},
 	} {
 		if err := store.SaveEnrollment(invalid); err != nil {

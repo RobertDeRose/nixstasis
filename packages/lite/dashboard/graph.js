@@ -70,6 +70,7 @@ export async function loadPhoto(directory, email, button, current, display) {
 		});
 		await app.initialize();
 		const request = { scopes: ["https://graph.microsoft.com/User.Read"], loginHint: email };
+		/** @param {boolean=} interactive Allow a popup after a user gesture. */
 		const attempt = async (interactive = false) => {
 			if (!current()) return;
 			button.hidden = true;

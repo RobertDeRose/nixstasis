@@ -10,6 +10,8 @@ CREATE TABLE action_runs (
   revision TEXT NOT NULL,
   action TEXT NOT NULL,
   label TEXT NOT NULL,
+  choice_type TEXT NOT NULL CHECK(choice_type IN ('quick','menu')),
+  queued_at INTEGER NOT NULL,
   state TEXT NOT NULL CHECK(state IN ('queued','sent','succeeded','failed','cancelled')),
   expires INTEGER NOT NULL
 );

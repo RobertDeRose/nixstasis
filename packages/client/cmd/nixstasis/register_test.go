@@ -96,7 +96,7 @@ func TestPrepareRegistrationPrefersRecoveryCredentials(t *testing.T) {
 	if err := runtimeStore.Save(identity.Credentials{UUID: uuid, Token: "stale-token"}); err != nil {
 		t.Fatal(err)
 	}
-	// The previous format is used after a runtime identity save failure.
+	// A failed runtime save leaves the approved token in the retry store.
 	if err := recoveryStore.Save(identity.Credentials{UUID: uuid, Token: "current-token"}); err != nil {
 		t.Fatal(err)
 	}
@@ -361,35 +361,48 @@ func TestLiteRegistrationRejectsChangedMAC(t *testing.T) {
 	}
 }
 
-func TestLiteReenrollmentKeepsRuntimeIdentity(t *testing.T) {
-	for _, name := range []string{"id", "./id", "registration"} {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			store := identity.NewStore(dir + "/id")
-			retry := identity.NewStore(dir + "/" + name)
-			approved := identity.Credentials{UUID: "550e8400-e29b-41d4-a716-446655440000", Token: identity.NewToken(), MACAddress: firstMAC}
-			if err := store.Save(approved); err != nil {
-				t.Fatal(err)
-			}
-			pair, err := prepareRegistration(store, retry, true, detectMAC(firstMAC))
-			if err != nil || pair.Token == approved.Token || pair.ReplacementToken != approved.Token {
-				t.Fatalf("invalid retry proposal: %v", err)
-			}
-			if got, err := store.Load(); err != nil || got != approved {
-				t.Fatalf("lost runtime identity during retry: %v", err)
-			}
-			if got, err := prepareRegistration(store, retry, true, detectMAC(firstMAC)); err != nil || got != pair {
-				t.Fatalf("restart lost proposal: %v", err)
-			}
-			if err := store.Save(approved); err != nil {
-				t.Fatal(err)
-			}
-			if err := removeRegistrationProof(dir+"/id", dir+"/"+name); err != nil {
-				t.Fatal(err)
-			}
-			if got, err := store.LoadEnrollment(); err != nil || got.Reenrolling || got.Token != approved.Token || got.ReplacementToken != "" {
-				t.Fatalf("final save retained retry state: %v", err)
-			}
-		})
+func TestReenrollmentKeepsRuntimeIdentity(t *testing.T) {
+	for _, mode := range []identity.RetryMode{identity.FullRotation, identity.LiteReenrollment} {
+		lite := mode == identity.LiteReenrollment
+		for _, name := range []string{"id", "./id", "registration"} {
+			t.Run(string(mode)+"/"+name, func(t *testing.T) {
+				dir := t.TempDir()
+				store := identity.NewStore(dir + "/id")
+				retry := identity.NewStore(dir + "/" + name)
+				approved := identity.Credentials{UUID: "550e8400-e29b-41d4-a716-446655440000", Token: identity.NewToken(), MACAddress: firstMAC}
+				if err := store.Save(approved); err != nil {
+					t.Fatal(err)
+				}
+				pair, err := prepareRegistration(store, retry, lite, detectMAC(firstMAC))
+				if err != nil || pair.Retry != mode || pair.Token == pair.ReplacementToken {
+					t.Fatalf("invalid retry proposal: %v", err)
+				}
+				if lite && pair.ReplacementToken != approved.Token {
+					t.Fatal("Lite replaced the approved proposal")
+				}
+				if !lite && pair.Token != approved.Token {
+					t.Fatal("Full replaced the current credential before exchange")
+				}
+				if _, err := prepareRegistration(store, retry, !lite, detectMAC(firstMAC)); err == nil {
+					t.Fatal("reused credentials in the wrong mode")
+				}
+				if got, err := store.Load(); err != nil || got != approved {
+					t.Fatalf("lost runtime identity during retry: %v", err)
+				}
+				if got, err := prepareRegistration(store, retry, lite, detectMAC(firstMAC)); err != nil || got != pair {
+					t.Fatalf("restart lost proposal: %v", err)
+				}
+				approved.Token = pair.ReplacementToken
+				if err := store.Save(approved); err != nil {
+					t.Fatal(err)
+				}
+				if err := removeRegistrationProof(dir+"/id", dir+"/"+name); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := store.LoadEnrollment(); err != nil || got.Retry != "" || got.Token != approved.Token || got.ReplacementToken != "" {
+					t.Fatalf("final save retained retry state: %v", err)
+				}
+			})
+		}
 	}
 }

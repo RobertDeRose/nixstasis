@@ -46,6 +46,24 @@ export function actionTarget(d) {
 }
 
 /**
+ * @param {Snapshot} model Snapshot the operator reviewed.
+ * @param {Device} d Reviewed device with a registered catalog.
+ * @param {string} action Selected local ID.
+ * @return {Record<string,string>} Confirmation fields for one action request.
+ */
+export function runInput(model, d, action) {
+	if (!d.actions) throw new Error("Review the device actions again.");
+	return {
+		key: model.review.key,
+		mac: d.mac,
+		host: d.host ?? "",
+		name: name(d),
+		action,
+		revision: d.actions.revision,
+	};
+}
+
+/**
  * @param {Device} device Reported image references.
  * @param {boolean} dark Active dashboard theme.
  * @return {string|null} The current image digest or null for the built-in illustration.

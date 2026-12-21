@@ -6,7 +6,7 @@ import { pickTarget } from "./bulk.js";
 import { browserUrl } from "./launch.js";
 import { child, el } from "./dom.js";
 import { ask, closeDialog } from "./dialog.js";
-import { canClose, canOpen, canRun, quickAction, lockKey } from "./state.js";
+import { canClose, canOpen, canRun, quickAction, lockKey, runInput } from "./state.js";
 
 /** @import {Change, GetView, Mark} from "../dashboard.js" */
 
@@ -75,7 +75,7 @@ export function bindControls(getView, mark, change, render) {
 					button.dataset.revision !== d.actions.revision
 				)
 					return;
-				void change(d, "run", { action: choice.id, revision: d.actions.revision });
+				void change(d, "run", runInput(view.model, d, choice.id));
 				break;
 			}
 			case "open":

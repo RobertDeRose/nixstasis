@@ -1,12 +1,7 @@
 import { visibleDevice, visibilityArgs } from "./visibility.ts";
-import { check, hash, type Operator } from "./common.ts";
+import { check, operatorKey, type Operator } from "./common.ts";
 import { deviceListLimit, uuid } from "./constants.ts";
 import type { Review } from "./operator.ts";
-
-/** Bind edits from an open tab to the verified identity that loaded it. */
-function reviewKey(user: Operator) {
-	return hash(JSON.stringify([user.subject, user.scope]));
-}
 
 /**
  * Read the operator's own selections, including rows beyond the device list cutoff.
@@ -19,7 +14,7 @@ export async function readReview(db: D1Database, user: Operator): Promise<Review
     WHERE v.subject=? AND v.scope=? AND ${visibleDevice}`)
 		.bind(user.subject, user.scope, ...visibilityArgs(user))
 		.all<{ id: string }>();
-	return { key: await reviewKey(user), ids: results.map((row) => row.id) };
+	return { key: await operatorKey(user), ids: results.map((row) => row.id) };
 }
 
 /**
@@ -30,7 +25,7 @@ export async function readReview(db: D1Database, user: Operator): Promise<Review
  */
 export async function editReview(db: D1Database, user: Operator, input: Record<string, unknown>) {
 	const { key, ids, add } = input;
-	check(key === (await reviewKey(user)), 409, "Your account or group changed. Refresh the list.");
+	check(key === (await operatorKey(user)), 409, "Your account or group changed. Refresh the list.");
 	check(
 		typeof add === "boolean" &&
 			Array.isArray(ids) &&

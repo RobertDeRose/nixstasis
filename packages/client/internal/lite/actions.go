@@ -93,13 +93,20 @@ func loadActions(entries []config.LiteAction, runtime script.RuntimeConfig) (act
 	return jobs, nil
 }
 
+// available withholds the catalog until both launch and durable cleanup finish.
+func (a *actionRunner) available() *transport.ActionCatalog {
+	if a.job != nil || a.done != nil {
+		return nil
+	}
+	return a.catalog
+}
+
 // receive retires the acknowledged result and consumes a single-use selection.
 // The poller stays responsive to access revocation during a run.
 func (a *actionRunner) receive(ctx context.Context, req *transport.ActionRequest) {
-	if !a.acknowledge() {
-		return
-	}
-	if req == nil || a.catalog == nil || a.done != nil || req.Revision != a.catalog.Revision ||
+	catalog := a.available()
+	a.acknowledge()
+	if req == nil || catalog == nil || req.Revision != catalog.Revision ||
 		!validUUID(req.ID) || ctx.Err() != nil {
 		return
 	}
@@ -109,14 +116,14 @@ func (a *actionRunner) receive(ctx context.Context, req *transport.ActionRequest
 		return
 	}
 	if cfg, ok := a.async[req.Action]; ok {
-		job, err := cfg.Begin(req.ID, time.Now())
+		var err error
+		a.job, err = cfg.Begin(req.ID, time.Now())
 		if err != nil {
 			slog.Warn("Cannot persist action request", "error", err)
 			a.progress = &actionjob.Report{ID: req.ID, State: "failed", Message: "Cannot record request"}
 			a.catalog = &transport.ActionCatalog{Revision: rand.Text(), Items: a.catalog.Items}
 			return
 		}
-		a.job = job
 	}
 	done := make(chan transport.ActionResult, 1)
 	a.done = done
@@ -170,17 +177,16 @@ func (a *actionRunner) registerJob(entry config.LiteAction, choice *transport.Ac
 }
 
 // acknowledge keeps the device slot locked until delivery of a terminal result.
-func (a *actionRunner) acknowledge() bool {
+func (a *actionRunner) acknowledge() {
 	a.result = nil
 	if a.progress != nil && a.progress.State != "running" {
 		if a.job != nil {
 			if err := a.job.Acknowledge(); err != nil {
 				slog.Warn("Cannot release action request", "error", err)
-				return false
+				return
 			}
 		}
 		a.job = nil
 		a.progress = nil
 	}
-	return a.job == nil
 }

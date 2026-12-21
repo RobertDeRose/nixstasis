@@ -1,7 +1,9 @@
 import { it, expect } from "vite-plus/test";
 import {
 	admin,
+	signed,
 	config,
+	confirmation,
 	support,
 	other,
 	call,
@@ -15,13 +17,18 @@ import { historyLimit, validCatalog } from "../src/operator.ts";
 const revision = "A".repeat(26);
 const items = [{ id: "inspect", label: "Check panel", type: "menu" }];
 const actions = { revision, items };
-const selection = { action: "inspect", revision };
+const choiceInput = { action: "inspect", revision };
 const report = { ...present, capabilities: [...present.capabilities, "actions-v1"], actions };
 
 async function setup() {
 	const { beat, path } = await enroll();
 	expect((await call(beat, report, runtime)).status).toBe(200);
-	return { beat, path, run: path + "/run" };
+	return {
+		beat,
+		path,
+		run: path + "/run",
+		selection: await confirmation(support, choiceInput.action),
+	};
 }
 
 it("registers only bounded choices, never code, paths, or ambiguous IDs", async () => {
@@ -54,8 +61,43 @@ it("registers only bounded choices, never code, paths, or ambiguous IDs", async 
 	expect((await devices(support))[0].actions).toBeNull();
 });
 
+it("binds the write to the reviewed operator and device, independent of heartbeat and sign-in times", async () => {
+	const { beat, path, run, selection } = await setup();
+	expect((await call(run, choiceInput, support)).status).toBe(400);
+	for (const jwt of [
+		await signed(support, undefined, "another-subject"),
+		await signed(admin, undefined, "sub-" + support),
+	]) {
+		expect((await call(run, selection, undefined, { "Cf-Access-Jwt-Assertion": jwt })).status).toBe(
+			409,
+		);
+	}
+	expect((await call(run, { ...selection, mac: "other" }, support)).status).toBe(409);
+	await call(beat, { ...report, host: "new.local" }, runtime);
+	expect((await call(run, selection, support)).status).toBe(409);
+	const updated = { ...selection, host: "new.local" };
+	expect((await call(path + "/rename", { name: "West panel", previous: "" }, admin)).status).toBe(
+		200,
+	);
+	expect((await call(run, updated, support)).status).toBe(409);
+	expect(await config.DB.prepare("SELECT count(*) AS n FROM action_runs").first("n")).toBe(0);
+	expect(
+		await config.DB.prepare("SELECT count(*) AS n FROM audit WHERE action LIKE 'action:%'").first(
+			"n",
+		),
+	).toBe(0);
+	const reviewed = await confirmation(support, choiceInput.action);
+	await call(beat, { ...report, host: "new.local" }, runtime);
+	const renewed = await signed(support, undefined, undefined, {
+		iat: Math.floor(Date.now() / 1000),
+	});
+	expect(
+		(await call(run, reviewed, undefined, { "Cf-Access-Jwt-Assertion": renewed })).status,
+	).toBe(200);
+});
+
 it("requires a scoped operator, a current selection and an online approved device", async () => {
-	const { run } = await setup();
+	const { run, selection } = await setup();
 	expect((await call(run, selection, other)).status).toBe(409);
 	expect((await call(run, { ...selection, args: [] }, support)).status).toBe(400);
 	expect((await call(run, { ...selection, revision: "B".repeat(26) }, support)).status).toBe(409);
@@ -70,9 +112,9 @@ it("requires a scoped operator, a current selection and an online approved devic
 });
 
 it.each([true, false])("delivers once and records a bounded result (%s)", async (success) => {
-	const { run, beat } = await setup();
+	const { run, beat, selection } = await setup();
 	expect((await call(run, selection, support)).status).toBe(200);
-	expect((await call(run, selection, admin)).status).toBe(409);
+	expect((await call(run, await confirmation(admin, choiceInput.action), admin)).status).toBe(409);
 	expect((await devices(support))[0].run?.state).toBe("queued");
 	const [one, two] = await Promise.all([call(beat, report, runtime), call(beat, report, runtime)]);
 	const replies = await Promise.all(
@@ -81,7 +123,7 @@ it.each([true, false])("delivers once and records a bounded result (%s)", async 
 	const deliveries = replies.flatMap((r) => (r.data.action ? [r.data.action] : []));
 	expect(deliveries).toHaveLength(1);
 	const id = deliveries[0].id;
-	expect(deliveries[0]).toEqual({ ...selection, id, expires_at_ms: expect.any(Number) });
+	expect(deliveries[0]).toEqual({ ...choiceInput, id, expires_at_ms: expect.any(Number) });
 	expect((await devices(admin))[0].run?.state).toBe("sent");
 	await call(beat, { ...report, action_result: { id: crypto.randomUUID(), success } }, runtime);
 	expect((await devices(support))[0].run?.state).toBe("sent");
@@ -98,7 +140,7 @@ it.each([true, false])("delivers once and records a bounded result (%s)", async 
 	});
 	expect((await call(run, selection, support)).status).toBe(409);
 	expect(
-		(await call(run, { action: "inspect", revision: updated.actions.revision }, support)).status,
+		(await call(run, { ...selection, revision: updated.actions.revision }, support)).status,
 	).toBe(200);
 	expect(
 		await config.DB.prepare("SELECT count(*) AS n FROM audit WHERE lease_id=?").bind(id).first("n"),
@@ -106,7 +148,7 @@ it.each([true, false])("delivers once and records a bounded result (%s)", async 
 });
 
 it("cancels queued actions after scope loss, catalog withdrawal or rejection", async () => {
-	const { run, beat, path } = await setup();
+	const { run, beat, path, selection } = await setup();
 	const { data } = await (await call(run, selection, support)).json<{ data: { runId: string } }>();
 	const checkCancellation = async () => {
 		const cancelled = { id: data.runId, state: "cancelled", started: null, finished: null };
@@ -120,18 +162,18 @@ it("cancels queued actions after scope loss, catalog withdrawal or rejection", a
 	config.OPERATORS = JSON.stringify({ [admin]: { scope: "lab", admin: true } });
 	expect(await (await call(beat, report, runtime)).json()).not.toHaveProperty("data.action");
 	await checkCancellation();
-	expect((await call(run, selection, admin)).status).toBe(200);
+	expect((await call(run, await confirmation(admin, choiceInput.action), admin)).status).toBe(200);
 	await checkCancellation();
 	await call(beat, present, runtime);
 	expect((await devices(admin))[0].run?.state).toBe("cancelled");
 	await call(beat, report, runtime);
-	expect((await call(run, selection, admin)).status).toBe(200);
+	expect((await call(run, await confirmation(admin, choiceInput.action), admin)).status).toBe(200);
 	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
 	expect(await config.DB.prepare("SELECT state FROM action_runs").first("state")).toBe("cancelled");
 });
 
 it("never silently retries a dropped response", async () => {
-	const { run, beat } = await setup();
+	const { run, beat, selection } = await setup();
 	await call(run, selection, support);
 	await call(beat, report, runtime);
 	await config.DB.prepare("UPDATE action_runs SET expires=0").run();
@@ -148,13 +190,13 @@ it("routes quick and menu choices through one scoped registry and request slot",
 	const mixed = { ...report, actions: { revision, items: [fast, ...items] } };
 	await call(beat, mixed, runtime);
 	expect((await devices(support))[0].actions).toEqual(mixed.actions);
-	const request = { action: fast.id, revision };
+	const request = await confirmation(support, fast.id);
 	const run = path + "/run";
 	expect((await call(run, request, other)).status).toBe(409);
 	expect((await call(run, request, support)).status).toBe(200);
-	expect((await call(run, selection, admin)).status).toBe(409);
+	expect((await call(run, await confirmation(admin, choiceInput.action), admin)).status).toBe(409);
 	const response = await call(beat, mixed, runtime);
-	expect(await response.json()).toMatchObject({ data: { action: request } });
+	expect(await response.json()).toMatchObject({ data: { action: { action: fast.id, revision } } });
 	expect((await devices(support))[0].run).toMatchObject({ label: fast.label, state: "sent" });
 	expect((await call(path + "/flash", {}, admin)).status).toBe(404);
 	expect((await call(path + "/stop", {}, admin)).status).toBe(404);
@@ -163,7 +205,7 @@ it("routes quick and menu choices through one scoped registry and request slot",
 it.each(["succeeded", "failed"])(
 	"ties asynchronous %s to one delivery and archives it",
 	async (state) => {
-		const { beat, path, run } = await setup();
+		const { beat, path, run, selection } = await setup();
 		const choice = { ...items[0], timeout: 3600 };
 		for (const timeout of [0, 89, 100000, 1.2, "3600"])
 			expect(validCatalog({ revision, items: [{ ...choice, timeout }] })).toBe(false);
@@ -220,8 +262,17 @@ it.each(["succeeded", "failed"])(
 		expect((await call(run, second, support)).status).toBe(409);
 		const code = state === "failed" ? 100 : 0;
 		const final = { id, state, message: "Final result", exit_code: code };
-		for (const update of [final, final, progress])
-			await call(beat, { ...next, action_progress: update }, runtime);
+		for (const update of [final, final, progress]) {
+			const reply = await call(
+				beat,
+				{ ...next, actions: undefined, action_progress: update },
+				runtime,
+			);
+			expect(await reply.json()).not.toHaveProperty("data.action");
+		}
+		expect((await devices(support))[0].actions).toBeNull();
+		expect((await call(run, second, support)).status).toBe(409);
+		await call(beat, next, runtime);
 		expect((await devices(support))[0].run).toMatchObject({ id, state, exitCode: code });
 		expect((await devices(support))[0].run).not.toHaveProperty("percent");
 		expect((await call(run, second, support)).status).toBe(200);
@@ -252,7 +303,7 @@ it.each(["succeeded", "failed"])(
 );
 
 it("bounds history and keeps newer actions separate after a reporting timeout", async () => {
-	const { run, beat, path } = await setup();
+	const { run, beat, path, selection } = await setup();
 	const timed = { ...report, actions: { revision, items: [{ ...items[0], timeout: 600 }] } };
 	await call(beat, timed, runtime);
 	let previous = "";
@@ -292,7 +343,7 @@ it("lists live and archived actions across approved devices only in the sign-in 
 				await call(endpoint, undefined, as)
 			).json<{ data: import("../src/operator.ts").Activity }>()
 		).data;
-	const { run, path } = await setup();
+	const { run, path, selection } = await setup();
 	expect((await call(endpoint)).ok).toBe(false);
 	expect((await feed(support)).entries).toEqual([]);
 	const ack = await (await call(run, selection, support)).json<{ data: { runId: string } }>();

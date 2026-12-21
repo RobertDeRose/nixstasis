@@ -18,11 +18,13 @@ The original plan is in the [design record](design.md).
   device row and in device details.
 - Technicians can [run a shared action on multiple devices](../../operations/lite.md#run-an-action-on-multiple-devices)
   from **Bulk actions** on Devices or Review. They confirm the visible targets before dispatch.
+  The Worker checks the operator and displayed identity again when queuing each request.
   The dashboard tracks each acknowledged request by its run ID. For quick and menu actions,
   **Request accepted** confirms script submission and **Completed** confirms a tracked job succeeded.
 - [Background jobs](../../operations/lite.md#report-a-background-job) can report progress and final
   results. Devices shows a progress bar below each hostname while a request is pending. Tracked
-  jobs can supply a percentage. The device view shows recent requests, operators and elapsed time.
+  jobs can supply a percentage. The device offers actions again after final delivery and cleanup.
+  The device view shows recent requests, operators and elapsed time.
 - [Activity](../../operations/lite.md#review-activity) shows current and past requests across
   approved devices. Operators can filter failures and find earlier results after another action.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after

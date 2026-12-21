@@ -1,6 +1,7 @@
 import { it, expect, vi } from "vite-plus/test";
 import {
 	config,
+	confirmation,
 	signed,
 	call,
 	devices,
@@ -209,7 +210,9 @@ it.each([undefined, "null", "[]", "false", "bad JSON"])(
 		const { path, beat } = await enroll();
 		await call(beat, identifying, runtime);
 		expect((await call(path + "/open", {}, support)).status).toBe(200);
-		expect((await call(path + "/run", quick, support)).status).toBe(200);
+		expect(
+			(await call(path + "/run", await confirmation(support, quick.action), support)).status,
+		).toBe(200);
 		Object.assign(config, { OPERATORS: value });
 		expect((await call(api, undefined, admin)).status).toBe(503);
 		const res = await call(beat, identifying, runtime);

@@ -247,7 +247,7 @@ export function postAction(id, action, input) {
 
 /**
  * @param {string} id Device ID.
- * @param {Record<string,string>} input Selected action and catalog revision.
+ * @param {Record<string,string>} input Reviewed operator, device identity and catalog selection.
  * @return {Promise<{ok:true, runId:string}>} Confirmed request and its tracking ID.
  * @throws {Error} If the Worker cannot confirm a specific run.
  */

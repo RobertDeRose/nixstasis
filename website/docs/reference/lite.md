@@ -143,10 +143,14 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
 With `actions-v1`, `actions` carries a `revision` (26 uppercase base32 characters) and `items`, each
 containing `id`, `label`, `type` (`quick` or `menu`) and, for background jobs, `timeout` in seconds.
 The revision changes on startup and after each script execution. A missing or malformed catalog
-withdraws the choices. Ordinary scripts return `action_result` with the request UUID in `id` and a
+withdraws the choices. The agent omits the catalog while a script runs or a tracked request
+awaits cleanup. With `actions-v1`, the Worker still accepts feedback without a catalog and
+returns no new action. Ordinary scripts return `action_result` with the request UUID in `id` and a
 boolean `success`. Background jobs return `action_progress` using the following local contract.
 
-The poller writes `<status>.request` with `id` and `deadline` (Unix milliseconds). The job writes
+The poller writes `<status>.request` with `id` and `deadline` (Unix milliseconds). It syncs the
+file and its directory before launching the script. If publication or sync fails, it reports failure
+without launching. The job writes
 a regular JSON file of at most 1,024 bytes at the configured status path. For example,
 
 ```json
@@ -168,7 +172,9 @@ allows up to 96 ASCII letters, digits, spaces and punctuation from `.,:()/_+-`. 
 invalid or stale record cannot confirm success. The poller reports `unconfirmed` at the deadline
 if no valid final result is available. A launcher error after the request is saved cannot confirm
 failure. The poller continues observing the job and keeps its request until the heartbeat carrying
-the final report succeeds.
+the final report succeeds. It removes only the matching request and syncs the directory even if
+the file is already absent. On cleanup failure the poller repeats the final report and retries
+cleanup after each successful heartbeat. A different request ID blocks removal.
 
 HTTP 200 returns `commands: []`. Lite rejects nonempty command lists. An optional `action` supplies
 a request UUID in `id`, the chosen ID in `action`, the device revision and `expires_at_ms`. The
@@ -231,8 +237,8 @@ places that exact pending match first before applying the limit. Partial address
 from non-administrators leave the order unchanged. The same visibility and pairing rules apply.
 
 `review.ids` contains the signed-in operator's saved device IDs in this scope, including eligible
-selections beyond the device list cutoff. `review.key` is an opaque guard for account and scope
-changes. Send it to `POST /api/operator/review` with a matching `Origin`, `X-Lite-Action: 1` and
+selections beyond the device list cutoff. `review.key` binds action requests and list edits to the verified
+Access subject, email and scope. A renewed token for the same identity keeps the same key. Send it to `POST /api/operator/review` with a matching `Origin`, `X-Lite-Action: 1` and
 a JSON body containing `key`, `add` (boolean) and `ids` (1–250 distinct device UUIDs).
 The Worker derives ownership from the verified Access subject and current scope. It returns HTTP
 409 if the guard is stale, an addition is inaccessible or the list would exceed 250 devices.
@@ -283,12 +289,22 @@ scope or enrollment state has changed. A rejection with pairing fields cannot re
 | `approve`  | `code`, `scope`            | Administrator matches the pending device's pairing code and assigns the displayed scope.                                                |
 | `reject`   | `code`, `scope` if pending | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
 | `rename`   | `name`, `previous`         | Administrator changes or clears the display name of an approved device in scope.                                                        |
-| `run`      | `action`, `revision`       | Request one advertised ID on an online device in scope. Only one request can be pending per device.                                     |
+| `run`      | Six fields below           | Request one advertised action on an online device in scope. Only one request can be pending per device.                                 |
 | `open`     | None                       | Reserve web access on an online device advertising web support.                                                                         |
 | `pin-ssh`  | `fingerprint`              | Administrator supplies the reported key's `SHA256:…` fingerprint. Requires an online device, a new pin and no lease, including cleanup. |
 | `ssh`      | `publicKey`                | SSH operator supplies a temporary Ed25519 key distinct from the online device's verified, pinned key.                                   |
 | `terminal` | None                       | SSH operator reserves the device's advertised temporary key for the browser terminal on a pinned device.                                |
 | `close`    | `lease`                    | Owner or scoped administrator stops the matching lease by UUID.                                                                         |
+
+For `run`, send exactly six strings from the reviewed snapshot.
+
+- `key` is `review.key`. Use the device UUID in the request path.
+- `mac` is the listed MAC address. `host` is the reported hostname or an empty string for null.
+- `name` is the first nonempty value among `displayName`, `label`, `name` and `mac`.
+- `action` is the selected public ID. `revision` is that device's `actions.revision`.
+
+A changed operator, device identity or revision, a busy slot or lost eligibility returns HTTP 409.
+Refresh and review the target again. A routine heartbeat with the same details preserves the selection.
 
 For `rename`, send the previous `displayName` in `previous`, using an empty string for null. Send a
 single line of up to 64 characters in `name` or an empty string to restore the reported name. HTTP 409
@@ -309,8 +325,8 @@ submission. The request waits up to 90 seconds for pickup. The Worker rechecks t
 A changed catalog, device revocation or lost scope cancels pending work. The Worker marks a selection
 sent before returning it once, with a 30-second delivery deadline. After 90 seconds without a
 report the outcome is unconfirmed. A tracked job retains the device slot until its final report
-or its advertised timeout plus 90 seconds from dispatch, whichever comes first. A new operator
-request is required to try again.
+or its advertised timeout plus 90 seconds from dispatch, whichever comes first. Even after that
+reservation ends, a new request requires the device to advertise its catalog again.
 See [Register local actions](../operations/lite.md#register-local-actions) for a working example.
 
 ### Native SSH

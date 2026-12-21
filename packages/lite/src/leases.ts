@@ -199,7 +199,7 @@ async function confirmAccess(env: Env, row: Lease, path: string) {
  *
  * @param options Temporary public key, or a browser terminal request.
  * @return Reservation ID after successful provisioning.
- * @throws Problem if access is unavailable or provisioning fails. A failed attempt reserves the route until cleanup.
+ * @throws Problem if access is unavailable or provisioning fails. After reservation, provisioning failure holds the route until cleanup.
  */
 export async function open(
 	env: Env,

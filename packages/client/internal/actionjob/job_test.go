@@ -1,6 +1,7 @@
 package actionjob
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -99,5 +100,39 @@ func TestObservePercent(t *testing.T) {
 		if got := observe(state, "100"); got.State != "running" || got.Percent != nil {
 			t.Fatal("invalid terminal report", got)
 		}
+	}
+}
+
+func TestDirectorySyncRecovery(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{Status: filepath.Join(dir, "job.json"), Timeout: time.Hour}
+	failure := errors.New("directory sync failed")
+	fail := func(path string) error {
+		if path != dir {
+			t.Fatalf("wrong directory %s", path)
+		}
+		return failure
+	}
+	job, err := cfg.begin(id, time.Now(), fail)
+	if job == nil || !errors.Is(err, failure) {
+		t.Fatalf("expected a failed launch with cleanup pending: %v", err)
+	}
+	if existing, err := cfg.Resume(); err != nil || existing == nil || existing.ID != id {
+		t.Fatal("published request lost", err)
+	}
+	if err := job.acknowledge(fail); !errors.Is(err, failure) {
+		t.Fatal("removal sync failure lost", err)
+	}
+	if existing, err := cfg.Resume(); err != nil || existing != nil {
+		t.Fatal("request still linked", err)
+	}
+	if err := job.acknowledge(fail); !errors.Is(err, failure) {
+		t.Fatal("sync not retried", err)
+	}
+	if err := job.Acknowledge(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Begin(id, time.Now()); err != nil {
+		t.Fatal("slot still blocked", err)
 	}
 }

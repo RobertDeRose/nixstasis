@@ -10,7 +10,8 @@
 
 Nixstasis is an IoT monitoring and remote access platform. The Linux agent uses the Full deployment by default,
 with Phoenix and FRP running under Compose. [Nixstasis Lite](website/docs/operations/lite.md) pairs the same agent with
-a Cloudflare Worker for enrollment, device identification and time-limited web or native SSH access.
+a Cloudflare Worker for enrollment, device identification, registered local actions and time-limited access
+over the web, native SSH or browser SSH.
 
 ## Key Components
 
@@ -314,21 +315,12 @@ flowchart TB
 
 ## FRP (Fast Reverse Proxy)
 
-This service has two components:
+Full uses `frps` at the gateway and `frpc` on the device. The agent starts the client for an authorized
+remote access lease. It builds the web route name from `atom-` and the registered device UUID in lowercase
+without hyphens. Other routes append their route name. See the
+[client FRP manager](website/docs/modules/client-frp-manager.md) and [FRP gateway](website/docs/modules/gateway-frp.md).
 
-- `frps`: The server, which must run on the same server as Nixstasis and must have a wildcard domain name assigned to
-  the IP Address that the server is running. The IP Address must be publicly reachable on the Internet.
-- `frpc`: This is the client that must be deployed on the devices that Nixstasis will monitor and provide remote access.
-
-These services are configured using a `toml` file. See the FRP docs for configuration details.
-
-This repo includes a fully deployable configuration for the server designed for this service. It currently supports both
-`ssh` and `https` proxying. This allows Nixstasis to provide remote access to the device's Web UI (Cockpit) and to
-connect to the device via a terminal using `ssh` if for some reason the Web UI becomes unreachable due to a
-configuration issue.
-
-The client derives its FRP name from the registered device UUID. See the
-[FRP manager](website/docs/modules/client-frp-manager.md) for naming and profile selection.
+[Lite](website/docs/modules/lite.md) uses Cloudflare Tunnel with a hostname assigned to each lease.
 
 ## Caddy Server
 

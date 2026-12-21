@@ -12,6 +12,10 @@ ensure_group() {
   fi
 }
 
+#######################################
+# Set the poller's state directory and disable interactive login. Updating an
+# existing account changes its home setting without moving its files.
+#######################################
 ensure_service_user() {
   if ! getent passwd nixstasis > /dev/null; then
     useradd --system --create-home --home-dir /var/lib/nixstasis \
@@ -21,6 +25,10 @@ ensure_service_user() {
   fi
 }
 
+#######################################
+# Set the SSH support account's home and interactive shell. Keep it separate
+# from the non-login poller and the account that authorizes temporary keys.
+#######################################
 ensure_support_user() {
   if ! getent passwd nixstasis-support > /dev/null; then
     useradd --system --create-home --home-dir /var/lib/nixstasis-support \

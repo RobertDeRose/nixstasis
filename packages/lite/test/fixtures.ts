@@ -8,6 +8,7 @@ import {
 } from "cloudflare:test";
 import { beforeEach, expect, vi } from "vite-plus/test";
 import { generateKeyPair, SignJWT } from "jose";
+import { runInput } from "../dashboard/state.js";
 import worker from "../src/index.ts";
 import type { Snapshot } from "../src/operator.ts";
 import { hash } from "../src/common.ts";
@@ -76,10 +77,17 @@ async function call(path: string, data?: unknown, as?: string, override?: Record
 	await waitOnExecutionContext(ctx);
 	return res;
 }
-async function devices(email: string) {
+async function snapshot(email: string) {
 	const res = await call(api, undefined, email);
 	expect(res.status).toBe(200);
-	return (await res.json<{ data: Snapshot }>()).data.devices;
+	return (await res.json<{ data: Snapshot }>()).data;
+}
+async function devices(email: string) {
+	return (await snapshot(email)).devices;
+}
+async function confirmation(email: string, action: string) {
+	const model = await snapshot(email);
+	return runInput(model, model.devices[0], action);
 }
 async function enroll() {
 	const res = await call(registration, payload);
@@ -138,6 +146,7 @@ const identifying = {
 	host: "apollo-4821.local",
 };
 export {
+	confirmation,
 	config,
 	signed,
 	call,

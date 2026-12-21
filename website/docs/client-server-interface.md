@@ -1,7 +1,10 @@
 # Client-Server Interface
 
-How clients talk to the server over HTTP: which routes each client uses, how they authenticate, rate limits, error
-formats, versioning, and worked examples of requests and responses. The test harness's routes are covered separately,
+Full and Lite share registration and heartbeat paths. This page describes the **Full** Phoenix API,
+including authentication, rate limits, request and response formats, and versioning. For the Worker
+contracts and limits, see the [Lite reference](reference/lite.md).
+
+The test harness's routes are covered separately,
 in [E2E API](development/e2e/api.md). The exact schemas are in the
 [OpenAPI Contracts](reference/openapi/index.md), and how the pieces fit together is in the
 [Architecture Overview](architecture.md).

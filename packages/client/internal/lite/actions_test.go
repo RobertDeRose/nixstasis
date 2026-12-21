@@ -67,7 +67,7 @@ func TestLocalActions(t *testing.T) {
 	jobs.receive(t.Context(), &req)
 	first := jobs.done
 	jobs.receive(t.Context(), &req)
-	if first == nil || jobs.done != first {
+	if first == nil || jobs.done != first || jobs.available() != nil {
 		t.Fatal("job lost or repeated")
 	}
 	jobs.finish(<-first)
@@ -284,8 +284,62 @@ func TestAsyncRecovery(t *testing.T) {
 	if a.observe().State != "succeeded" || a.observe().Message != "Done" {
 		t.Fatal("lost final report")
 	}
+	if a.available() != nil {
+		t.Fatal("advertised a slot before acknowledgement")
+	}
+	// A different owner's request must survive cleanup and keep the slot closed.
+	request := status + ".request"
+	if err := os.Rename(request, request+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := entry.Async.Begin("351831e6-08a7-49c8-94df-85da7fe4e1d6", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	a.receive(t.Context(), nil)
-	if a.observe() != nil || load().job != nil {
+	if a.available() != nil || a.observe().State != "succeeded" || load().job.ID != other.ID {
+		t.Fatal("released a mismatched request or lost the final report")
+	}
+	if err := os.Rename(request+".saved", request); err != nil {
+		t.Fatal(err)
+	}
+	a.receive(t.Context(), nil)
+	if a.available() == nil || a.observe() != nil || load().job != nil {
 		t.Fatal("acknowledged report not retired")
 	}
+}
+
+func TestHeartbeatWaitsForJobCleanup(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "jobs")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := actionjob.Config{Status: filepath.Join(dir, "task.json"), Timeout: time.Hour}
+	job, err := cfg.Begin(testRequestID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := &actionjob.Report{ID: testRequestID, State: "succeeded"}
+	s := session{cfg: localConfig(), actions: actionRunner{job: job, progress: final, catalog: &transport.ActionCatalog{Revision: "next"}}}
+	feedback := fakeHeartbeat(func(r transport.LiteReport) (transport.LiteResponse, error) {
+		if r.Progress != final || r.Actions != nil {
+			t.Fatal("expected only the outstanding final report")
+		}
+		return transport.LiteResponse{}, nil
+	})
+	// Simulate temporary loss of the state directory during acknowledgement.
+	if err := os.Rename(dir, dir+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	s.heartbeat(t.Context(), feedback, "device")
+	if err := os.Rename(dir+".offline", dir); err != nil {
+		t.Fatal(err)
+	}
+	s.heartbeat(t.Context(), feedback, "device")
+	s.heartbeat(t.Context(), fakeHeartbeat(func(r transport.LiteReport) (transport.LiteResponse, error) {
+		if r.Progress != nil || r.Actions == nil || r.Actions.Revision != "next" {
+			t.Fatal("catalog not restored after cleanup")
+		}
+		return transport.LiteResponse{}, nil
+	}), "device")
 }

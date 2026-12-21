@@ -1,5 +1,5 @@
 /** @fileoverview Group public registrations and dispatch one independent request per device. */
-import { actionTarget, canRun, lockKey } from "./state.js";
+import { actionTarget, canRun, lockKey, runInput } from "./state.js";
 
 /** @import {Device} from "../src/operator.ts" */
 /** @import {Pending, View} from "./state.js" */
@@ -66,7 +66,7 @@ export async function dispatch(targets, action, current, send, track) {
 				continue;
 			}
 			try {
-				const ack = await send(device.id, { action, revision: device.actions.revision });
+				const ack = await send(device.id, runInput(view.model, device, action));
 				track?.(device, ack.runId);
 			} catch (error) {
 				failures[slot] = {

@@ -180,7 +180,7 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 			body.SSHAuthorizedKey = report.SSHAuthorizedKey
 		}
 	}
-	if report.Actions != nil {
+	if report.Actions != nil || report.Progress != nil || report.Result != nil {
 		body.Capabilities = append(body.Capabilities, "actions-v1")
 		body.Actions, body.Result, body.Progress = report.Actions, report.Result, report.Progress
 	}

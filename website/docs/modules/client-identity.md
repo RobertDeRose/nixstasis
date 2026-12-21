@@ -16,7 +16,7 @@ Works out who the device is, and keeps its registration secrets and runtime cred
 - `GetPrimaryIP` and `GenerateDeviceName` fill in the rest of the device's details.
 - `LoadIcon` checks a local PNG and removes metadata for the [Lite dashboard](../operations/lite.md#set-a-device-icon).
 - `NewToken` generates the registration proof and the proposed runtime token.
-- `Store` loads and saves credentials: `LoadEnrollment` and `SaveEnrollment` for registration state, `Load` and `Save`
+- `Store` loads and saves credentials: `LoadEnrollment`, `Enrollment.Prepare` and `SaveEnrollment` for registration state, `Load` and `Save`
   for the UUID and runtime token, and `Remove` to clear state.
 
 ## Boundaries
@@ -35,12 +35,14 @@ Works out who the device is, and keeps its registration secrets and runtime cred
   registration if that interface yields a different MAC. Full polling fills in a missing MAC on a saved identity.
 - **Registration secrets.** Before the first request the client saves a random proof and a distinct proposed
   runtime token atomically. After approval it saves the UUID and runtime token together and removes the pending
-  state. An approved [Lite device](../reference/lite.md#registration) registering again generates a fresh
-  proof and proposes its existing runtime token. The `reenrolling` flag distinguishes that proposal
-  from a pending device's unapproved token. The pairing command requires a distinct proposal and
-  refuses approved identities and re-enrollment records. When both paths name the same file,
-  runtime readers reject pending pairs even after a UUID is assigned. During re-enrollment they
-  keep using the approved proposal until the atomic identity save clears the retry fields.
+  state. When both paths name one file, a pending pair stays unusable for polling even if the server
+  has assigned a UUID. Only a previously approved identity can start a retry with a `retry` marker.
+  During Full rotation (`full`), the current `token` remains the runtime credential until exchange.
+  During [Lite re-enrollment](../reference/lite.md#registration) (`lite`), `token` is a fresh proof and
+  `replacement_token` holds the approved runtime credential. A restart reuses the saved pair.
+  A pending response clears the retry marker before saving its proof. The final identity save
+  clears the retry fields. The pairing command accepts only a pending pair
+  with a distinct proposal.
   The [packaged units](../operations/client-installation.md#deb-and-rpm-packages) require separate
   files because they check only whether the identity exists.
 - **Recovery.** Registration state takes precedence over the identity file. A damaged enrollment stops
@@ -48,5 +50,6 @@ Works out who the device is, and keeps its registration secrets and runtime cred
   identity fails, Full records the new credentials for retry. Lite preserves the original enrollment pair.
 - **File format:** identity files are JSON, holding the UUID and the runtime token that approved devices need for
   heartbeats, results, and payloads.
-- This package uses only the Go standard library; [Client Transport](client-transport.md) and the `register` and `poll`
+- The store uses `internal/durable` to sync directory entries after writes and removals.
+  [Client Transport](client-transport.md) and the `register` and `poll`
   commands depend on it.

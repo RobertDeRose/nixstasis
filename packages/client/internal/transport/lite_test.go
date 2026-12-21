@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -266,10 +267,15 @@ func TestLiteHeartbeatProgress(t *testing.T) {
 	for _, percent := range []*int{nil, new(0), new(42)} {
 		client := liteTestClient(func(req *http.Request) string {
 			var body struct {
-				Progress map[string]any `json:"action_progress"`
+				Capabilities []string       `json:"capabilities"`
+				Actions      *ActionCatalog `json:"actions"`
+				Progress     map[string]any `json:"action_progress"`
 			}
 			if err := json.UnmarshalRead(req.Body, &body); err != nil {
 				t.Fatal(err)
+			}
+			if !slices.Contains(body.Capabilities, "actions-v1") || body.Actions != nil {
+				t.Fatal("progress must retain the capability without offering new work")
 			}
 			value, sent := body.Progress["percent"]
 			if body.Progress["state"] != "running" || sent != (percent != nil) || (sent && value != float64(*percent)) {
@@ -278,7 +284,6 @@ func TestLiteHeartbeatProgress(t *testing.T) {
 			return `{"data":{"commands":[]}}`
 		})
 		_, err := client.LiteHeartbeat(t.Context(), "device", LiteReport{
-			Actions:  &ActionCatalog{Revision: "test", Items: []ActionChoice{{ID: "run", Label: "Upgrade", Type: "menu", Timeout: 3600}}},
 			Progress: &actionjob.Report{ID: "job", State: "running", Percent: percent},
 		})
 		if err != nil {

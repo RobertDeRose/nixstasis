@@ -2,7 +2,7 @@
 import { updateHistory } from "./history.js";
 import { describeRun } from "./outcome.js";
 import { el, text } from "./dom.js";
-import { actionTarget, canRun, lockKey, name } from "./state.js";
+import { actionTarget, canRun, lockKey, name, runInput } from "./state.js";
 
 /** @import {Change, GetView} from "../dashboard.js" */
 /** @import {View} from "./state.js" */
@@ -136,7 +136,7 @@ export function updateActions(view) {
 }
 
 /**
- * Rechecks the selected device and catalog before sending only an ID and revision.
+ * Rechecks the selected device and catalog before submitting the reviewed choice.
  * @param {GetView} getView Current visit.
  * @param {Change} change Submit a scoped operator action.
  */
@@ -147,17 +147,20 @@ export function bindActions(getView, change) {
 	};
 	el("row-action", HTMLFormElement).onsubmit = (event) => {
 		event.preventDefault();
-		const d = rowTarget(getView());
+		const view = getView();
+		if (!view) return;
+		const d = rowTarget(view);
 		if (!d?.actions || !menuItems(d).some((item) => item.id === rowMenu.value)) return;
 		dialog.close();
-		void change(d, "run", { action: rowMenu.value, revision: d.actions.revision });
+		void change(d, "run", runInput(view.model, d, rowMenu.value));
 	};
 	menu.onchange = () => updateActions(getView());
 	el("run-action", HTMLFormElement).onsubmit = (event) => {
 		event.preventDefault();
 		const view = getView();
 		updateActions(view);
-		const d = view?.selected;
+		if (!view) return;
+		const d = view.selected;
 		if (
 			document.hidden ||
 			submit.disabled ||
@@ -167,6 +170,6 @@ export function bindActions(getView, change) {
 			return;
 		const action = menu.value;
 		menu.value = "";
-		void change(d, "run", { action, revision: d.actions.revision });
+		void change(d, "run", runInput(view.model, d, action));
 	};
 }

@@ -402,11 +402,17 @@ lite:
    For **Failed**, check the message and service journal. If the result is unknown, verify the
    service before retrying. The reporting timeout does not stop the service.
 
-If the poller cannot save the request, it reports failure without running the script. Once the
+If the poller cannot save and sync the request, it reports failure without running the script. Once the
 script starts, a timeout or invalid script output can occur after the service has started. The
 poller keeps watching for the matching result until the deadline, even across restarts. It never
 relaunches the service during recovery. Check the service journal and request ID before retrying an
 unknown result. Test both success and failure on a disposable job before enabling maintenance.
+
+Actions return after the Worker accepts the final report and the poller removes the matching
+`.request` file and syncs its directory. If the result appears but the controls stay hidden, check
+the poller journal for `Cannot release action request`. Verify directory permissions and storage
+health. The poller retries automatically and accepts a file that is already gone. If the ID differs,
+identify the service that owns that request before intervening. Never delete another job's request.
 
 ### Review activity
 
@@ -435,6 +441,9 @@ buttons. Only a tracked job can report **Completed**. For **Unknown**, check the
    **Cancel** exits without sending anything.
 3. Choose **Review** and check each device name and MAC address. If a selected device changes or
    becomes unavailable, go back and review the selection again. Choose **Run action** to confirm.
+   The same checks apply to quick buttons and menus. If your account or group changes, or a device
+   changes its displayed name, hostname, MAC or action revision before queuing, refresh and review
+   the affected device again.
 4. Check the queue summary for individual errors. A missing or invalid request ID leaves the
    submission unconfirmed. Check **Activity** before retrying. Each device picks up its request independently
    on a check-in, so start times can differ. A queued request does not guarantee completion.

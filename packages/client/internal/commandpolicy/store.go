@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/durable"
 )
 
 // ErrNoPolicy reports that no persisted command policy exists yet.
@@ -96,20 +98,11 @@ func (s *Store) Save(state State) error {
 	if err := os.Rename(tmpPath, s.path); err != nil {
 		return err
 	}
-	if err := syncDir(dir); err != nil {
+	if err := durable.SyncDir(dir); err != nil {
 		return err
 	}
 	success = true
 	return nil
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path) // #nosec G304 -- store directory path is application-controlled.
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }
 
 func normalize(state State) (State, error) {

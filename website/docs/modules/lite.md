@@ -22,17 +22,19 @@ The Worker decides who can connect. The agent controls which local service the t
   stay in browser memory. With both directory settings empty, `scripts/sync-profile.mjs` can
   [import a profile](../operations/lite.md#sync-a-microsoft-graph-profile) into D1 instead.
   The dashboard refreshes on account, scope or Access session changes. Profile fields never grant access.
-- `src/icons.ts` stores a default PNG and optional dark override in one `device_icons` row. It replaces
-  the pair in the authenticated heartbeat transaction and checks the approved scope when serving either
-  image. The device list includes only digests. The dashboard requests the current theme's image as
+- `src/icons.ts` prepares the optional change to the default and dark icons in `device_icons` and
+  checks the approved scope when serving either image. `src/devices.ts` executes the mutation immediately
+  after the authenticated heartbeat update in one transaction so SQLite `changes()` guards the write. The device list includes only digests. The dashboard requests the current theme's image as
   rows come into view and switches images when the dashboard or system theme changes.
 - `src/actions.ts` validates device registrations and handles scoped requests. `migrations/0002_actions.sql`
-  adds the catalog and the latest request per device. `dashboard/actions.js` binds the menu to the current
-  device and revision. The client's `internal/lite/actions.go` runs the selected file through the
+  adds the catalog and a slot per device with a required choice type and queue time. Quick, menu and
+  bulk submissions share `runInput` in `dashboard/state.js`. The Worker checks the operator guard and
+  reserves the slot only if the displayed identity and catalog revision still match. The client's `internal/lite/actions.go` runs the selected file through the
   [shared Stary runtime](client-starlark-runtime.md) independently of the connector. One optional `quick` action appears
   as a button. The other registrations appear in the device's `Actions` menu.
 - `internal/actionjob` persists a pending request and validates local status records. The Lite
-  poller delivers progress on heartbeats. Once a launcher can have started a service, the
+  poller delivers progress without offering a catalog until it has acknowledged the final
+  report and synced removal of the request file. Once a launcher can have started a service, the
   matching status file and persisted deadline determine the result, even if the launcher fails.
   `migrations/0010_action_percent.sql` adds the current
   request's optional percentage. The Worker checks the request ID and rejects decreasing samples.
@@ -85,7 +87,7 @@ The Worker decides who can connect. The agent controls which local service the t
   `dashboard/access-menu.js` offers the permitted browser destinations. `dashboard/launch.js` passes
   a single selection through the new tab's session storage. The `/connect/` page consumes it before
   requesting access and compares the email and scope with the new snapshot. The Review key
-  also binds the selection to the verified Access subject across sign-ins.
+  binds writes and connection selections to the verified Access subject, email and scope.
   Both this page and the device detail panel follow only the acknowledged
   reservation for the same operator and scope. Visiting the connection URL alone starts nothing.
   The browser obtains a short-lived [ticket](../reference/lite.md#browser-terminal) from the Worker.

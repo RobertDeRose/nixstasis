@@ -42,30 +42,19 @@ async function digest(bytes: Uint8Array<ArrayBuffer>) {
 	return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
 }
 
-type HeartbeatRow = { scope: string; active_id: string | null };
-
 /**
- * Apply optional icon changes in the same transaction as the credential check.
- * The second statement relies on changes() from the device UPDATE immediately
- * before it. Omitted or malformed images leave the previous icon alone.
- * @param report Authenticated heartbeat UPDATE with a RETURNING clause.
+ * Prepare an optional icon mutation guarded by the preceding heartbeat's changes().
  * @param id Enrollment targeted by that same statement.
  * @param value Default PNG. An empty string clears both images.
  * @param darkValue Optional dark PNG, replaced together with the default.
- * @return The updated enrollment, or null when authorization failed.
+ * @return The mutation, or undefined for omitted or malformed images.
  */
-export async function reportWithIcon(
-	db: D1Database,
-	report: D1PreparedStatement,
-	id: string,
-	value: unknown,
-	darkValue: unknown,
-) {
+export async function iconChange(db: D1Database, id: string, value: unknown, darkValue: unknown) {
 	const bytes = decodeIcon(value);
-	if (!bytes && value !== "") return report.first<HeartbeatRow>();
+	if (!bytes && value !== "") return;
 	const dark = decodeIcon(darkValue);
-	if (bytes && darkValue !== undefined && !dark) return report.first<HeartbeatRow>();
-	const change = bytes
+	if (bytes && darkValue !== undefined && !dark) return;
+	return bytes
 		? db
 				.prepare(`INSERT INTO device_icons(device_id,digest,png,dark_digest,dark_png)
  SELECT ?,?,?,?,? WHERE changes()=1
@@ -74,8 +63,6 @@ export async function reportWithIcon(
  WHERE digest!=excluded.digest OR dark_digest IS NOT excluded.dark_digest`)
 				.bind(id, await digest(bytes), bytes, dark ? await digest(dark) : null, dark)
 		: db.prepare("DELETE FROM device_icons WHERE device_id=? AND changes()=1").bind(id);
-	const [result] = await db.batch<HeartbeatRow>([report, change]);
-	return result.results[0] ?? null;
 }
 
 /** Serve only the current image of an approved device within the operator's scope. */

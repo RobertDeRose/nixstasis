@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -90,6 +89,7 @@ func runRegisterWithClient(client *transport.Client, liteMode bool, resolveMAC f
 		if errors.Is(err, transport.ErrDevicePendingApproval) {
 			message = "Registration pending approval"
 			if credentials.RegistrationToken != "" {
+				enrollment.Retry = "" // A pending proof cannot authorize runtime requests.
 				enrollment.Token = credentials.RegistrationToken
 				enrollment.UUID = credentials.UUID
 				if saveErr := registrationStore.SaveEnrollment(enrollment); saveErr != nil {
@@ -189,17 +189,8 @@ func prepareRegistration(identityStore, registrationStore *identity.Store, liteM
 	if err != nil {
 		return identity.Enrollment{}, fmt.Errorf("failed to detect MAC address: %w", err)
 	}
-	if liteMode {
-		if err := prepareLiteProposal(&enrollment, mac); err != nil {
-			return identity.Enrollment{}, err
-		}
-	}
-	enrollment.MACAddress = mac
-	if enrollment.Token == "" {
-		enrollment.Token = identity.NewToken()
-	}
-	if enrollment.ReplacementToken == "" {
-		enrollment.ReplacementToken = identity.NewToken()
+	if err := enrollment.Prepare(mac, liteMode); err != nil {
+		return identity.Enrollment{}, err
 	}
 	// Neither a lost response nor a process restart can discard the credentials
 	// the server is about to commit.
@@ -207,18 +198,4 @@ func prepareRegistration(identityStore, registrationStore *identity.Store, liteM
 		return identity.Enrollment{}, fmt.Errorf("failed to prepare registration credentials: %w", err)
 	}
 	return enrollment, nil
-}
-
-// prepareLiteProposal binds retries to the original MAC and keeps the approved
-// runtime token as the proposal. Only a fresh proof may accompany it on re-registration.
-func prepareLiteProposal(enrollment *identity.Enrollment, mac string) error {
-	if enrollment.Token != "" && (mac == "" || !strings.EqualFold(mac, enrollment.MACAddress)) {
-		return errors.New("use the original device MAC address to retry Lite enrollment")
-	}
-	if enrollment.UUID != "" && enrollment.ReplacementToken == "" {
-		enrollment.Reenrolling = true
-		enrollment.ReplacementToken = enrollment.Token
-		enrollment.Token = identity.NewToken()
-	}
-	return nil
 }

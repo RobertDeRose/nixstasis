@@ -47,13 +47,14 @@ The Worker rechecks scope and claims a request once. A missing response leaves a
 retrying a script can repeat a physical operation.
 
 Separate launch from completion for long jobs. Bind local status to a persistent request ID and
-resume observation across restarts. Use the existing heartbeat for bounded progress and final
-results. Display a measured percentage only when the device supplies one. Do not infer success
+resume observation across restarts. Persist the request before launch. Use the existing heartbeat
+for bounded progress and final results. Offer new work only after final delivery and durable cleanup. Display a measured percentage only when the device supplies one. Do not infer success
 from a full bar or estimate progress from elapsed time. Keep the service journal local and show recent requests only in the approved scope.
 
 Group advertised choices by action ID and label on Devices. Let technicians check eligible devices
 and review the exact targets before dispatch. Keep visit membership separate. Invalidate a review
-when an identity, registration or eligibility changes. Use bounded parallel requests with the
+when an identity, registration or eligibility changes. Check the operator and the displayed device
+identity again when reserving each slot. Use bounded parallel requests with the
 individual catalog revisions and report unconfirmed requests separately.
 
 Read current and retained results together for Activity so a later request cannot hide a recent

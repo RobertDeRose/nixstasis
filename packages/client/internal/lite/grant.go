@@ -31,7 +31,7 @@ var (
 	audience   = regexp.MustCompile(`(?i)^[0-9a-f]{64}$`)
 )
 
-// Lite accepts nonzero provider UUIDs without the version and variant
+// validUUID accepts nonzero provider UUIDs without the version and variant
 // restrictions used for persisted device identities.
 func validUUID(s string) bool {
 	return uuid.MatchString(s) && s != "00000000-0000-0000-0000-000000000000"

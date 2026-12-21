@@ -13,7 +13,7 @@ import { actionGrant, actionView, catalogJSON, runColumns, type ActionRow } from
 import { credential, credentialHash } from "./auth.ts";
 import { readReview } from "./review.ts";
 import { visibleDevice, visibilityArgs } from "./visibility.ts";
-import { reportWithIcon } from "./icons.ts";
+import { iconChange } from "./icons.ts";
 import { networkHint } from "./identify.ts";
 import { publicKey } from "./keys.ts";
 import { fingerprint } from "./ssh.ts";
@@ -96,7 +96,8 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 
 	const terminal =
 		sshHost && features.includes("browser-ssh-v1") ? publicKey(data.terminal_key) : null;
-	const catalog = features.includes("actions-v1") ? catalogJSON(data.actions) : null;
+	const supportsActions = features.includes("actions-v1");
+	const catalog = supportsActions ? catalogJSON(data.actions) : null;
 	const label =
 		typeof data.label === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}$/.test(data.label)
 			? data.label
@@ -140,12 +141,17 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 		terminal === sshHost ? null : terminal,
 		typeof lease === "string" && lease ? lease : null,
 	);
-	const device = await reportWithIcon(env.DB, report, id, data.icon_png, data.dark_icon_png);
+	const icon = await iconChange(env.DB, id, data.icon_png, data.dark_icon_png);
+	type HeartbeatRow = { scope: string; active_id: string | null };
+	// Keep these statements adjacent. The icon mutation checks changes() from the authenticated update.
+	const device = icon
+		? (await env.DB.batch<HeartbeatRow>([report, icon]))[0].results[0]
+		: await report.first<HeartbeatRow>();
 	check(device, 403, "Device is not approved");
 	const used = connection?.in_use === true ? device.active_id : null;
 	const grant = await grantFor(env, id, device.scope, ctx, used);
 
-	const selected = catalog
+	const selected = supportsActions
 		? await actionGrant(env, id, device.scope, catalog, data.action_result, data.action_progress)
 		: undefined;
 	return json({ commands: [], ...grant, action: selected });

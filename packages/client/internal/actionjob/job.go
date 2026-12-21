@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"syscall"
 	"time"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/durable"
 )
 
 // Config binds one local action to a status file and an observation deadline.
@@ -82,9 +84,13 @@ func (c Config) Resume() (*Job, error) {
 	return j, nil
 }
 
-// Begin publishes an immutable request before any side effect. Link rather
-// than rename so a second process cannot replace an existing request.
+// Begin durably publishes a request before launch. On error, do not launch.
+// A non-nil job still owns the link and must be acknowledged after reporting failure.
 func (c Config) Begin(id string, now time.Time) (*Job, error) {
+	return c.begin(id, now, durable.SyncDir)
+}
+
+func (c Config) begin(id string, now time.Time, syncDir func(string) error) (*Job, error) {
 	if !requestID.MatchString(id) {
 		return nil, errors.New("invalid job ID")
 	}
@@ -110,10 +116,11 @@ func (c Config) Begin(id string, now time.Time) (*Job, error) {
 	if err := errors.Join(err, f.Close()); err != nil {
 		return nil, err
 	}
+	// Link cannot replace an outstanding request from another process.
 	if err := os.Link(f.Name(), c.Status+".request"); err != nil {
 		return nil, err
 	}
-	return j, nil
+	return j, syncDir(dir)
 }
 
 // validFields bounds the optional public fields before the poller forwards them.
@@ -149,13 +156,22 @@ func (j *Job) Observe(now time.Time) Report {
 
 // Acknowledge releases only the matching job after a successful heartbeat.
 func (j *Job) Acknowledge() error {
+	return j.acknowledge(durable.SyncDir)
+}
+
+func (j *Job) acknowledge(syncDir func(string) error) error {
 	var stored Job
 	path := j.status + ".request"
-	if err := read(path, &stored); err != nil {
+	err := read(path, &stored)
+	if err == nil {
+		if stored.ID != j.ID {
+			return errors.New("action request changed")
+		}
+		err = os.Remove(path)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if stored.ID != j.ID {
-		return errors.New("action request changed")
-	}
-	return os.Remove(path)
+	// Retry the directory sync even when a previous attempt already unlinked the file.
+	return syncDir(filepath.Dir(path))
 }

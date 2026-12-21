@@ -14,6 +14,12 @@ defmodule Nixstasis.ProvisioningTest do
     :ok
   end
 
+  test "the worker starts while lease recovery waits for the database" do
+    # Hold the shared sandbox connection until the worker acknowledges startup.
+    {:ok, pid} = Repo.checkout(fn -> GenServer.start_link(Provisioning, [], timeout: 1_000) end)
+    :ok = GenServer.stop(pid)
+  end
+
   test "generated provisioning URL matches the UUID-bound bootstrap proxy" do
     device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:09"})
     host = Nixstasis.Devices.FrpsToken.device_name(device.id) <> "-provisioning"

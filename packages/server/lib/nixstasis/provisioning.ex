@@ -139,9 +139,12 @@ defmodule Nixstasis.Provisioning do
   end
 
   @impl true
-  def init(_opts) do
+  def init(_opts), do: {:ok, nil, {:continue, :reconcile_lease_expiries}}
+
+  @impl true
+  def handle_continue(:reconcile_lease_expiries, state) do
     reconcile_lease_expiries()
-    {:ok, nil}
+    {:noreply, state}
   end
 
   @impl true

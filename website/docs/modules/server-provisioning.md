@@ -47,7 +47,8 @@ original deadline. When a delivery finishes or is withdrawn, its credential stop
 still has access to the device.
 
 On startup the lease manager revokes expired leases. Both the manager and the provisioning worker check for
-revoked leases with missing withdrawal timestamps when they start. An active delivery that lost its lease becomes
+missing withdrawal timestamps on revoked leases. Each worker reports that it has started before running this
+check and finishes recovery before handling requests. An active delivery that lost its lease becomes
 `indeterminate`. Recovery preserves terminal outcomes and earlier withdrawal timestamps. It never uploads the
 artifact or polls the device. If a pending upload or poll returns after recovery has recorded withdrawal, the
 caller gets the recorded outcome. The late response cannot change it or emit another expiry event.

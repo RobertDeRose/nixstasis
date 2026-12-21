@@ -32,6 +32,7 @@ var errNoResponse = errors.New("request failed")
 // HTTPStatusError identifies an unexpected response without exposing its body or URL.
 type HTTPStatusError int
 
+// Error reports the status without including the request URL or response body.
 func (status HTTPStatusError) Error() string {
 	return fmt.Sprintf("API returned non-success status: %d", status)
 }

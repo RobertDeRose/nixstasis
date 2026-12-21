@@ -6,7 +6,7 @@
 		"dev": "cf dev",
 		"build": "cf build",
 		"deploy": "cf deploy",
-		"check": "cf workers types && vp check",
+		"check": "cf workers types && vp check && tsc -p tsconfig.browser.json",
 		"format": "vp fmt",
 		"test": "node --test test/*.test.mjs && vp test --run",
 		"db:local": "cf d1 migrations apply 00000000-0000-4000-8000-000000000002 --local"

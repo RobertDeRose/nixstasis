@@ -1,14 +1,6 @@
 #!/bin/bash
 #
 # Disable managed systemd units on final package removal.
-# Globals:
-#   None
-# Arguments:
-#   Debian action or RPM count of remaining installations
-# Outputs:
-#   systemctl diagnostics
-# Returns:
-#   Zero on success or skipped removal, nonzero on systemctl failure.
 
 set -euo pipefail
 

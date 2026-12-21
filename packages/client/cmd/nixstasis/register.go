@@ -49,7 +49,7 @@ func runRegister(cfg *config.Config) error {
 func runRegisterWithClient(client *transport.Client, liteMode bool, resolveMAC func(saved string) (string, error)) error {
 	slog.Info("Starting registration process")
 
-	// 1. Load any proof from an interrupted enrollment or an existing runtime
+	// Load any proof from an interrupted enrollment or an existing runtime
 	// identity, and fix the identity MAC before the first request.
 	identityPath := config.IdentityPath()
 	registrationPath := config.RegistrationPath()
@@ -74,7 +74,7 @@ func runRegisterWithClient(client *transport.Client, liteMode bool, resolveMAC f
 	}
 	slog.Info("Device identity detected", "name", id.Name, "mac", mac, "ip", ip)
 
-	// 4. Register with Retries (T015)
+	// Retry with the saved pair while approval is pending.
 	var credentials transport.DeviceCredentials
 	maxRetries := 8
 	baseDelay := 2 * time.Second
@@ -112,7 +112,7 @@ func runRegisterWithClient(client *transport.Client, liteMode bool, resolveMAC f
 
 	slog.Info("Registration successful", "uuid", credentials.UUID, "token_issued", credentials.Token != "")
 
-	// 5. Save runtime credentials and discard the one-time enrollment proof.
+	// Save runtime credentials and discard the one-time enrollment proof.
 	runtimeCredentials := identity.Credentials{UUID: credentials.UUID, Token: credentials.Token, MACAddress: mac}
 	if err := identityStore.Save(runtimeCredentials); err != nil {
 		if liteMode {

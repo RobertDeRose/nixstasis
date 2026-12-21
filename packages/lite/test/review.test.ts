@@ -128,3 +128,25 @@ it("bounds the saved union and clears even when a selection falls beyond the dev
 	expect((await post(false, selected)).status).toBe(200);
 	expect((await review()).ids).toEqual([]);
 });
+
+it("reclaims hidden pending selections on edit and stays bounded after promotion", async () => {
+	const { id } = await enroll();
+	const ids = Array.from({ length: deviceListLimit }, () => crypto.randomUUID());
+	await config.DB.prepare(
+		"INSERT INTO devices(id,mac,name,status,last_seen) SELECT value,value,'candidate','pending',0 FROM json_each(?)",
+	)
+		.bind(JSON.stringify(ids))
+		.run();
+	const { key } = await review(admin);
+	const add = (ids: string[]) => call(path, { key, ids, add: true }, admin);
+	expect((await add(ids)).status).toBe(200);
+	const original = config.OPERATORS;
+	try {
+		config.OPERATORS = JSON.stringify({ [admin]: { scope: "lab" } });
+		expect((await review(admin)).ids).toEqual([]);
+		expect((await add([id])).status).toBe(200);
+	} finally {
+		config.OPERATORS = original;
+	}
+	expect((await review(admin)).ids).toEqual([id]);
+});

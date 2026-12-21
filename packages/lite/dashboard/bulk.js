@@ -252,20 +252,17 @@ function renderProgress(view) {
 		const run = device?.run?.id === request ? device.run : null;
 		const row = document.createElement("li");
 		row.dataset.outcome = run?.state ?? "unconfirmed";
-		const menu =
-			device?.actions?.items.some((item) => item.label === run?.label && item.type === "menu") ??
-			true;
 		if (!run || ["unconfirmed", "expired", "cancelled"].includes(run.state)) unknown++;
 		else if (run.state === "failed") failed++;
 		else if (run.state === "succeeded") {
-			if (submissionOnly(run, menu)) accepted++;
+			if (submissionOnly(run)) accepted++;
 			else done++;
 		}
 		text(
 			row,
 			(device ? name(device) + " · " + device.mac : "Device unavailable") +
 				" — " +
-				(run ? describeRun(run, menu) : "Check action history"),
+				(run ? describeRun(run) : "Check action history"),
 		);
 		rows.push(row);
 	}

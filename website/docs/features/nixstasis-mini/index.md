@@ -14,10 +14,11 @@ The original plan is in the [design record](design.md).
   on any row, including after a quick action, or select several devices at once in **Review**.
   The list stays private to each operator and syncs across browsers in the same group.
 - A device can advertise one [local Stary action](../../operations/lite.md#register-local-actions) as
-  a quick button such as **Flash LEDs**. Other actions appear in the **Actions** dropdown.
+  a quick button such as **Flash LEDs**. Other actions appear in the **Actions** menu on the
+  device row and in device details.
 - Technicians can [run a shared action on multiple devices](../../operations/lite.md#run-an-action-on-multiple-devices)
-  from **Bulk actions**. They review the selected devices before queuing requests and can see which
-  requests were acknowledged.
+  from **Bulk actions** on Devices or Review. They confirm the visible targets before dispatch.
+  The dashboard tracks each acknowledged request by its run ID.
 - [Background jobs](../../operations/lite.md#report-a-background-job) can report progress and final
   results. Devices shows a progress bar below each hostname while a request is pending. Tracked
   jobs can supply a percentage. The device view shows recent requests, operators and elapsed time.
@@ -38,7 +39,8 @@ even if polling stalls.
 
 ## Differences from the design
 
-The implementation makes the following failure and access rules explicit.
+The dashboard extends the detail menu to device rows and offers bulk actions from Review as well
+as Devices. The implementation also makes the following failure and access rules explicit.
 
 - The Worker checks the configured web path or SSH root before offering a connection. The native command
   signs in at the HTTPS root and uses `cloudflared` as the OpenSSH proxy. Browser sessions return to

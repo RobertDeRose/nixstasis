@@ -289,7 +289,11 @@ To select several devices, open **Review** and choose **Edit list**. Check or un
 rows to update the list immediately. Search and filters keep your selections. Choose **Done**
 to return to **Review**. You can also choose **Remove from review** in details or review.
 
-In **Review**, choose **Clear list** to remove your saved selections in the current group.
+The Review badge counts all saved selections in the group. The device list shows up to 250 devices.
+When some selections fall outside that page, Review shows the visible and saved counts. Losing
+administrator access hides pending selections. Your next list edit removes those hidden selections.
+
+In **Review**, **Clear list** shows how many saved selections it will remove, including off-page devices.
 This applies across browsers. **Undo** in the same tab restores the devices you cleared until
 you change the selection or reload the page. Updates to other devices from another browser
 are preserved. Clearing the list leaves approvals and active connections unchanged.
@@ -406,7 +410,8 @@ retains up to ten requests per device and displays the newest 250 across the gro
 
 Choose **Failed** and search for an action such as `APT upgrade` to isolate unsuccessful runs.
 You can also search by device name, MAC address, operator, message or exit code. Choose a device
-name to open its details. Each entry shows the local request time and operator. Elapsed time
+name to open its details when the device is on the current device page. Other names appear as
+plain text. Each entry shows the local request time and operator. Elapsed time
 runs from dispatch until the device reports a final result.
 
 **Accepted** confirms submission of an untracked menu action. A tracked job reports **Completed**
@@ -415,7 +420,7 @@ or **Failed** when the service finishes. For **Unknown**, check the device befor
 ### Run an action on multiple devices
 
 1. Open **Review** to work only with devices on your review list, or use **Devices** to search or
-   filter the full list. Open **Bulk actions** and choose a task such as **APT upgrade**. The number
+   filter the current page. Only visible rows can become bulk targets. Open **Bulk actions** and choose a task such as **APT upgrade**. The number
    beside each task counts eligible devices in the current list.
    Lite groups quick buttons and menu actions by matching ID and label across device types.
 2. Check individual devices or choose **Select all**. Only approved, online devices offering the
@@ -424,7 +429,8 @@ or **Failed** when the service finishes. For **Unknown**, check the device befor
    **Cancel** exits without sending anything.
 3. Choose **Review** and check each device name and MAC address. If a selected device changes or
    becomes unavailable, go back and review the selection again. Choose **Run action** to confirm.
-4. Check the queue summary for individual errors. Each device picks up its request independently
+4. Check the queue summary for individual errors. A missing or invalid request ID leaves the
+   submission unconfirmed. Check **Activity** before retrying. Each device picks up its request independently
    on a check-in, so start times can differ. A queued request does not guarantee completion.
    The summary follows each request while the page stays open. **Accepted** counts untracked
    menu submissions separately from completed jobs.

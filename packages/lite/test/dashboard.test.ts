@@ -15,7 +15,13 @@ import {
 } from "../dashboard/launch.js";
 import { editVisit, loadVisit } from "../dashboard/visit.js";
 import { dispatch, groupActions, sameTarget } from "../dashboard/batch.js";
-import { decodeResponse, isAck, networkMessage, validSnapshot } from "../dashboard/api.js";
+import {
+	decodeResponse,
+	isAck,
+	networkMessage,
+	postAction,
+	validSnapshot,
+} from "../dashboard/api.js";
 import {
 	name,
 	operatorLabels,
@@ -84,12 +90,13 @@ const operator: Snapshot = {
 	limited: false,
 	devices: [device],
 };
+const webId = crypto.randomUUID();
 const web: Session = {
-	id: "lease",
+	id: webId,
 	kind: "web",
 	state: "ready",
 	expires: 91_000,
-	url: "https://unit.example.test/",
+	url: "https://web-" + webId + ".example.test/",
 	sshConnection: null,
 };
 const sshId = crypto.randomUUID();
@@ -217,6 +224,25 @@ describe("saved Review membership", () => {
 		expect(loadVisit({ ...first, review: { key: "b".repeat(64), ids: [] } }, visit)).not.toBe(
 			visit,
 		);
+	});
+	it("counts saved devices beyond the page and clears and restores their IDs", async () => {
+		const id = crypto.randomUUID();
+		const review = { key: operator.review.key, ids: [id] };
+		const visit = loadVisit({ ...operator, review, devices: [{ ...device, id }] }, undefined);
+		const page = { ...operator, limited: true, review };
+		const current = loadVisit(page, visit);
+		const visible = page.devices.filter((d) => current.found.has(d.id));
+		expect(listCount(visible, true, current.found.size).text).toBe("Showing 0 of 1 saved device");
+		expect(emptyMessage(true, page.devices.length, current.found.size)).toContain("outside");
+		const save = vi.fn(async (_key: string, _add: boolean, ids: string[]) => ({ ids }));
+		await editVisit(current, "clear", save);
+		expect(current.found.size).toBe(0);
+		await editVisit(current, "undo", save);
+		expect([...current.found]).toEqual([id]);
+		expect(save.mock.calls).toEqual([
+			[review.key, false, [id]],
+			[review.key, true, [id]],
+		]);
 	});
 	it("keeps pending edits through stale polls and rolls back only a failed edit", async () => {
 		const visit = loadVisit(first, undefined);
@@ -349,7 +375,19 @@ describe("local deadlines between snapshots", () => {
 		expect(canClose(session)).toBe(true);
 	});
 	it("rejects unsafe or non-web destinations", () => {
-		for (const url of ["bad", "http://unit/", "https://user:secret@unit/", "javascript:alert(1)"])
+		const path = web.url + "cockpit/settings/";
+		expect(readyUrl({ ...device, session: { ...web, url: path } }, 1000)).toBe(path);
+		for (const url of [
+			"bad",
+			"http://unit/",
+			"https://user:secret@unit/",
+			"javascript:alert(1)",
+			"https://unit.example.test/",
+			"https://web-" + sshId + ".example.test/",
+			"https://web-" + webId + ".localhost/",
+			web.url + "?q=1",
+			web.url + "../",
+		])
 			expect(readyUrl({ ...device, session: { ...web, url } }, 1000)).toBeUndefined();
 		expect(readyUrl({ ...device, session: { ...ssh, url: web.url } }, 1000)).toBeUndefined();
 	});
@@ -469,8 +507,14 @@ describe("bulk actions", () => {
 				first,
 				{ ...board("c"), pending: true },
 				{ ...board("d"), online: false },
-				{ ...board("e"), run: { state: "queued", label: "Other" } },
-				{ ...board("f"), run: { state: "sent", label: "Other" } },
+				{
+					...board("e"),
+					run: { id: crypto.randomUUID(), type: "menu" as const, state: "queued", label: "Other" },
+				},
+				{
+					...board("f"),
+					run: { id: crypto.randomUUID(), type: "menu" as const, state: "sent", label: "Other" },
+				},
 				second,
 			],
 			new Map([[lockKey("b", "run"), "run"]]),
@@ -499,7 +543,7 @@ describe("bulk actions", () => {
 		const send = vi
 			.fn<typeof import("../dashboard/api.js").postAction>()
 			.mockRejectedValueOnce(new Error("Lost response"))
-			.mockResolvedValueOnce({ ok: true });
+			.mockResolvedValueOnce({ ok: true, runId: crypto.randomUUID() });
 		const result = dispatch([first, second], upgrade.id, () => view, send);
 		expect(send.mock.calls).toEqual([
 			["a", "run", { action: upgrade.id, revision: first.actions?.revision }],
@@ -509,12 +553,40 @@ describe("bulk actions", () => {
 		expect(send).toHaveBeenCalledTimes(2);
 	});
 
+	it("tracks out-of-order acknowledgements by device and flags incomplete replies without retry", async () => {
+		const targets = [first, second, board("c"), board("d")];
+		const current = { ...view, model: { ...operator, devices: targets } };
+		const ids = [crypto.randomUUID(), crypto.randomUUID()];
+		const firstResponse = Promise.withResolvers<Response>();
+		const tracked = vi.fn();
+		const reply = (runId?: string) => Response.json({ data: { ok: true, runId } });
+		const requests = vi
+			.spyOn(globalThis, "fetch")
+			.mockReturnValueOnce(firstResponse.promise)
+			.mockResolvedValueOnce(reply(ids[1]))
+			.mockResolvedValueOnce(reply())
+			.mockResolvedValueOnce(reply("invalid"));
+		try {
+			const result = dispatch(targets, upgrade.id, () => current, postAction, tracked);
+			await vi.waitFor(() => expect(tracked).toHaveBeenCalledWith(second, ids[1]));
+			firstResponse.resolve(reply(ids[0]));
+			expect((await result).map((failure) => failure.device)).toEqual(targets.slice(2));
+			expect(tracked.mock.calls).toEqual([
+				[second, ids[1]],
+				[first, ids[0]],
+			]);
+			expect(requests).toHaveBeenCalledTimes(4);
+		} finally {
+			requests.mockRestore();
+		}
+	});
+
 	it("bounds concurrency and skips remaining devices after an operator change", async () => {
 		const devices = Array.from("abcdefghi", board);
 		let current: View | null = { ...view, model: { ...operator, devices } };
 		const send = vi
 			.fn<typeof import("../dashboard/api.js").postAction>()
-			.mockResolvedValue({ ok: true });
+			.mockResolvedValue({ ok: true, runId: crypto.randomUUID() });
 		const result = dispatch(devices, upgrade.id, () => current, send);
 		expect(send).toHaveBeenCalledTimes(8);
 		current = null;
@@ -715,7 +787,12 @@ describe("device panel handlers", () => {
 			await control("#bulk-review").onclick();
 			await control("#bulk-run").onclick();
 		};
-		const success = { state: "succeeded" as const, label: upgrade.label, tracked: true };
+		const success = {
+			type: "menu" as const,
+			state: "succeeded" as const,
+			label: upgrade.label,
+			tracked: true,
+		};
 		vi.useFakeTimers();
 		try {
 			await start();
@@ -761,8 +838,23 @@ describe("device panel handlers", () => {
 		const { updateProgress, actionStatus } = await import("../dashboard/actions.js");
 		const meter = new Control();
 		const bar = meter as unknown as Parameters<typeof updateProgress>[0];
-		const run = { label: "Upgrade", state: "running" as const, tracked: true };
+		const run = {
+			id: crypto.randomUUID(),
+			type: "menu" as const,
+			label: "Upgrade",
+			state: "running" as const,
+			tracked: true,
+		};
 		const d = { ...device, run };
+		for (const fields of [
+			{ id: undefined },
+			{ id: "invalid" },
+			{ type: undefined },
+			{ type: "unknown" },
+		])
+			expect(validSnapshot({ ...operator, devices: [{ ...d, run: { ...run, ...fields } }] })).toBe(
+				false,
+			);
 		for (const percent of [0, 73, 100]) {
 			const current = { ...d, run: { ...run, percent } };
 			expect(validSnapshot({ ...operator, devices: [current] })).toBe(true);
@@ -810,7 +902,15 @@ describe("device panel handlers", () => {
 			{ ...d, pending: true },
 			{ ...d, displayName: "Different name" },
 			{ ...d, actions: { ...actions, revision: "B".repeat(26) } },
-			{ ...d, run: { state: "queued" as const, label: task.label } },
+			{
+				...d,
+				run: {
+					id: crypto.randomUUID(),
+					type: "menu" as const,
+					state: "queued" as const,
+					label: task.label,
+				},
+			},
 		]) {
 			openActions(view, d);
 			expect(dialog.open).toBe(true);
@@ -834,9 +934,24 @@ describe("device panel handlers", () => {
 		submit();
 		expect(change).toHaveBeenCalledTimes(1);
 		expect(change).toHaveBeenCalledWith(d, "run", { action: task.id, revision: actions.revision });
-		expect(actionStatus({ ...d, run: { state: "succeeded", label: task.label } })).toBe(
-			"Run test · Request accepted",
-		);
+		expect(
+			actionStatus({
+				...d,
+				actions: null,
+				run: { id: crypto.randomUUID(), type: "quick", state: "succeeded", label: task.label },
+			}),
+		).toBe("Run test · Completed");
+		expect(
+			actionStatus({
+				...d,
+				run: {
+					id: crypto.randomUUID(),
+					type: "menu" as const,
+					state: "succeeded",
+					label: task.label,
+				},
+			}),
+		).toBe("Run test · Request accepted");
 	});
 	it("keeps an action only for the same device, visit and current registration", async () => {
 		const { bindActions, updateActions } = await import("../dashboard/actions.js");
@@ -862,7 +977,12 @@ describe("device panel handlers", () => {
 		expect(control("#actions").hidden).toBe(true);
 		updateActions(view);
 		expect(canRun({ ...selected, online: false })).toBe(false);
-		expect(canRun({ ...selected, run: { state: "sent", label: "Run test" } })).toBe(false);
+		expect(
+			canRun({
+				...selected,
+				run: { id: crypto.randomUUID(), type: "menu" as const, state: "sent", label: "Run test" },
+			}),
+		).toBe(false);
 		expect(validSnapshot({ ...operator, devices: [selected] })).toBe(true);
 		expect(
 			validSnapshot({
@@ -1117,7 +1237,7 @@ it("confines browser and native launch targets to their own ready SSH leases", (
 
 describe("device list launches", () => {
 	const id = "22571c38-b33e-423d-a0be-e8ed36123e7c";
-	const lease = "3aa5906e-1b09-48d9-b170-68981849aa7b";
+	const lease = webId;
 	const unit = { ...device, id, ssh: { ...device.ssh!, terminal: true } };
 	const job = {
 		id,

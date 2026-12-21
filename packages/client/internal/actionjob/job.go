@@ -41,7 +41,7 @@ var (
 	requestID     = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 )
 
-// Validate requires a distinct local JSON path with a bounded whole-second timeout.
+// Validate checks the JSON path and whole-second timeout. The action registry checks path uniqueness.
 func (c Config) Validate() error {
 	if !filepath.IsAbs(c.Status) || filepath.Clean(c.Status) != c.Status || filepath.Ext(c.Status) != ".json" ||
 		c.Timeout < 90*time.Second || c.Timeout > 24*time.Hour || c.Timeout%time.Second != 0 {

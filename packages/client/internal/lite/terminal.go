@@ -142,6 +142,8 @@ func (size terminalSize) valid() bool {
 	return size.Cols >= 2 && size.Cols <= 500 && size.Rows >= 1 && size.Rows <= 300
 }
 
+// ServeHTTP redirects the lease root to the dashboard after Access sign-in.
+// Only the dashboard origin can upgrade /socket and present a join ticket.
 func (b *terminalBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")

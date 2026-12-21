@@ -75,7 +75,8 @@ holds the Cloudflare management token. The device receives credentials for one t
 
 The same Linux client can advertise [registered Stary actions](operations/lite.md#register-local-actions).
 The operator selects a name. The client loads the code locally and applies its own runtime policy.
-Only the outcome crosses back to the Worker.
+The Worker receives a success flag for ordinary actions. A tracked job can send status, a public
+message, percentage and exit code. Script output and service logs stay on the device.
 
 The Linux poller starts a locally installed `cloudflared` child. It passes ingress rules and tunnel credentials
 in sealed, anonymous memory files (`memfd`) through `/proc/self/fd/3` and `/proc/self/fd/4`, respectively.

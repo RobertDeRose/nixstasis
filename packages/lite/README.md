@@ -11,7 +11,8 @@ and `cloudflared` with a temporary local key. Browser SSH uses the built-in term
 ## Local checks
 
 From the repository root, run `mise run lite:check` to install locked dependencies, check the code, run the tests
-and build Lite. For dependencies alone, run `mise run lite:install`. The tests use a local Workers runtime, D1,
+and build Lite. The checks include strict browser JavaScript type checking with `tsconfig.browser.json`.
+For dependencies alone, run `mise run lite:install`. The tests use a local Workers runtime, D1,
 a test signing key and simulated Cloudflare API responses. Production secret bindings can stay empty for these tests.
 To inspect the dashboard locally, run `npm run db:local` and `npm run dev` in this package after installing
 the locked dependencies. Requests to the operator API require a valid Access assertion even during development.

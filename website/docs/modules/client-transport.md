@@ -44,4 +44,4 @@ for withdrawal rules. `ButtonPressed` sends one event per invocation without que
 - **Redirects are never followed,** so registration bodies and runtime credentials cannot leak to another URL.
 - **Response bodies are limited to 1 MiB** before decoding.
 - Operators set these options as described in [Client Installation](../operations/client-installation.md#point-the-client-at-the-server).
-- This package depends on `internal/config`, `internal/identity`, and `internal/telemetry`.
+- This package depends on `internal/actionjob`, `internal/config`, `internal/identity`, and `internal/telemetry`.

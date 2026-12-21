@@ -44,6 +44,8 @@ The Worker decides who can connect. The agent controls which local service the t
 - `dashboard/bulk.js` keeps the [bulk selection](../operations/lite.md#run-an-action-on-multiple-devices)
   separate from visit storage. `dashboard/batch.js` groups visible devices by action ID and label.
   It sends up to eight concurrent operator requests, each with the reviewed device's own revision.
+  Each confirmed request has its own run ID. The recorded action type determines the result label
+  even if the device later changes its catalog.
   The Worker authorizes and audits each request independently. A rejection leaves other requests
   intact and the dashboard never automatically retries a write.
 - Keep `src/operator.ts` dependency-free. It defines the [operator API](../reference/lite.md#operator-api)
@@ -52,8 +54,9 @@ The Worker decides who can connect. The agent controls which local service the t
 - `dashboard.js` coordinates the browser modules in `dashboard/`. `api.js` sends requests and validates
   responses. `state.js` holds pure display and action rules. `controls.js` handles navigation, filters and
   actions. `visit.js` reconciles saved selections with pending edits. `src/review.ts` stores each
-  selection by Access subject, scope and device in D1. The Worker checks device visibility on
-  reads and additions. Revoking or reassigning a device removes obsolete selections.
+  selection by Access subject, scope and device in D1. `src/visibility.ts` supplies the same visibility rule for the
+  device list and Review. Edits prune inaccessible memberships before applying the change in one
+  transaction. Revoking or reassigning a device removes obsolete selections.
   `views.js`, `ssh.js` and `dialog.js` render the
   device views, SSH controls and dialogs using `dom.js`. `rename.js` keeps display name edits tied to
   the selected device and operator through dashboard refreshes.

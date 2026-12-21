@@ -57,8 +57,8 @@ for file in "$DROPIN" "$LITE_CONFIG" "$POLL_UNIT" "$LITE_UNIT"; do
 done
 
 grep -Fq 'if [ ! -e /etc/nixstasis/config.yaml ]; then' "$POSTINSTALL" ||
-    fail "postinstall must install the default only for a missing configuration"
-  if grep -q 'sed -i' "$POSTINSTALL"; then
+  fail "postinstall must install the default only for a missing configuration"
+if grep -q 'sed -i' "$POSTINSTALL"; then
   fail "postinstall must preserve existing configuration"
 fi
 
@@ -68,6 +68,7 @@ for pin in FRP_VERSION FRP_LINUX_AMD64_SHA256 FRP_LINUX_ARM64_SHA256; do
     grep -Fxq "$value" "$ROOT_DIR/deploy/compose/$env" || fail "$env differs from prod.env for $pin"
   done
 done
+
 require_lines "$POLL_UNIT" << 'EOF'
 User=nixstasis
 Group=nixstasis-ssh

@@ -21,7 +21,7 @@ var (
 )
 
 // actionRunner belongs to the poll loop. Its worker receives only immutable
-// local code and reports a boolean so output and diagnostics stay on the device.
+// local code. Tracked jobs report public status separately from launcher success.
 type actionRunner struct {
 	catalog  *transport.ActionCatalog
 	run      map[string]func(context.Context) bool

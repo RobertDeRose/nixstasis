@@ -1,5 +1,5 @@
 /** @fileoverview Group public registrations and dispatch one independent request per device. */
-import { canRun, lockKey, name } from "./state.js";
+import { actionTarget, canRun, lockKey } from "./state.js";
 
 /** @import {Device} from "../src/operator.ts" */
 /** @import {Pending, View} from "./state.js" */
@@ -35,15 +35,7 @@ export function groupActions(devices, pending) {
  * @return {boolean} Whether the same device, displayed identity and catalog are still actionable.
  */
 export function sameTarget(original, current) {
-	return (
-		!!current &&
-		canRun(current) &&
-		original.id === current.id &&
-		original.mac === current.mac &&
-		original.host === current.host &&
-		name(original) === name(current) &&
-		JSON.stringify(original.actions) === JSON.stringify(current.actions)
-	);
+	return !!current && canRun(current) && actionTarget(original) === actionTarget(current);
 }
 
 /**
@@ -75,7 +67,7 @@ export async function dispatch(targets, action, current, send, track) {
 			}
 			try {
 				const ack = await send(device.id, "run", { action, revision: device.actions.revision });
-				if (ack?.runId) track?.(device, ack.runId);
+				if (ack.runId) track?.(device, ack.runId);
 			} catch (error) {
 				failures[slot] = {
 					device,

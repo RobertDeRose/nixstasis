@@ -1,6 +1,6 @@
 /** @fileoverview Pure dashboard decisions. All times are server epoch milliseconds. */
 
-import { minute, readyWindow, fqdn, uuid } from "../src/constants.ts";
+import { minute, readyWindow, leaseHost, validPath } from "../src/constants.ts";
 import { publicKey } from "../src/keys.ts";
 
 /** @import {Action, Device, Session, Snapshot} from "../src/operator.ts" */
@@ -38,6 +38,14 @@ export function operatorLabels(model, profile) {
 }
 
 /**
+ * @param {Device} d Device under review in a single or bulk action picker.
+ * @return {string} Target identity that survives unrelated heartbeat updates.
+ */
+export function actionTarget(d) {
+	return JSON.stringify([d.id, d.mac, d.host, name(d), d.actions]);
+}
+
+/**
  * @param {Device} device Reported image references.
  * @param {boolean} dark Active dashboard theme.
  * @return {string|null} The current image digest or null for the built-in illustration.
@@ -48,12 +56,18 @@ export function deviceIconHash(device, dark) {
 
 const SECOND = 1000;
 
-/** @param {string} id Device ID. */
+/**
+ * @param {string} id Device ID.
+ * @return {string}
+ */
 export function accessLock(id) {
 	return "access:" + id;
 }
 
-/** @param {string} id Device ID. */
+/**
+ * @param {string} id Device ID.
+ * @return {string}
+ */
 export function adminLock(id) {
 	return "admin:" + id;
 }
@@ -122,12 +136,18 @@ export function age(timestamp, now) {
 	return new Date(timestamp).toLocaleDateString();
 }
 
-/** @param {Device} d Listed device. */
+/**
+ * @param {Device} d Listed device.
+ * @return {boolean}
+ */
 export function usable(d) {
 	return d.online && !d.pending;
 }
 
-/** @param {Device} d Listed device. */
+/**
+ * @param {Device} d Listed device.
+ * @return {boolean}
+ */
 export function canOpen(d) {
 	return usable(d) && d.web && !d.session;
 }
@@ -158,7 +178,10 @@ export function pressed(d, now) {
 	return d.pressedAt != null && now < d.pressedAt + minute;
 }
 
-/** @param {Device} d Listed device. */
+/**
+ * @param {Device} d Listed device.
+ * @return {string}
+ */
 export function deviceStatus(d) {
 	if (d.pending) return "Pending";
 	return d.online ? "Online" : "Offline";
@@ -210,15 +233,19 @@ export function visitAction(confirmed, page) {
 /**
  * @param {Device[]} devices Filtered list.
  * @param {boolean} review Whether the operator is reviewing this visit.
+ * @param {number} [saved] Total saved selections, including devices outside the page.
  * @return {{online:number, text:string}} Status count and display text.
  */
-export function listCount(devices, review) {
+export function listCount(devices, review, saved = devices.length) {
 	const online = devices.filter(usable).length;
-	if (review)
-		return {
-			online,
-			text: devices.length + (devices.length === 1 ? " device for review" : " devices for review"),
-		};
+	if (review) {
+		const noun = saved === 1 ? "device" : "devices";
+		const text =
+			devices.length < saved
+				? `Showing ${devices.length} of ${saved} saved ${noun}`
+				: `${saved} ${noun} for review`;
+		return { online, text };
+	}
 	const waiting = devices.filter((d) => d.pending).length;
 	const text = online + (online === 1 ? " device" : " devices") + " online";
 	return { online, text: text + (waiting ? " · " + waiting + " pending" : "") };
@@ -227,9 +254,11 @@ export function listCount(devices, review) {
 /**
  * @param {boolean} review Whether the operator is reviewing this visit.
  * @param {number} total Number of devices before filtering.
+ * @param {number} [saved] Total saved selections.
  * @return {string} Explanation for an empty list.
  */
-export function emptyMessage(review, total) {
+export function emptyMessage(review, total, saved = 0) {
+	if (review && saved) return "Your saved devices are outside the current device list.";
 	if (review) return "No devices added for review yet.";
 	return total ? "No matches. Try another name or filter." : "No devices have checked in yet.";
 }
@@ -285,7 +314,12 @@ export function readyUrl(d, now) {
 	if (s?.kind !== "web" || !s.id || !s.url || !freshSession(d, now)) return;
 	try {
 		const url = new URL(s.url);
-		if (url.protocol === "https:" && !url.username && !url.password) return url.href;
+		if (
+			leaseHost(url.hostname, "web", s.id) &&
+			validPath(url.pathname) &&
+			s.url === "https://" + url.hostname + url.pathname
+		)
+			return url.href;
 	} catch {
 		return;
 	}
@@ -402,7 +436,6 @@ export function connectionLine(model, d, now, fresh, busy) {
 		d.ssh.changed ||
 		s?.kind !== "ssh" ||
 		!s.id ||
-		!uuid.test(s.id) ||
 		s.terminalUrl ||
 		!s.sshConnection ||
 		!freshSession(d, now)
@@ -410,14 +443,7 @@ export function connectionLine(model, d, now, fresh, busy) {
 		return "";
 	// Only interpolate a lease-bound DNS name and a canonical Ed25519 key into shell text.
 	const { hostname, hostKey } = s.sshConnection;
-	const prefix = "ssh-" + s.id + ".";
-	if (
-		hostname.length > 253 ||
-		!hostname.startsWith(prefix) ||
-		!fqdn.test(hostname.slice(prefix.length)) ||
-		!publicKey(hostKey)
-	)
-		return "";
+	if (!leaseHost(hostname, "ssh", s.id) || !publicKey(hostKey)) return "";
 	return [
 		'test -f "${lite_dir:?Generate a key in this terminal first}/key" &&',
 		"cloudflared access login --quiet https://" + hostname + "/ >/dev/null &&",
@@ -456,7 +482,7 @@ export function sshRequest(action, input, fingerprint) {
 
 /**
  * @param {Device} d Listed device.
- * @return The single quick choice advertised by an approved device, if present.
+ * @return {import("../src/operator.ts").Catalog["items"][number]|undefined} The single quick choice advertised by an approved device, if present.
  */
 export function quickAction(d) {
 	return d.pending ? undefined : d.actions?.items.find((item) => item.type === "quick");
@@ -477,17 +503,11 @@ export function terminalUrl(model, d, now) {
 		d.ssh.changed ||
 		!freshSession(d, now) ||
 		!s?.id ||
-		!uuid.test(s.id) ||
 		s.kind !== "ssh" ||
 		!s.terminalUrl
 	)
 		return "";
-	const prefix = "https://term-" + s.id + ".";
-	if (
-		!s.terminalUrl.startsWith(prefix) ||
-		!s.terminalUrl.endsWith("/") ||
-		!fqdn.test(s.terminalUrl.slice(prefix.length, -1))
-	)
-		return "";
-	return s.terminalUrl;
+	const url = s.terminalUrl;
+	if (!url.startsWith("https://") || !url.endsWith("/")) return "";
+	return leaseHost(url.slice("https://".length, -1), "term", s.id) ? url : "";
 }

@@ -255,7 +255,7 @@ function showList(view, mode, count) {
 	message("selected-count", selecting ? count + " selected" : "");
 	const clear = el("clear-visit", HTMLButtonElement);
 	clear.disabled = !view.fresh || !!view.savingReview?.size;
-	text(clear, view.cleared ? "Undo" : "Clear list");
+	text(clear, view.cleared ? "Undo" : "Clear list (" + count + ")");
 	text(child(finder, "h1"), selecting ? "Edit list" : review ? "Review" : "Devices");
 	el("help").hidden = review || selecting;
 	el("filters").hidden = review;
@@ -272,7 +272,7 @@ function showList(view, mode, count) {
 		review,
 	);
 	el("edit-visit").hidden = !review || !!bulk;
-	clear.hidden = !review || !!bulk || (!found.size && !view.cleared);
+	clear.hidden = !review || !!bulk || (!count && !view.cleared);
 	const devices = bulk?.devices ?? filtered;
 	list.classList.toggle("selecting", selecting || !!bulk);
 	text(
@@ -287,7 +287,7 @@ function showList(view, mode, count) {
 					? "Your list syncs wherever you sign in to this group."
 					: "Press the device button to move it to the top of the list.",
 	);
-	const summary = listCount(devices, review);
+	const summary = listCount(devices, review, count);
 	text(el("count"), bulk ? devices.length + " eligible" : summary.text);
 	el("count").classList.toggle("online", summary.online > 0);
 	/** @param {Device} d Listed device. */
@@ -313,13 +313,13 @@ function showList(view, mode, count) {
 		"empty",
 		devices.length
 			? ""
-			: review && view.cleared
+			: review && view.cleared && !count
 				? "Review list cleared."
 				: bulk
 					? review
 						? "No devices in this review list can run this action."
 						: "No eligible devices. Check your filters or choose another action."
-					: emptyMessage(review, model.devices.length),
+					: emptyMessage(review, model.devices.length, count),
 	);
 }
 
@@ -404,8 +404,8 @@ export function unavailable(reason) {
  */
 export function render(view) {
 	const mode = visitList(location.hash);
-	const { model, found, selected } = view;
-	const count = model.devices.filter((d) => found.has(d.id)).length;
+	const { found, selected } = view;
+	const count = found.size;
 	const activity = location.hash === "#activity";
 	const page = activity ? "#activity" : mode.review || mode.selecting ? "#review" : "#devices";
 	if ((activity || selected) && !finder.hidden) clearLinks(finder);

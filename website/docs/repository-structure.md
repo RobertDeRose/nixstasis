@@ -37,25 +37,29 @@ Both use the same Go client.
 
 ## Client: `packages/client`
 
-| Path                      | Contents                                                                                                                                            |
-|---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
-| `cmd/nixstasis/`          | The Cobra command tree.                                                                                                                             |
-| `internal/`               | `config`, `identity`, `transport`, `lite`, `telemetry`, `inventory`, `script`, `commands`, `commandpolicy`, `sshauth`, `frp`, `logging`, and `e2e`. |
-| `scripts/e2e/`            | The E2E entrypoints, journeys, and scaffolding.                                                                                                     |
-| `scripts/mock_api/`       | A mock server API for client tests.                                                                                                                 |
-| `build/`                  | Packaging: the installed file tree with systemd units and templates, plus packaging scripts.                                                        |
-| `Dockerfile`, `mise.toml` | The device simulator image, and the Go toolchain and client tasks.                                                                                  |
+| Path                      | Contents                                                                                                                                                         |
+|---------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `cmd/nixstasis/`          | The Cobra command tree.                                                                                                                                          |
+| `internal/`               | `actionjob`, `config`, `identity`, `transport`, `lite`, `telemetry`, `inventory`, `script`, `commands`, `commandpolicy`, `sshauth`, `frp`, `logging`, and `e2e`. |
+| `scripts/e2e/`            | The E2E entrypoints, journeys, and scaffolding.                                                                                                                  |
+| `scripts/mock_api/`       | A mock server API for client tests.                                                                                                                              |
+| `build/`                  | Packaging: the installed file tree with systemd units and templates, plus packaging scripts.                                                                     |
+| `Dockerfile`, `mise.toml` | The device simulator image, and the Go toolchain and client tasks.                                                                                               |
 
 ## Lite (`packages/lite`)
 
-| Path                                     | Contents                                                                       |
-|------------------------------------------|--------------------------------------------------------------------------------|
-| `src/`                                   | Worker handlers, Cloudflare resource management and shared operator contracts. |
-| `dashboard.js`, `dashboard/`             | Browser entry point, requests, state, controls and views.                      |
-| `index.html`, `dashboard.css`, `public/` | Dashboard markup, styles, initial theme and static response headers.           |
-| `migrations/`                            | D1 schema for enrollment, access, button events, action requests and audit.    |
-| `examples/`                              | Stary scripts for device-registered actions.                                   |
-| `test/`                                  | Worker and dashboard tests plus Node tests for the broker and theme.           |
-| `cloudflare.config.ts`                   | Worker entry point, assets, bindings, preview settings and cleanup schedule.   |
+| Path                                     | Contents                                                                           |
+|------------------------------------------|------------------------------------------------------------------------------------|
+| `src/`                                   | Worker handlers, Cloudflare resource management and shared operator contracts.     |
+| `dashboard.js`, `dashboard/`             | Browser entry point, requests, state, controls and views.                          |
+| `index.html`, `dashboard.css`, `public/` | Dashboard markup, styles, initial theme and static response headers.               |
+| `connect/`                               | Browser handoff and readiness checks for a requested reservation.                  |
+| `terminal/`                              | Browser SSH terminal and touch controls.                                           |
+| `photo/`                                 | Isolated callback for Microsoft sign-in.                                           |
+| `scripts/sync-profile.mjs`               | Manual import or removal of a Graph profile.                                       |
+| `migrations/`                            | D1 schema for devices, icons, access, events, actions, profiles, Review and audit. |
+| `examples/`                              | Stary scripts for device-registered actions.                                       |
+| `test/`                                  | Worker and dashboard tests plus Node tests for the broker, profiles and theme.     |
+| `cloudflare.config.ts`                   | Worker entry point, assets, bindings, preview settings and cleanup schedule.       |
 
 Each package's architecture is described in the [Module Reference](modules/index.md).

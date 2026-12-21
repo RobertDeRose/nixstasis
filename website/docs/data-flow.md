@@ -363,6 +363,9 @@ sequenceDiagram
     Worker-->>Device: Grant for one tunnel
     Device->>CF: Start outbound connector
     Device->>Worker: Report active lease and SSH key if applicable
+    Worker->>CF: Check the public Access sign-in route
+    CF-->>Worker: Matching login redirect and application page
+    Worker->>DB: Record verified path for the active lease
     Tech->>Worker: Refresh device list
     Worker-->>Tech: Owner connection details
     Tech->>CF: Connect through Access
@@ -375,6 +378,7 @@ sequenceDiagram
 1. An administrator verifies the MAC and pairing code. The client retries with its saved secrets and
    begins [Lite heartbeats](reference/lite.md#heartbeat) after approval.
 2. The Worker checks the technician's scope and permissions. SSH also requires a pinned device key and
-   a temporary public key. Only the owner receives connection details after the device confirms readiness.
+   a temporary public key. Only the owner receives connection details once the device confirms readiness
+   and the Worker verifies the Access sign-in route for the configured path.
 3. Closing the lease prevents further grants. The next heartbeat without a grant stops the connector.
    Local deadlines protect a disconnected device. The Worker retries incomplete [cleanup](operations/lite.md#recovery-and-cleanup).

@@ -2,8 +2,9 @@
 
 The client's Stary script engine. It parses, checks, installs, finds, and runs `.stary` scripts, and turns what they
 return into heartbeat telemetry in Full mode. In Lite mode, `internal/lite/actions.go` loads explicitly
-configured scripts and uses the same runtime and schema validator. The device reports only success or
-failure. See [Register local actions](../operations/lite.md#register-local-actions).
+configured scripts and uses the same runtime and schema validator. Ordinary actions report success or failure.
+[Tracked jobs](../operations/lite.md#report-a-background-job) also report status and may include a public
+message, percentage or exit code. Script output stays on the device.
 
 ## Owns
 
@@ -17,7 +18,7 @@ failure. See [Register local actions](../operations/lite.md#register-local-actio
   results.
 - `DiscoverScripts` and `SelectLatestScripts` find installed scripts and choose the newest version of each.
 - `NewRuntime` and `NewExecutor` run scripts; `ToReport` converts their results into telemetry fields.
-- Before each heartbeat, the poller runs the newest version it discovers for each script name.
+- Before each heartbeat, the Full poller runs the newest version it discovers for each script name.
   [Client Command Handler](client-command-handler.md) runs server-delivered `run_script` content through the same
   runtime without installing it.
 - The `nixstasis script` commands in [Client CLI](client-cli.md) install, list, remove, test, and explore scripts.
@@ -76,6 +77,6 @@ See [Server Monitoring](server-monitoring.md#boundaries) for nesting and collect
 
 ### Command policy
 
-The command policy that `exec_cmd` enforces comes from the server once one has been delivered, and from the local
-`runtime.exec_commands` before that; see [Client Command Handler](client-command-handler.md). Package names, catalog
-IDs, and inventory evidence never grant command access.
+Lite always uses the local `runtime.exec_commands` allowlist and argument restrictions. Full starts with
+the local allowlist and applies the server policy once delivered. See [Client Command Handler](client-command-handler.md).
+Package names, catalog IDs and inventory evidence never grant command access.

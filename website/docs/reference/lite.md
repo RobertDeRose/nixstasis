@@ -235,7 +235,9 @@ a JSON body containing `key`, `add` (boolean) and `ids` (1–250 distinct device
 The Worker derives ownership from the verified Access subject and current scope. It returns HTTP
 409 if the guard is stale, an addition is inaccessible or the list would exceed 250 devices.
 A successful response contains `data.ids` with the accepted additions or the IDs actually removed.
-Clear and Undo use the same operations. Review membership grants no device access.
+Clear and Undo use the same operations. Each valid edit first removes selections the operator can no
+longer see under the current role, then checks capacity in the same transaction. A device beyond the
+page cutoff remains eligible. Review membership grants no device access.
 
 Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `lastSeen`, `online`, `web`, `failed`,
 `pressedAt` and `sharedIp`. The last field compares daily digests of public client IPs. The
@@ -247,9 +249,9 @@ following fields can be null.
   Revoking the device removes both images.
 - `displayName` holds the administrator's override or null. Heartbeats update the reported `label`
   independently. The dashboard searches both values.
-- `actions` contains the public registration or null. `run` contains the last request's `id`, `label`
-  and `state` or is null. The states are `queued`, `sent`, `running`, `succeeded`, `failed`, `cancelled`,
-  `expired` and `unconfirmed`. Optional fields include `type`, `tracked`, `busy`, `message` and `exitCode`.
+- `actions` contains the public registration or null. `run` contains the last request's `id`, `label`,
+  `type` (`quick` or `menu` at submission) and `state` or is null. The states are `queued`, `sent`, `running`, `succeeded`, `failed`, `cancelled`,
+  `expired` and `unconfirmed`. Optional fields include `tracked`, `busy`, `message` and `exitCode`.
   For a tracked, running request, `percent` carries the latest measured percentage when available.
   Stale and final results omit it in Devices, Activity and device history.
 - `ssh` contains `fingerprint`, `pinned` and `changed` when a host key is available to an administrator or SSH operator.
@@ -297,7 +299,8 @@ from the current scope for devices still approved in that scope.
 newest first. Each run includes `actor` (operator email), `queued`, `started` and `finished` in Unix
 milliseconds. Dispatch and result times are null until known.
 
-A `run` request returns `data.runId` and waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
+A successful `run` returns a UUID in `data.runId`. The dashboard requires it to confirm and track a
+submission. The request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
 A changed catalog, device revocation or lost scope cancels pending work. The Worker marks a selection
 sent before returning it once, with a 30-second delivery deadline. After 90 seconds without a
 report the outcome is unconfirmed. A tracked job retains the device slot until its final report
@@ -337,6 +340,8 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
   A tracked job caps the delay at five seconds until its result is acknowledged.
 - A web or SSH lease starts with 65 minutes from the request. Hostnames are
   `web-<lease>.<zone>`, `ssh-<lease>.<zone>` for native SSH and `term-<lease>.<zone>` for browser SSH.
+  The agent requires the exact hostname for its lease and configured zone. The dashboard checks
+  the route prefix, lease ID and DNS suffix syntax before using a destination.
   D1 records `creating` during setup, `waiting` while the
   Worker can issue grants and `closing` during cleanup. The dashboard shows `busy` to other operators
   until closing. Owners see `checking` while the connector is active and Access is still being verified.

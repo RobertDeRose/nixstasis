@@ -11,20 +11,18 @@ const outcomes = {
 };
 
 /** @param {import("../src/operator.ts").ActionRun} run Current report.
- * @param {boolean} [menu] Synchronous menu entries can launch untracked jobs.
  * @return {string} The outcome the device actually confirmed.
  */
-export function outcomeLabel(run, menu = true) {
+export function outcomeLabel(run) {
 	if (run.state === "running" && run.percent !== undefined) return "Running · " + run.percent + "%";
-	return submissionOnly(run, menu) ? "Request accepted" : outcomes[run.state];
+	return submissionOnly(run) ? "Request accepted" : outcomes[run.state];
 }
 
 /** @param {import("../src/operator.ts").ActionRun} run Current report.
- * @param {boolean} [menu] Whether an older registration was a menu entry.
  * @return {boolean} Whether only the submission was acknowledged.
  */
-export function submissionOnly(run, menu = true) {
-	return run.state === "succeeded" && !run.tracked && (run.type ? run.type === "menu" : menu);
+export function submissionOnly(run) {
+	return run.state === "succeeded" && !run.tracked && run.type === "menu";
 }
 
 /** @param {import("../src/operator.ts").ActionRun} run Current report.
@@ -36,10 +34,10 @@ export function feedback(run) {
 }
 
 /** @param {import("../src/operator.ts").ActionRun} run Current report.
- * @param {boolean} [menu] Whether an older registration was a menu entry.
+ * @return {string} Action label, outcome and any public feedback.
  */
-export function describeRun(run, menu = true) {
-	return [run.label, outcomeLabel(run, menu), feedback(run)].filter(Boolean).join(" · ");
+export function describeRun(run) {
+	return [run.label, outcomeLabel(run), feedback(run)].filter(Boolean).join(" · ");
 }
 
 /** @param {import("../src/operator.ts").HistoryEntry} run Retained request.

@@ -24,3 +24,23 @@ export const dnsId = /^[\da-f]{32}$/i;
 export const emailPattern = /^[^@\s*,]+@[^@\s*,]+$/;
 /** Lowercase DNS name with at least two nonempty labels. */
 export const fqdn = /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63}$/;
+
+/** Check a browser destination against its reservation when the deployment zone is unknown. */
+export function leaseHost(hostname: string, route: "web" | "ssh" | "term", id: string) {
+	const prefix = route + "-" + id + ".";
+	return (
+		uuid.test(id) &&
+		hostname.length <= 253 &&
+		hostname.startsWith(prefix) &&
+		fqdn.test(hostname.slice(prefix.length))
+	);
+}
+
+/** Allow a local absolute path without ambiguous segments or URL components. */
+export function validPath(path: unknown): path is string {
+	if (path === "/") return true;
+	if (typeof path !== "string" || path.length > 1024 || !path.startsWith("/")) return false;
+	const segments = path.slice(1).split("/");
+	if (segments.at(-1) === "") segments.pop();
+	return segments.every((part) => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(part));
+}

@@ -57,7 +57,7 @@ func TestIngress(t *testing.T) {
 		"tunnel":"` + cf.TunnelID + `","credentials-file":"/proc/self/fd/4",
 		"warp-routing":{"enabled":false},
 		"ingress":[
-			{"hostname":"web-ab12.example.test","service":"http://127.0.0.1:9090",
+			{"hostname":"` + cf.Hostname + `","service":"http://127.0.0.1:9090",
 			 "originRequest":{"access":{"required":true,"teamName":"my-team","audTag":["` + cf.AUD + `"]}}},
 			{"service":"http_status:404"}
 		]}`)

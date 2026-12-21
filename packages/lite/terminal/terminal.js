@@ -1,9 +1,9 @@
 /** @fileoverview Isolated SSH terminal. One foreground shell per authorized lease. */
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { el, text } from "../dashboard/dom.js";
+import { child, el, text } from "../dashboard/dom.js";
 import { postAction, postDevice } from "../dashboard/api.js";
-import { uuid, fqdn } from "../src/constants.ts";
+import { uuid, leaseHost } from "../src/constants.ts";
 
 const lease = location.hash.slice(1);
 const screen = el("screen");
@@ -26,20 +26,24 @@ const terminal = new Terminal({
 const fit = new FitAddon();
 terminal.loadAddon(fit);
 terminal.open(screen);
-let socket,
-	device,
-	ctrl = false,
+/** @type {WebSocket|undefined} */
+let socket;
+/** @type {string|undefined} */
+let device;
+let ctrl = false,
 	live = false;
-const pad = document.querySelector("nav");
-const control = pad.querySelector("[data-key=Ctrl]");
-const keys = {
-	Esc: "\x1b",
-	Tab: "\t",
-	Left: "\x1b[D",
-	Up: "\x1b[A",
-	Down: "\x1b[B",
-	Right: "\x1b[C",
-};
+const pad = child(document, "nav");
+const control = child(pad, "[data-key=Ctrl]", HTMLButtonElement);
+const keys = new Map(
+	Object.entries({
+		Esc: "\x1b",
+		Tab: "\t",
+		Left: "\x1b[D",
+		Up: "\x1b[A",
+		Down: "\x1b[B",
+		Right: "\x1b[C",
+	}),
+);
 
 /** @return {{cols:number,rows:number}} Bounded SSH PTY size. */
 function size() {
@@ -65,7 +69,7 @@ function showStatus(message, active = false) {
 }
 /** @param {string} data Input from xterm or the touch controls. */
 function send(data) {
-	if (stop.disabled || !live || socket.readyState !== WebSocket.OPEN) return;
+	if (stop.disabled || !live || socket?.readyState !== WebSocket.OPEN) return;
 	if (ctrl && data.length === 1) {
 		data = String.fromCharCode(data.toUpperCase().charCodeAt(0) & 31);
 		ctrl = false;
@@ -82,12 +86,16 @@ function send(data) {
 terminal.onData(send);
 pad.addEventListener("pointerdown", (event) => event.preventDefault());
 pad.onclick = (event) => {
+	if (!(event.target instanceof HTMLButtonElement)) return;
 	const key = event.target.dataset.key;
 	if (stop.disabled || !live || !key) return;
 	if (key === "Ctrl") {
 		ctrl = !ctrl;
 		control.setAttribute("aria-pressed", String(ctrl));
-	} else send(keys[key]);
+	} else {
+		const input = keys.get(key);
+		if (input) send(input);
+	}
 	terminal.focus();
 };
 /** Fit to the visible area above the on-screen keyboard. */
@@ -98,17 +106,22 @@ function resize() {
 new ResizeObserver(() => fit.fit()).observe(screen);
 window.visualViewport?.addEventListener("resize", resize);
 terminal.onResize(() => {
-	if (live && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(size()));
+	if (live && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(size()));
 });
 resize();
-/** @param {any} data Owner's ticket reply. @return {boolean} Only a matching tunnel host is usable. */
+/**
+ * @param {any} data Owner's ticket reply.
+ * @return {data is {name:string,host:string|null,device:string,hostname:string,ticket:string}} Whether this ticket targets the requested lease.
+ */
 function valid(data) {
 	return (
 		typeof data?.name === "string" &&
+		(data.host === null || typeof data.host === "string") &&
+		typeof data.device === "string" &&
 		uuid.test(data.device) &&
 		typeof data.hostname === "string" &&
-		fqdn.test(data.hostname) &&
-		data.hostname.startsWith("term-" + lease + ".") &&
+		leaseHost(data.hostname, "term", lease) &&
+		typeof data.ticket === "string" &&
 		/^\d{13}\.[a-f0-9]{64}$/.test(data.ticket)
 	);
 }
@@ -174,6 +187,7 @@ function setStopping(busy) {
 }
 retry.onclick = connect;
 stop.onclick = async () => {
+	if (!device) return;
 	setStopping(true);
 	showStatus("Stopping access…");
 	try {

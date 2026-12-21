@@ -98,7 +98,7 @@ func (s *session) validGrant(grant transport.LiteGrant) bool {
 	a := grant.SSHAuthorize
 	switch grant.Profile.Name {
 	case "web":
-		return a == (transport.LiteSSHAuthorize{}) && !strings.HasPrefix(grant.Cloudflare.Hostname, "ssh-") && !strings.HasPrefix(grant.Cloudflare.Hostname, "term-")
+		return a == (transport.LiteSSHAuthorize{}) && grant.Cloudflare.Hostname == "web-"+grant.LeaseID+"."+s.cfg.Zone
 	case "ssh":
 		return s.validSSHGrant(grant)
 	default:

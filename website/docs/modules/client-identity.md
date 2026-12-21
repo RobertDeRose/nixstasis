@@ -37,7 +37,8 @@ Works out who the device is, and keeps its registration secrets and runtime cred
   runtime token atomically. After approval it saves the UUID and runtime token together and removes the pending
   state. An approved [Lite device](../reference/lite.md#registration) registering again generates a fresh
   proof and proposes its existing runtime token. The `reenrolling` flag distinguishes that proposal
-  from a pending device's unapproved token. When both paths name the same file, runtime readers
+  from a pending device's unapproved token. The pairing command requires a distinct proposal and
+  refuses approved identities and re-enrollment records. When both paths name the same file, runtime readers
   keep using the approved proposal until the atomic identity save clears the retry fields.
 - **Recovery.** Registration state takes precedence over the identity file. A damaged enrollment stops
   registration. Retries reuse saved secrets to recover the same token after a lost response. If saving the

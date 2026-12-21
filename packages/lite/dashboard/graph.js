@@ -51,6 +51,7 @@ export async function readPhoto(tenantId, email, result) {
  * @param {HTMLButtonElement} button Optional interactive retry.
  * @param {() => boolean} current Whether this profile is still active.
  * @param {(photo: DirectoryProfile) => void} display Update the signed-in profile.
+ * @return {Promise<void>} Resolves after silent sign-in or setup of the interactive retry.
  */
 export async function loadPhoto(directory, email, button, current, display) {
 	try {

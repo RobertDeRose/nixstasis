@@ -1,15 +1,6 @@
 /** @fileoverview Confirm the public Access login before disclosing a new lease. */
-import { fqdn, leaseName, uuid } from "./constants.ts";
+import { fqdn, leaseName, uuid, validPath } from "./constants.ts";
 import type { Lease } from "./common.ts";
-
-/** Allow a local absolute path without ambiguous segments or URL components. */
-function validPath(path: unknown): path is string {
-	if (path === "/") return true;
-	if (typeof path !== "string" || path.length > 1024 || !path.startsWith("/")) return false;
-	const segments = path.slice(1).split("/");
-	if (segments.at(-1) === "") segments.pop();
-	return segments.every((part) => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(part));
-}
 
 /**
  * Resolve a web launch path from deployment configuration.

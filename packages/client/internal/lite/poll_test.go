@@ -17,14 +17,15 @@ func localConfig() config.LiteConfig {
 }
 
 func webGrant() transport.LiteGrant {
+	const id = "11111111-1111-4111-8111-111111111111"
 	return transport.LiteGrant{
-		LeaseID: "11111111-1111-4111-8111-111111111111", Provider: "cloudflare",
+		LeaseID: id, Provider: "cloudflare",
 		ExpiresAtMS: time.Now().Add(time.Minute).UnixMilli(),
 		Profile:     config.RouteProfileSelection{Name: "web", Version: 1},
 		Cloudflare: transport.CloudflareGrant{
 			AccountID: strings.Repeat("a", 32), TunnelID: "22222222-2222-4222-8222-222222222222",
 			TunnelSecret: base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32))),
-			TeamName:     "my-team", Hostname: "web-ab12.example.test", AUD: strings.Repeat("b", 64),
+			TeamName:     "my-team", Hostname: "web-" + id + ".example.test", AUD: strings.Repeat("b", 64),
 		},
 	}
 }
@@ -47,11 +48,13 @@ func TestInvalidGrantStopsExistingSession(t *testing.T) {
 		"padding": func(g *transport.LiteGrant) {
 			g.Cloudflare.TunnelSecret = strings.TrimSuffix(g.Cloudflare.TunnelSecret, "=")
 		},
-		"team":     func(g *transport.LiteGrant) { g.Cloudflare.TeamName = "different" },
-		"aud":      func(g *transport.LiteGrant) { g.Cloudflare.AUD = strings.Repeat("f", 63) },
-		"suffix":   func(g *transport.LiteGrant) { g.Cloudflare.Hostname = "web.badexample.test" },
-		"nested":   func(g *transport.LiteGrant) { g.Cloudflare.Hostname = "deep.web.example.test" },
-		"wildcard": func(g *transport.LiteGrant) { g.Cloudflare.Hostname = "*.example.test" },
+		"team":               func(g *transport.LiteGrant) { g.Cloudflare.TeamName = "different" },
+		"aud":                func(g *transport.LiteGrant) { g.Cloudflare.AUD = strings.Repeat("f", 63) },
+		"another lease":      func(g *transport.LiteGrant) { g.Cloudflare.Hostname = "web-" + otherLease + ".example.test" },
+		"missing web prefix": func(g *transport.LiteGrant) { g.Cloudflare.Hostname = g.LeaseID + ".example.test" },
+		"suffix":             func(g *transport.LiteGrant) { g.Cloudflare.Hostname = "web.badexample.test" },
+		"nested":             func(g *transport.LiteGrant) { g.Cloudflare.Hostname = "deep.web.example.test" },
+		"wildcard":           func(g *transport.LiteGrant) { g.Cloudflare.Hostname = "*.example.test" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := session{cfg: localConfig(), start: fakeConnector}
@@ -127,7 +130,8 @@ func TestRotationReadinessAndWithdrawal(t *testing.T) {
 		t.Fatal("credential change ignored")
 	}
 	second := s.process
-	g.LeaseID = "33333333-3333-4333-8333-333333333333"
+	g.LeaseID = otherLease
+	g.Cloudflare.Hostname = "web-" + g.LeaseID + ".example.test"
 	s.apply(ctx, g, time.Now())
 	if second == s.process || s.active.leaseID != g.LeaseID {
 		t.Fatal("lease change ignored")
@@ -168,6 +172,7 @@ func TestLeaseRetryCeiling(t *testing.T) {
 		defer s.stop()
 		g := webGrant()
 		g.LeaseID = testRequestID
+		g.Cloudflare.Hostname = "web-" + g.LeaseID + ".example.test"
 		g.ExpiresAtMS = time.Now().Add(5 * time.Second).UnixMilli()
 		s.apply(t.Context(), g, time.Now())
 		if !s.running() {

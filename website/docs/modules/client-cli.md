@@ -22,7 +22,7 @@ The `nixstasis` executable registers a Linux device and runs its polling loop. F
 | `nixstasis register`              | Registers with Phoenix or the Lite Worker using the detected device identity (`register.go`).                                                     |
 | `nixstasis pairing-code`          | Prints the local code for a pending Lite enrollment (`pairing_code.go`).                                                                          |
 | `nixstasis button-pressed`        | Sends one authenticated event from the local Lite button handler (`button_pressed.go`).                                                           |
-| `nixstasis poll`                  | Runs Full telemetry, commands and FRP by default. Lite uses a separate heartbeat for web, SSH and identification.                                 |
+| `nixstasis poll`                  | Runs Full telemetry, commands and FRP by default. Lite uses a separate heartbeat for access, actions and identification.                          |
 | `nixstasis script install <path>` | Installs a Stary script in the invoking user's `$HOME/.config/nixstasis/scripts`.                                                                 |
 | `nixstasis script list`           | Lists installed scripts.                                                                                                                          |
 | `nixstasis script remove <name>`  | Removes an installed script.                                                                                                                      |

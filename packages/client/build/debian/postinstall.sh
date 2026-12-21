@@ -39,7 +39,16 @@ ensure_support_user() {
   fi
 }
 
-# Lock the SSH authority account and grant socket access.
+#######################################
+# Create or update the non-login SSH authority account and lock its password.
+# Add the poller and authority to nixstasis-ssh so they can share the socket.
+# Arguments:
+#   None
+# Outputs:
+#   Account management diagnostics to stderr.
+# Returns:
+#   Zero on success, nonzero if account setup fails.
+#######################################
 ensure_authority_user() {
   if ! getent passwd nixstasis-ssh-authority > /dev/null; then
     useradd --system --no-create-home --home-dir /var/lib/empty \

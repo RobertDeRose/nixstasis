@@ -11,7 +11,8 @@ import {
 } from "./common.ts";
 import { actionGrant, actionView, catalogJSON, runColumns, type ActionRow } from "./actions.ts";
 import { credential, credentialHash } from "./auth.ts";
-import { readReview, visibleDevice } from "./review.ts";
+import { readReview } from "./review.ts";
+import { visibleDevice, visibilityArgs } from "./visibility.ts";
 import { reportWithIcon } from "./icons.ts";
 import { networkHint } from "./identify.ts";
 import { publicKey } from "./keys.ts";
@@ -273,8 +274,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 				now - minute,
 				user.subject,
 				user.email,
-				Number(user.admin),
-				user.scope,
+				...visibilityArgs(user),
 				pendingMac,
 				now - onlineWindow,
 				deviceListLimit + 1,

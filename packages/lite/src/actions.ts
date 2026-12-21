@@ -208,9 +208,8 @@ export type ActionRow = {
 /** Stale feedback is unknown. A still-reserved job cannot be queued again. */
 function runView(row: Omit<ActionRow, "action_catalog">, now: number): ActionRun | null {
 	const { run_id: id, run_label: label, run_state: state, run_expires: expires } = row;
-	if (!id || !label || !state || expires === null) return null;
-	const run: ActionRun = { id, label, state };
-	if (row.run_type) run.type = row.run_type;
+	if (!id || !label || !state || !row.run_type || expires === null) return null;
+	const run: ActionRun = { id, label, state, type: row.run_type };
 	if (row.run_timeout) run.tracked = true;
 	if (state === "queued" && expires <= now) run.state = "expired";
 	if (state === "sent") {

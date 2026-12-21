@@ -2,7 +2,7 @@
 import { updateHistory } from "./history.js";
 import { describeRun } from "./outcome.js";
 import { el, text } from "./dom.js";
-import { canRun, lockKey, name } from "./state.js";
+import { actionTarget, canRun, lockKey, name } from "./state.js";
 
 /** @import {Change, GetView} from "../dashboard.js" */
 /** @import {View} from "./state.js" */
@@ -27,10 +27,7 @@ export function actionStatus(device, compact = false) {
 	if (!run) return "";
 	if (compact && run.state === "running")
 		return run.label + " · " + (run.percent === undefined ? "Running" : run.percent + "%");
-	return describeRun(
-		run,
-		menuItems(device).some((item) => item.label === run.label),
-	);
+	return describeRun(run);
 }
 
 /**
@@ -65,9 +62,7 @@ export function menuItems(d) {
  * @return {string} Identity of the target, including all displayed choices.
  */
 function identity(view, d) {
-	return view?.fresh && d && menuItems(d).length
-		? JSON.stringify([view.visitKey, d.id, d.mac, d.host, name(d), d.actions])
-		: "";
+	return view?.fresh && d && menuItems(d).length ? view.visitKey + actionTarget(d) : "";
 }
 
 /**

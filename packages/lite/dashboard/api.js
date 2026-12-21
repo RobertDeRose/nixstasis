@@ -234,11 +234,14 @@ export function fetchDevices(signal, pendingMac = "") {
  * @param {string} id Device ID.
  * @param {Action} action Operator action.
  * @param {Record<string,string>} input Action-specific fields.
- * @return {Promise<{ok:true, lease?:string,runId?:string}>} Acknowledgement and new browser reservation, if any.
- * @throws {Error} When the Worker rejects the request.
+ * @return {Promise<{ok:true, lease?:string,runId?:string}>} Includes a run ID or browser lease when requested.
+ * @throws {Error} When the request fails or a run cannot be tracked.
  */
-export function postAction(id, action, input) {
-	return postDevice(id, action, input, isAck);
+export async function postAction(id, action, input) {
+	const ack = await postDevice(id, action, input, isAck);
+	if (action === "run" && !ack.runId)
+		throw new Error("Request unconfirmed. Check Activity before retrying.");
+	return ack;
 }
 
 /**
@@ -293,7 +296,9 @@ function validRun(run) {
 	return (
 		RUN_STATES.includes(run?.state) &&
 		typeof run.label === "string" &&
-		(run.id === undefined || (typeof run.id === "string" && uuid.test(run.id))) &&
+		typeof run.id === "string" &&
+		uuid.test(run.id) &&
+		(run.type === "quick" || run.type === "menu") &&
 		(run.message === undefined || (typeof run.message === "string" && run.message.length <= 96)) &&
 		(run.percent === undefined ||
 			(run.state === "running" && run.tracked === true && validPercent(run.percent))) &&
@@ -324,6 +329,7 @@ function validHistory(value) {
 
 /** @param {string} id Approved device.
  * @param {AbortSignal} signal Cancel when selection changes.
+ * @return {Promise<import("../src/operator.ts").HistoryEntry[]>} Latest requests for the device.
  */
 export function fetchHistory(id, signal) {
 	return request("/devices/" + encodeURIComponent(id) + "/history", { signal }, validHistory);
@@ -341,7 +347,6 @@ export function validActivity(value) {
 		value.entries.every(
 			(/** @type {any} */ row) =>
 				validEntry(row) &&
-				typeof row.id === "string" &&
 				typeof row.deviceId === "string" &&
 				uuid.test(row.deviceId) &&
 				typeof row.deviceName === "string" &&
@@ -350,7 +355,10 @@ export function validActivity(value) {
 	);
 }
 
-/** @param {AbortSignal} signal Cancel when the operator leaves Activity. */
+/**
+ * @param {AbortSignal} signal Cancel when the operator leaves Activity.
+ * @return {Promise<import("../src/operator.ts").Activity>} Recent requests in the current scope.
+ */
 export function fetchActivity(signal) {
 	return request("/activity", { signal }, validActivity);
 }

@@ -31,11 +31,11 @@ export const RUN_STATES = [
 ] as const;
 /** Public status without script content, output or actor identity. */
 export type ActionRun = {
-	id?: string;
+	id: string;
 	label: string;
 	state: (typeof RUN_STATES)[number];
 	tracked?: boolean;
-	type?: "quick" | "menu";
+	type: "quick" | "menu";
 	busy?: boolean;
 	message?: string;
 	exitCode?: number;

@@ -31,6 +31,29 @@ defmodule Nixstasis.Provisioning.HTTPClientTest do
              HTTPClient.get_job("http://atom.test/api/jobs/job-1", plug: fn _ -> exit(:connection_lost) end)
   end
 
+  test "an unfinished request still expires if the caller stops" do
+    parent = self()
+
+    plug = fn conn ->
+      send(parent, {:request, self()})
+
+      receive do
+        :release -> Plug.Conn.send_resp(conn, 200, "{}")
+      end
+    end
+
+    caller = spawn(fn -> HTTPClient.get_job("http://atom.test/job", plug: plug, request_timeout_ms: 500) end)
+    assert_receive {:request, worker}, 2_000
+    monitor = Process.monitor(worker)
+
+    try do
+      Process.exit(caller, :kill)
+      assert_receive {:DOWN, ^monitor, :process, ^worker, _}, 2_000
+    after
+      send(worker, :release)
+    end
+  end
+
   test "get_job aborts an oversized polling response before JSON decoding" do
     body = Jason.encode!(%{"id" => "job-1", "state" => "running", "padding" => String.duplicate("x", 256)})
 

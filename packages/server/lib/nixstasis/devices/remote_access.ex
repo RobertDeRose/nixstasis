@@ -153,6 +153,17 @@ defmodule Nixstasis.Devices.RemoteAccess do
     active
   end
 
+  @doc "Finds open deliveries that never acquired their provisioning lease."
+  def unleased_delivery_ids(active_states) do
+    leased = from l in Lease, where: l.owner_kind == "provisioning", select: l.owner_id
+
+    Repo.all(
+      from d in Delivery,
+        where: d.state in ^active_states and is_nil(d.lease_withdrawn_at) and d.id not in subquery(leased),
+        select: d.id
+    )
+  end
+
   @doc "Finds delivery owners still awaiting withdrawal, even if recovery stopped after revocation."
   def revoked_delivery_ids do
     Repo.all(

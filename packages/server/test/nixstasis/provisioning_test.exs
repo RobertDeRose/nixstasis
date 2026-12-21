@@ -469,8 +469,9 @@ defmodule Nixstasis.ProvisioningTest do
     assert delivery.lease_withdrawn_at
   end
 
-  test "a terminal upload response still permits verification at the supplied job URL" do
+  test "a terminal upload response still triggers a poll at the supplied job URL" do
     device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:02"})
+    parent = self()
 
     assert {:ok, %{state: :succeeded}} =
              Provisioning.deliver(operator_session(device), device.id, "bundle",
@@ -479,10 +480,14 @@ defmodule Nixstasis.ProvisioningTest do
                submit_fun: fn _, _, _ ->
                  {:ok, %{job_id: "done", job_url: "/api/jobs/done", state: "succeeded"}}
                end,
-               get_job_fun: fn _, _ ->
+               get_job_fun: fn url, _ ->
+                 send(parent, {:polled, url})
                  {:ok, %{"id" => "done", "state" => "succeeded", "result" => %{}}}
                end
              )
+
+    assert_received {:polled, url}
+    assert url == Provisioning.route_url(device) <> "/api/jobs/done"
   end
 
   test "keeps access and records an indeterminate delivery after an ambiguous upload" do
@@ -704,6 +709,40 @@ defmodule Nixstasis.ProvisioningTest do
     refute_received {:provisioning_audit, %{delivery_id: ^id}}
   end
 
+  test "only provisioning startup retires an attempt interrupted before lease creation" do
+    device = device_fixture(%{})
+    session = operator_session(device)
+    delivery = submitting_delivery(device)
+    id = delivery.id
+
+    # A manager restart alone can coincide with a worker that is still opening the lease.
+    restart_worker(Devices.RemoteAccessLeases)
+    assert {:error, {:existing_delivery, %{id: ^id}}} = Provisioning.withdraw_delivery(session, id)
+    :ok = Phoenix.PubSub.subscribe(Nixstasis.PubSub, "provisioning_audit")
+    restart_worker(Provisioning)
+
+    assert {:ok, recovered} = Provisioning.deliver(session, device.id, "bundle", attempt_id: delivery.attempt_id)
+    assert recovered.state == :indeterminate
+    assert recovered.lease_withdrawn_at
+    assert is_nil(Devices.RemoteAccess.for_owner("provisioning", id))
+    assert_receive {:provisioning_audit, %{action: :bootstrap_indeterminate, delivery_id: ^id}}
+    assert :ok = Provisioning.withdraw_delivery(session, id)
+    restart_worker(Provisioning)
+    refute_received {:provisioning_audit, %{delivery_id: ^id}}
+
+    assert {:error, {:reconciliation_required, %{id: ^id}}} = Provisioning.deliver(session, device.id, "bundle")
+
+    assert {:ok, replacement} =
+             Provisioning.deliver(session, device.id, "bundle",
+               attempt_id: Ecto.UUID.generate(),
+               readiness_fun: readiness_success_fun(),
+               submit_fun: fn _, _, _ -> {:error, {:http, 400, "rejected"}} end
+             )
+
+    refute replacement.id == id
+    assert replacement.state == :failed
+  end
+
   test "recovery records an expiry during manager downtime before any resume or withdrawal" do
     device = device_fixture(%{mac_address: "AA:BB:CC:DD:EE:44"})
     {delivery, lease} = running_delivery(device)
@@ -903,7 +942,7 @@ defmodule Nixstasis.ProvisioningTest do
     {withdrawn, lease}
   end
 
-  defp running_delivery(device) do
+  defp submitting_delivery(device) do
     {:ok, delivery} =
       Nixstasis.Domain.create_provisioning_delivery(%{
         device_id: device.id,
@@ -911,15 +950,24 @@ defmodule Nixstasis.ProvisioningTest do
         artifact_sha256: Base.encode16(:crypto.hash(:sha256, "bundle"), case: :lower),
         artifact_filename: "config.toml",
         artifact_size: 6,
-        state: :running,
+        state: :submitting,
         actor_id: "operator@example.invalid",
         started_at: DateTime.utc_now()
       })
 
+    delivery
+  end
+
+  defp running_delivery(device) do
     {:ok, delivery} =
       Nixstasis.Domain.update_provisioning_delivery(
-        delivery,
-        %{job_id: "job-resume", job_url: "https://bootstrap.example/api/jobs/job-resume", job_state: "running"}
+        submitting_delivery(device),
+        %{
+          state: :running,
+          job_id: "job-resume",
+          job_url: "https://bootstrap.example/api/jobs/job-resume",
+          job_state: "running"
+        }
       )
 
     {:ok, _, ref} =

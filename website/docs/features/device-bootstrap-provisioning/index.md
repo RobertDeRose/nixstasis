@@ -48,11 +48,11 @@ rewrite.
   command.
 - **Polling has a deadline.** The deadline bounds each sleep and request timeout. A late success still requires
   reconciliation. Operators can withdraw a retained lease while another device is polling.
-- **Each delivery owns its lease.** A delivery's route lease belongs to its UUID and is saved. Withdrawing, or resuming
-  after a restart, uses that same lease, never a new one with a fresh expiry. Finishing or withdrawing a delivery voids
-  its credential, regardless of other operators' leases. If the lease expires during downtime, recovery records the
-  withdrawal and marks any active delivery `indeterminate`. While a delivery runs, its profile takes priority.
-  Afterwards, other leases get their own profiles and expiries back.
+- **Each delivery owns its lease.** Resuming or withdrawing a delivery uses its original lease. A successful
+  or failed delivery loses its credential immediately. An `indeterminate` delivery can keep its lease until
+  withdrawal or expiry. If the worker stops before acquiring a lease, recovery records the attempt as
+  `indeterminate` and withdrawn. Recovery also records withdrawals for leases that expired during downtime.
+  While a provisioning lease is active, its profile takes priority over other operators' profiles.
 
 ## Not included
 

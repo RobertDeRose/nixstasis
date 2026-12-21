@@ -41,10 +41,14 @@ remote-access permission for the target device.
 
 ### Each delivery holds its own lease
 
-A delivery owns exactly one lease, recorded against its UUID in PostgreSQL. Withdrawing, resuming, polling, and
-finishing all use that same lease, even after a server restart. Resuming never opens a new lease or extends the
-original deadline. When a delivery finishes or is withdrawn, its credential stops working, even if another operator
-still has access to the device.
+Each delivery can acquire one lease, tied to its UUID in PostgreSQL. Resuming an attempt uses its original
+lease and deadline. A delivery in the `succeeded` or `failed` state loses its credential immediately, even
+if another operator still has access to the device. An `indeterminate` delivery can retain access until an
+operator withdraws it or the lease expires.
+
+If the provisioning worker stops after saving the attempt but before acquiring a lease, it marks that attempt
+`indeterminate` and withdrawn on restart. Recovery never opens a replacement lease. The operator can start
+a new attempt with a new UUID.
 
 The server records a terminal job result, completion time and withdrawal in one update. If cleanup stops
 after that update, repeating the withdrawal or restarting either worker closes the lease and restores the
@@ -92,21 +96,22 @@ and the older `result.forwarding_url` are kept for diagnosis only; the server ne
 
 The guiding rule is that the server never risks creating the same provisioning job twice.
 
-| Delivery state          | Meaning                                                                   | Route lease                              |
-|-------------------------|---------------------------------------------------------------------------|------------------------------------------|
-| `submitting`            | The attempt is recorded, and the upload is not yet accepted.              | active                                   |
-| `submitted` / `running` | The provisioning service accepted the job, and the server is polling it.  | active                                   |
-| `succeeded`             | The first boot finished and the result is recorded.                       | withdrawn                                |
-| `failed`                | The provisioning service reported failure, or the request was rejected.   | withdrawn                                |
-| `indeterminate`         | A network error, a 5xx, or the polling deadline left the outcome unknown. | kept until withdrawn or until it expires |
+| Delivery state          | Meaning                                                                  | Route lease                             |
+|-------------------------|--------------------------------------------------------------------------|-----------------------------------------|
+| `submitting`            | The attempt is recorded, and the upload is not yet accepted.             | active                                  |
+| `submitted` / `running` | The provisioning service accepted the job, and the server is polling it. | active                                  |
+| `succeeded`             | The first boot finished and the result is recorded.                      | withdrawn                               |
+| `failed`                | The provisioning service reported failure, or the request was rejected.  | withdrawn                               |
+| `indeterminate`         | The attempt was interrupted or the outcome is unknown.                   | if issued, ends on withdrawal or expiry |
 
 - **Only a `409` is retried**, at most twice, with a growing delay. The server checks the original lease before
   each attempt. After a `202`, it never repeats the upload. If the response includes a job URL, the server
   verifies the outcome there, even when the upload response already reports a terminal state.
 - **An unclear upload becomes `indeterminate`.** That covers a network error, a 5xx, or an oversized `202` or 5xx
   response. A definite 4xx that is too large fails without the server reading the body.
-- **Readiness probes and job polls run in separate supervised tasks.** If a task exits unexpectedly, the worker
-  treats it as a transport failure and retries within the remaining time budget.
+- **Readiness probes and job polls run in separate supervised tasks.** Each request has a deadline that
+  remains in effect if the provisioning worker stops. The worker treats unexpected request exits as transport
+  failures and retries within the remaining time budget.
 - **Polling never re-uploads.** Each wait and job request is capped at the remaining poll budget.
   The request deadline covers the connection and the entire response, even if data keeps arriving.
   The original route lease and the polling deadline must both be valid before and after each request.

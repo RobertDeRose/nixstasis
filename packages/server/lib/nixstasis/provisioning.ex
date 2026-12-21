@@ -140,7 +140,9 @@ defmodule Nixstasis.Provisioning do
   def handle_continue(:reconcile_lease_expiries, state) do
     reconcile_lease_expiries()
 
-    # Closing a lease calls the manager, which also runs reconcile_lease_expiries/0 during startup.
+    # Only this worker serializes delivery creation. A manager restart can race a live lease request.
+    Enum.each(RemoteAccess.unleased_delivery_ids(@active_states), &recover_unleased_delivery/1)
+
     Enum.each(RemoteAccess.pending_revocation_ids(), &Devices.close_remote_access_lease/1)
     {:noreply, state}
   end
@@ -276,8 +278,8 @@ defmodule Nixstasis.Provisioning do
       :ok ->
         finish_indeterminate(delivery, actor_id, "delivery has no job URL to poll")
 
-      error ->
-        error
+      result ->
+        result
     end
   end
 
@@ -572,7 +574,16 @@ defmodule Nixstasis.Provisioning do
         end
 
       nil ->
-        {:error, :missing_authorization}
+        recover_unleased_delivery(delivery.id)
+    end
+  end
+
+  defp recover_unleased_delivery(id) do
+    message = "provisioning interrupted before lease acquisition"
+
+    with {:updated, delivery} <- update_open_delivery(id, &expiry_attributes(&1, message)) do
+      Audit.emit(:bootstrap_indeterminate, delivery.actor_id, delivery_attributes(delivery))
+      {:ok, delivery}
     end
   end
 

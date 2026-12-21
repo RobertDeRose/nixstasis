@@ -49,6 +49,23 @@ export type HistoryEntry = ActionRun & {
 	finished: number | null;
 };
 
+/** Maximum number of recent requests returned for a whole scope. */
+export const activityLimit = 250;
+
+/** History with current device identification for the Activity page. */
+export type ActivityEntry = HistoryEntry & {
+	deviceId: string;
+	deviceName: string;
+	mac: string;
+};
+
+/** A feed belongs to the same signed-in operator and scope as the device list. */
+export type Activity = {
+	email: string;
+	scope: string;
+	entries: ActivityEntry[];
+};
+
 /** Validate registrations in both the Worker and browser. Reject paths and extra fields. */
 export function validCatalog(value: unknown): value is Catalog {
 	if (

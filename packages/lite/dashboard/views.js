@@ -2,6 +2,7 @@
 
 import { deviceListLimit } from "../src/constants.ts";
 import { checkAccessMenu } from "./access-menu.js";
+import { updateActivity } from "./activity.js";
 import { updateBulk } from "./bulk.js";
 import { browserUrl, launchChoice } from "./launch.js";
 import { actionStatus, menuItems } from "./actions.js";
@@ -351,7 +352,8 @@ export function unavailable(reason) {
 	list.replaceChildren();
 	checkAccessMenu();
 	rows.clear();
-	detail.hidden = finder.hidden = el("confirmed").hidden = true;
+	detail.hidden = finder.hidden = el("activity").hidden = el("confirmed").hidden = true;
+	updateActivity(null);
 	for (const id of ["operator", "avatar", "scope"]) text(el(id), "");
 	message("loading", "Device list unavailable. " + reason);
 }
@@ -365,21 +367,29 @@ export function render(view) {
 	const mode = visitList(location.hash);
 	const { model, found, selected } = view;
 	const count = model.devices.filter((d) => found.has(d.id)).length;
-	if (selected && !finder.hidden) clearLinks(finder);
+	const activity = location.hash === "#activity";
+	const page = activity ? "#activity" : mode.review || mode.selecting ? "#review" : "#devices";
+	if ((activity || selected) && !finder.hidden) clearLinks(finder);
 	if (!selected && !detail.hidden) clearLinks(detail);
-	finder.hidden = !!selected;
+	finder.hidden = activity || !!selected;
+	el("activity").hidden = !activity;
+	document.title =
+		(activity ? "Activity" : page === "#review" ? "Review visit" : "Devices") + " · Nixstasis Lite";
+	const refresh = el("refresh");
+	refresh.title = activity ? "Refresh activity" : "Refresh devices";
+	refresh.setAttribute("aria-label", refresh.title);
+	updateActivity(activity ? view : null);
 	detail.hidden = !selected;
 	const confirmed = el("confirmed");
 	confirmed.hidden = count === 0;
 	text(confirmed, String(count));
 	for (const link of document.querySelectorAll(".sidebar nav a")) {
-		if (link.getAttribute("href") === (mode.review || mode.selecting ? "#review" : "#devices"))
-			link.setAttribute("aria-current", "page");
+		if (link.getAttribute("href") === page) link.setAttribute("aria-current", "page");
 		else link.removeAttribute("aria-current");
 	}
-	if (selected) {
+	if (selected || activity) {
 		updateBulk(view);
-		showDetail(selected, view);
+		if (selected) showDetail(selected, view);
 	} else showList(view, mode, count);
 	checkAccessMenu();
 }

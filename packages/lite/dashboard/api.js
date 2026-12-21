@@ -2,6 +2,7 @@
 
 import { uuid } from "../src/constants.ts";
 import {
+	activityLimit,
 	validDisplayName,
 	validCatalog,
 	RUN_STATES,
@@ -253,22 +254,23 @@ function validRun(run) {
 	);
 }
 
+/** @param {any} row Untrusted history entry. */
+function validEntry(row) {
+	return (
+		validRun(row) &&
+		typeof row.actor === "string" &&
+		Number.isFinite(row.queued) &&
+		Math.abs(row.queued) <= 8.64e15 &&
+		(row.started === null || Number.isFinite(row.started)) &&
+		(row.finished === null || Number.isFinite(row.finished))
+	);
+}
+
 /** @param {any} value Scoped history from the Worker.
  * @return {value is import("../src/operator.ts").HistoryEntry[]} Validated rows.
  */
 function validHistory(value) {
-	return (
-		Array.isArray(value) &&
-		value.length <= 10 &&
-		value.every(
-			(row) =>
-				validRun(row) &&
-				typeof row.actor === "string" &&
-				Number.isFinite(row.queued) &&
-				(row.started === null || Number.isFinite(row.started)) &&
-				(row.finished === null || Number.isFinite(row.finished)),
-		)
-	);
+	return Array.isArray(value) && value.length <= 10 && value.every(validEntry);
 }
 
 /** @param {string} id Approved device.
@@ -276,4 +278,30 @@ function validHistory(value) {
  */
 export function fetchHistory(id, signal) {
 	return request("/devices/" + encodeURIComponent(id) + "/history", { signal }, validHistory);
+}
+
+/** @param {any} value Untrusted feed.
+ * @return {value is import("../src/operator.ts").Activity} Whether all rows have a device and outcome.
+ */
+export function validActivity(value) {
+	return (
+		typeof value?.email === "string" &&
+		typeof value.scope === "string" &&
+		Array.isArray(value.entries) &&
+		value.entries.length <= activityLimit &&
+		value.entries.every(
+			(/** @type {any} */ row) =>
+				validEntry(row) &&
+				typeof row.id === "string" &&
+				typeof row.deviceId === "string" &&
+				uuid.test(row.deviceId) &&
+				typeof row.deviceName === "string" &&
+				typeof row.mac === "string",
+		)
+	);
+}
+
+/** @param {AbortSignal} signal Cancel when the operator leaves Activity. */
+export function fetchActivity(signal) {
+	return request("/activity", { signal }, validActivity);
 }

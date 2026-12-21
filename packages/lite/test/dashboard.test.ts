@@ -1076,3 +1076,43 @@ describe("device list launches", () => {
 		}
 	});
 });
+
+it("validates activity and filters feedback independently of the latest device action", async () => {
+	const { validActivity } = await import("../dashboard/api.js");
+	const { duration, matchesActivity } = await import("../dashboard/outcome.js");
+	const run = {
+		deviceId: crypto.randomUUID(),
+		id: crypto.randomUUID(),
+		deviceName: "Warehouse",
+		mac: "00:11:22:33:44:55",
+		actor: "team@example.com",
+		state: "failed",
+		queued: 1000,
+		started: 1500,
+		finished: 6500,
+		label: "APT upgrade",
+		exitCode: 100,
+		type: "menu",
+		tracked: true,
+	} as const;
+	const data = { scope: "lab", email: run.actor, entries: [run] };
+	expect(validActivity(data)).toBe(true);
+	for (const fields of [
+		{ deviceId: "invalid" },
+		{ state: "stopped" },
+		{ actor: 42 },
+		{ queued: null },
+		{ deviceName: null },
+	])
+		expect(validActivity({ ...data, entries: [{ ...run, ...fields }] })).toBe(false);
+	for (const q of ["apt", "WAREHOUSE", "00:11", "team@", "exit 100"])
+		expect(matchesActivity(run, q, "failed")).toBe(true);
+	expect(duration(run)).toBe("5 sec");
+	expect(matchesActivity(run, "", "succeeded")).toBe(false);
+	expect(matchesActivity({ ...run, state: "running" }, "", "pending")).toBe(true);
+	expect(matchesActivity({ ...run, state: "unconfirmed", busy: true }, "", "pending")).toBe(false);
+	expect(matchesActivity({ ...run, state: "succeeded", tracked: false }, "", "accepted")).toBe(
+		true,
+	);
+	expect(matchesActivity({ ...run, state: "succeeded" }, "", "accepted")).toBe(false);
+});

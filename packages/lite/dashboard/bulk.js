@@ -1,5 +1,5 @@
 /** @fileoverview Transient Devices selection, independent of saved visit membership. */
-import { describeRun } from "./outcome.js";
+import { describeRun, submissionOnly } from "./outcome.js";
 import { groupActions, sameTarget } from "./batch.js";
 import { el, text } from "./dom.js";
 import { name } from "./state.js";
@@ -239,8 +239,8 @@ function renderProgress(view) {
 		if (!run || ["unconfirmed", "expired", "cancelled"].includes(run.state)) unknown++;
 		else if (run.state === "failed") failed++;
 		else if (run.state === "succeeded") {
-			if (run.tracked || (run.type ? run.type === "quick" : !menu)) done++;
-			else accepted++;
+			if (submissionOnly(run, menu)) accepted++;
+			else done++;
 		}
 		text(
 			row,

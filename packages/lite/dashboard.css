@@ -1248,3 +1248,106 @@ dialog input {
 [data-outcome="unconfirmed"] {
 	color: var(--color-warning);
 }
+
+/* Activity keeps the latest result and the originating request on the same row. */
+#activity-filters {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 0.5rem;
+	margin-bottom: 1rem;
+}
+#activity-clear {
+	margin-block: -0.5rem;
+}
+#activity-failed {
+	color: var(--color-error);
+}
+#activity-failed::before {
+	content: " · ";
+	color: var(--muted);
+}
+#activity-message {
+	padding: 2rem 1rem;
+	text-align: center;
+	border-top: var(--line);
+}
+#activity-list li {
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr);
+	font-size: 0.9375rem;
+}
+#activity-list li > div {
+	display: grid;
+	gap: 0.25rem;
+	justify-items: start;
+}
+#activity-list .name {
+	font-size: 0.875rem;
+	font-weight: 600;
+}
+#activity-list .name:not([href]) {
+	color: var(--muted);
+}
+#activity-list .activity-meta {
+	justify-items: end;
+	text-align: right;
+	font-size: 0.8125rem;
+	font-variant-numeric: tabular-nums;
+}
+.activity-state {
+	font-size: 0.8125rem;
+	padding: 0.125rem 0.625rem;
+	border-radius: 1rem;
+	background: color-mix(in oklab, currentColor 11%, transparent);
+}
+.activity-state:is([data-outcome="sent"], [data-outcome="queued"]) {
+	color: var(--color-primary);
+}
+@container (max-width:42rem) {
+	#activity-list li {
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: start;
+	}
+	#activity-list .activity-result {
+		display: contents;
+	}
+	.activity-state {
+		grid-area: 1/2;
+		justify-self: end;
+		max-width: 8.5rem;
+		text-align: center;
+	}
+	.activity-note,
+	#activity-list .activity-meta {
+		grid-column: 1/-1;
+	}
+	#activity-list .activity-meta {
+		justify-items: start;
+		text-align: left;
+		color: var(--muted);
+		gap: 0.125rem;
+	}
+}
+@media (max-width: 32rem) {
+	nav a {
+		flex: 1 1 0;
+		flex-direction: column;
+		gap: 0.125rem;
+		font-size: 0.75rem;
+		line-height: 1.25;
+		padding: 0.25rem 0;
+		position: relative;
+	}
+	#confirmed {
+		position: absolute;
+		top: 0;
+		left: calc(50% + 0.5rem);
+		font-size: 0.6875rem;
+		min-width: 1.125rem;
+		padding: 0.125rem 0.25rem;
+	}
+}
+@container (max-width:20rem) {
+	#activity-filters {
+		grid-template-columns: 1fr;
+	}
+}

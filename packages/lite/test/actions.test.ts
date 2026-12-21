@@ -244,3 +244,57 @@ it("bounds history and keeps newer actions separate after a reporting timeout", 
 	expect(history.data[0].id).toBe(previous);
 	expect(await config.DB.prepare("SELECT count(*) AS n FROM action_history").first("n")).toBe(9);
 });
+
+it("lists live and archived actions across approved devices only in the sign-in scope", async () => {
+	const endpoint = "/api/operator/activity";
+	const feed = async (as: string) =>
+		(
+			await (
+				await call(endpoint, undefined, as)
+			).json<{ data: import("../src/operator.ts").Activity }>()
+		).data;
+	const { run, path } = await setup();
+	expect((await call(endpoint)).ok).toBe(false);
+	expect((await feed(support)).entries).toEqual([]);
+	const ack = await (await call(run, selection, support)).json<{ data: { runId: string } }>();
+	const second = crypto.randomUUID();
+	const archived = crypto.randomUUID();
+	await config.DB.prepare(
+		"INSERT INTO devices(id,mac,name,display_name,status,scope,last_seen) VALUES (?,?,'unit2','Door 2','approved','lab',?)",
+	)
+		.bind(second, "12:34:56:78:90:ab", Date.now())
+		.run();
+	await config.DB.prepare(
+		"INSERT INTO action_history(id,device_id,scope,email,label,state,choice_type,timeout,queued_at,started,reported,expires,message,exit_code) VALUES (?,?,'lab',?,'Upgrade','failed','menu',3600,10,12,2012,5000,'Install failed',100)",
+	)
+		.bind(archived, second, admin)
+		.run();
+	expect(await feed(support)).toMatchObject({
+		scope: "lab",
+		email: support,
+		entries: [
+			{
+				id: ack.data.runId,
+				deviceId: path.split("/").pop(),
+				label: "Check panel",
+				state: "queued",
+				actor: support,
+			},
+			{
+				id: archived,
+				deviceId: second,
+				deviceName: "Door 2",
+				state: "failed",
+				actor: admin,
+				exitCode: 100,
+				message: "Install failed",
+			},
+		],
+	});
+	expect((await feed(other)).entries).toEqual([]);
+	await config.DB.prepare("UPDATE devices SET scope='store' WHERE id=?").bind(second).run();
+	expect((await feed(other)).entries).toEqual([]);
+	expect((await feed(admin)).entries).toHaveLength(1);
+	await call(path + "/reject", {}, admin);
+	expect((await feed(admin)).entries).toEqual([]);
+});

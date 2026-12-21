@@ -1,7 +1,7 @@
 /** @fileoverview Load the current device's history only while expanded. */
 import { fetchHistory } from "./api.js";
 import { el, text } from "./dom.js";
-import { describeRun } from "./outcome.js";
+import { describeRun, duration } from "./outcome.js";
 
 /** @import {View} from "./state.js" */
 /** @import {HistoryEntry} from "../src/operator.ts" */
@@ -20,15 +20,11 @@ function line(run) {
 	const item = document.createElement("li");
 	const description = document.createElement("strong");
 	const meta = document.createElement("small");
-	const duration =
-		run.finished && run.started
-			? Math.max(0, Math.round((run.finished - run.started) / 1000)) + " sec"
-			: "";
 	description.dataset.outcome = run.state;
 	text(description, describeRun(run));
 	text(
 		meta,
-		[new Date(run.queued).toLocaleString(), run.actor, duration].filter(Boolean).join(" · "),
+		[new Date(run.queued).toLocaleString(), run.actor, duration(run)].filter(Boolean).join(" · "),
 	);
 	item.append(description, meta);
 	return item;

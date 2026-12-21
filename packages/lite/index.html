@@ -37,6 +37,11 @@
 						/></svg
 					>Review visit<span id="confirmed" hidden></span
 				></a>
+				<a href="#activity"
+					><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2" /></svg
+					>Activity</a
+				>
 			</nav>
 			<div class="themes flex" role="group" aria-label="Appearance">
 				<button
@@ -164,6 +169,54 @@
 					</p>
 				</details>
 			</section>
+			<section id="activity" hidden aria-labelledby="activity-title">
+				<div class="heading">
+					<h1 id="activity-title" tabindex="-1">Activity</h1>
+					<p id="activity-description">Up to 10 recent actions per device.</p>
+				</div>
+				<form id="activity-filters" role="search" aria-label="Activity">
+					<input
+						id="activity-search"
+						aria-label="Search by action, device or operator"
+						type="search"
+						placeholder="Search activity"
+					/>
+					<select id="activity-filter" aria-label="Filter by outcome">
+						<option value="">All outcomes</option>
+						<option value="failed">Failed</option>
+						<option value="pending">In progress</option>
+						<option value="succeeded">Completed</option>
+						<option value="accepted">Accepted</option>
+						<option value="unconfirmed">Unknown</option>
+						<option value="cancelled">Cancelled</option>
+						<option value="expired">Expired</option>
+					</select>
+				</form>
+				<div class="card">
+					<div class="list-head between">
+						<strong role="status"
+							><span id="activity-total">Recent requests</span
+							><span id="activity-failed" hidden></span
+						></strong>
+						<button class="link" id="activity-clear" type="reset" form="activity-filters" hidden>
+							Clear filters
+						</button>
+					</div>
+					<p id="activity-message" role="status">Loading activity…</p>
+					<ul id="activity-list" aria-label="Recent actions"></ul>
+				</div>
+			</section>
+			<template id="activity-row">
+				<li>
+					<div class="activity-target">
+						<strong class="activity-action"></strong><a class="name"></a>
+					</div>
+					<div class="activity-result">
+						<strong class="activity-state"></strong><small class="activity-note"></small>
+					</div>
+					<div class="activity-meta"><time></time><small class="activity-actor"></small></div>
+				</li>
+			</template>
 			<section id="detail" hidden>
 				<a class="back" href="#devices">← Back to devices</a>
 				<article class="card">

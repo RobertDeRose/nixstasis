@@ -55,6 +55,10 @@ and review the exact targets before dispatch. Keep visit membership separate. In
 when an identity, registration or eligibility changes. Use bounded parallel requests with the
 individual catalog revisions and report unconfirmed requests separately.
 
+Read current and retained results together for Activity so a later request cannot hide a recent
+failure. Filter by the current approval and scope on every read. Use the same outcome labels in
+the activity list and on individual devices. Keep the visit list independent of action history.
+
 ### Identification and access
 
 Use the authenticated button event to prioritize recently pressed devices within the [highlight window](../../reference/lite.md#button).

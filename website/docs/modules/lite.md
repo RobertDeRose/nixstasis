@@ -30,6 +30,9 @@ The Worker decides who can connect. The agent controls which local service the t
 - `internal/actionjob` persists a pending request and validates local status records. The Lite
   poller delivers progress on heartbeats. `migrations/0009_action_feedback.sql` archives replaced
   requests. `dashboard/history.js` loads scoped history and `dashboard/outcome.js` formats results.
+- `dashboard/activity.js` reads the [Activity feed](../operations/lite.md#review-activity) only
+  while open. It verifies the operator and scope against the device list, discards superseded
+  responses and filters results locally. Both history views share the query in `src/actions.ts`.
 - `dashboard/bulk.js` keeps the [bulk selection](../operations/lite.md#run-an-action-on-multiple-devices)
   separate from visit storage. `dashboard/batch.js` groups visible devices by action ID and label.
   It sends up to eight concurrent operator requests, each with the reviewed device's own revision.

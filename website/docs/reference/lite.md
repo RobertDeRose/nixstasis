@@ -257,6 +257,11 @@ For `rename`, send the previous `displayName` in `previous`, using an empty stri
 single line of up to 64 characters in `name` or an empty string to restore the reported name. HTTP 409
 means the previous value, scope or enrollment state no longer matches. Refresh before editing again.
 
+`GET /api/operator/activity` returns the operator's `email`, `scope` and up to 250 `entries` ordered
+by descending queue time and request ID. Each entry contains the same history fields as the
+device view, plus `deviceId`, the current `deviceName` and `mac`. Both views include only records
+from the current scope for devices still approved in that scope.
+
 `GET /api/operator/devices/{id}/history` returns up to ten scoped requests for an approved device,
 newest first. Each run includes `actor` (operator email), `queued`, `started` and `finished` in Unix
 milliseconds. Dispatch and result times are null until known.

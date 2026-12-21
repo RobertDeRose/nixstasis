@@ -2,7 +2,13 @@
 import { roleFor } from "./auth.ts";
 import { audit, check, type Operator } from "./common.ts";
 import { onlineWindow, uuid } from "./constants.ts";
-import { validCatalog, type HistoryEntry, type ActionRun, type Catalog } from "./operator.ts";
+import {
+	validCatalog,
+	activityLimit,
+	type ActivityEntry,
+	type ActionRun,
+	type Catalog,
+} from "./operator.ts";
 
 const pickupWindow = 90_000;
 
@@ -225,22 +231,37 @@ export function actionView(
 	};
 }
 
-/** Return scoped history only while the device remains approved in this scope. */
+/**
+ * Read both the live slot and retained history for approved devices in this scope.
+ * @param device Restrict the feed to one device when opening its history panel.
+ * @return Newest requests first, with a stable order for simultaneous submissions.
+ */
 export async function actionHistory(
 	env: Env,
 	user: Operator,
-	device: string,
-): Promise<HistoryEntry[]> {
+	device?: string,
+): Promise<ActivityEntry[]> {
 	const select = (
 		source: string,
-	) => `SELECT ${runColumns},r.email,r.queued_at,r.started FROM ${source} r
+	) => `SELECT ${runColumns},r.email,r.queued_at,r.started,d.id AS device_id,d.mac,
+ coalesce(nullif(d.display_name,''),nullif(d.label,''),nullif(d.name,''),d.mac) AS device_name
+ FROM ${source} r
  JOIN devices d ON d.id=r.device_id AND d.status='approved' AND d.scope=r.scope
- WHERE d.id=?1 AND d.scope=?2 AND r.queued_at IS NOT NULL`;
+ WHERE d.scope=?1 AND (?2 IS NULL OR d.id=?2) AND r.queued_at IS NOT NULL`;
 	const { results } =
 		await env.DB.prepare(`${select("action_runs")} UNION ALL ${select("action_history")}
- ORDER BY queued_at DESC LIMIT 10`)
-			.bind(device, user.scope)
-			.all<ActionRow & { email: string; queued_at: number; started: number | null }>();
+ ORDER BY queued_at DESC, run_id DESC LIMIT ?3`)
+			.bind(user.scope, device ?? null, device ? 10 : activityLimit)
+			.all<
+				Omit<ActionRow, "action_catalog"> & {
+					email: string;
+					queued_at: number;
+					started: number | null;
+					device_id: string;
+					device_name: string;
+					mac: string;
+				}
+			>();
 	const now = Date.now();
 	return results.flatMap((row) => {
 		const run = runView(row, now);
@@ -248,6 +269,9 @@ export async function actionHistory(
 		return [
 			{
 				...run,
+				deviceId: row.device_id,
+				deviceName: row.device_name,
+				mac: row.mac,
 				actor: row.email,
 				queued: row.queued_at,
 				started: row.started,

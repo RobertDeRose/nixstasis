@@ -26,6 +26,12 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		return json(await operatorProfile(req, env, user));
 	if (path === "/api/operator/devices" && req.method === "GET") return listDevices(env, user, req);
 	if (req.method === "GET") {
+		if (path === "/api/operator/activity")
+			return json({
+				email: user.email,
+				scope: user.scope,
+				entries: await actionHistory(env, user),
+			});
 		const history = path.match(/^\/api\/operator\/devices\/([^/]+)\/history$/);
 		if (history && uuid.test(history[1])) return json(await actionHistory(env, user, history[1]));
 		const icon = path.match(/^\/api\/operator\/devices\/([^/]+)\/icon\/([a-f0-9]{64})$/);

@@ -339,6 +339,20 @@ lite:
 The poller resumes tracking on restart without launching the service again. Test both a successful
 and a failing service on a disposable job before enabling a maintenance action.
 
+### Review activity
+
+Open **Activity** to see requests across approved devices in your group, newest first. The page
+refreshes while open and keeps earlier results visible after a reload or a later action. Lite
+retains up to ten requests per device and displays the newest 250 across the group.
+
+Choose **Failed** and search for an action such as `APT upgrade` to isolate unsuccessful runs.
+You can also search by device name, MAC address, operator, message or exit code. Choose a device
+name to open its details. Each entry shows the local request time and operator. Elapsed time
+runs from dispatch until the device reports a final result.
+
+**Accepted** confirms submission of an untracked menu action. A tracked job reports **Completed**
+or **Failed** when the service finishes. For **Unknown**, check the device before retrying.
+
 ### Run an action on multiple devices
 
 1. On **Devices**, narrow the list with search or a status filter if needed. Open **Bulk actions**

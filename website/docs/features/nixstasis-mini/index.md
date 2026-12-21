@@ -19,6 +19,8 @@ The original plan is in the [design record](design.md).
   requests were acknowledged.
 - [Background jobs](../../operations/lite.md#report-a-background-job) can report progress and final
   results. The device view shows recent requests, operators and elapsed time.
+- [Activity](../../operations/lite.md#review-activity) shows current and past requests across
+  approved devices. Operators can filter failures and find earlier results after another action.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after
   the device connects and the Access sign-in page is available. SSH also requires a pinned host key
   and confirmation of a temporary public key. The poller generates the key pair for xterm.js.

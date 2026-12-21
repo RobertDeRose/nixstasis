@@ -615,7 +615,6 @@ li.pressed {
 	flex-wrap: wrap;
 }
 li .more-actions {
-	order: 1;
 	gap: 0;
 }
 #row-actions {
@@ -1104,13 +1103,13 @@ dialog input {
 		padding-inline: 0.75rem;
 	}
 	li .actions .confirm {
-		order: 1;
 		flex: 1 0 52%;
 		justify-content: flex-start;
 		padding-inline: 0.5rem;
 	}
 	li .actions:has(.more-actions:not([hidden])) .confirm {
-		flex-basis: 7rem;
+		flex-basis: 8rem;
+		justify-content: flex-end;
 	}
 	.back {
 		margin-bottom: 0.5rem;

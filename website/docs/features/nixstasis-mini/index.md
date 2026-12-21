@@ -10,8 +10,8 @@ The original plan is in the [design record](design.md).
 - A device can supply a [custom icon](../../operations/lite.md#set-a-device-icon) and an optional
   dark theme version. Administrators can set a shared display name or restore the reported name
   without changing the device hostname.
-- A button press prioritizes a device in the list. Technicians can toggle visit membership on any row,
-  including immediately after a quick action, or select several devices at once.
+- A button press prioritizes a device in the list. Technicians can choose **Add for review**
+  on any row, including after a quick action, or select several devices at once in **Review**.
 - A device can advertise one [local Stary action](../../operations/lite.md#register-local-actions) as
   a quick button such as **Flash LEDs**. Other actions appear in the **Actions** dropdown.
 - Technicians can [run a shared action on multiple devices](../../operations/lite.md#run-an-action-on-multiple-devices)

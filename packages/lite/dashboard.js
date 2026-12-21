@@ -89,10 +89,7 @@ function redraw() {
  * @return {void}
  */
 function mark(d, add) {
-	updateVisit(
-		{ id: d.id, add },
-		name(d) + (add ? " added to this visit." : " removed from this visit."),
-	);
+	updateVisit({ id: d.id, add }, name(d) + (add ? " added for review." : " removed from review."));
 }
 
 /**
@@ -107,7 +104,7 @@ function updateVisit(edit, status) {
 	const saved = saveVisit(visit);
 	announce(status);
 	redraw();
-	if (!saved) message("error", "This visit is only available until you reload the page.");
+	if (!saved) message("error", "Your review list will be lost if you reload this page.");
 }
 
 /**
@@ -249,8 +246,8 @@ bindActions(getView, change);
 bindBulk(redraw, runBatch);
 bindControls(getView, mark, change, redraw);
 el("clear-visit").onclick = () => {
-	if (visit?.cleared) updateVisit("undo", "Visit restored.");
-	else updateVisit("clear", "Visit cleared. Undo is available.");
+	if (visit?.cleared) updateVisit("undo", "Review list restored.");
+	else updateVisit("clear", "Review list cleared. Undo is available.");
 };
 el("refresh").onclick = () => {
 	message("error");

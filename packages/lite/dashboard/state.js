@@ -183,7 +183,7 @@ export function rowStatus(d, now) {
 export function deviceHint(d, now, confirmed = false) {
 	if (pressed(d, now)) return "Button pressed · " + age(d.pressedAt, now);
 	if (d.pending) return "Waiting for pairing approval.";
-	if (confirmed) return "Added to this visit.";
+	if (confirmed) return "Added for review.";
 	return "";
 }
 
@@ -202,8 +202,8 @@ export function visitList(hash) {
  * @return {string} Stable visit control independent of press and action timing.
  */
 export function visitAction(confirmed, page) {
-	if (page === "devices" && confirmed) return "In visit";
-	return confirmed ? "Remove from visit" : "Add to visit";
+	if (page === "devices" && confirmed) return "In review";
+	return confirmed ? "Remove from review" : "Add for review";
 }
 
 /**
@@ -216,7 +216,7 @@ export function listCount(devices, review) {
 	if (review)
 		return {
 			online,
-			text: devices.length + (devices.length === 1 ? " device in visit" : " devices in visit"),
+			text: devices.length + (devices.length === 1 ? " device for review" : " devices for review"),
 		};
 	const waiting = devices.filter((d) => d.pending).length;
 	const text = online + (online === 1 ? " device" : " devices") + " online";
@@ -229,7 +229,7 @@ export function listCount(devices, review) {
  * @return {string} Explanation for an empty list.
  */
 export function emptyMessage(review, total) {
-	if (review) return "No devices in this visit yet.";
+	if (review) return "No devices added for review yet.";
 	return total ? "No matches. Try another name or filter." : "No devices have checked in yet.";
 }
 

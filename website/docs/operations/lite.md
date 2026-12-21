@@ -173,7 +173,7 @@ identity:
 ```
 
 Each source file can be up to 128 KiB. The client strips metadata and re-encodes each PNG within
-a 16 KiB limit. The device list, details and **Review visit** follow the dashboard theme.
+a 16 KiB limit. The device list, details and **Review** follow the dashboard theme.
 In **System** mode, they switch automatically when the operating system changes appearance.
 
 After updating the file or path, restart `nixstasis-poll.service` when the device has no active
@@ -216,7 +216,7 @@ send credentials from the previous installation to the new endpoint.
 
 ## Identify a device and open its web UI
 
-Open **Devices** in the sidebar or the phone's bottom navigation. **Review visit** shows the devices
+Open **Devices** in the sidebar or the phone's bottom navigation. **Review** shows the devices
 you have selected in this tab. The appearance controls follow the system by default. Choose light or
 dark to override it for this dashboard in the current browser.
 
@@ -228,17 +228,17 @@ Administrators can rename an approved device for everyone in their scope. Open t
 pencil beside its name, enter a display name and choose **Save**. To undo a rename, tap the pencil and
 choose **Use reported name**. The device keeps its hostname and active connections.
 
-Choose **Add to visit** on the same device row as soon as you identify it. The control changes to
-**In visit** and the review count updates without leaving the list. Tap **In visit** to undo the selection.
+Choose **Add for review** on the same device row as soon as you identify it. The control changes to
+**In review** and the review count updates without leaving the list. Tap **In review** to undo the selection.
 The control is also available in device details. Flashing LEDs and pressing a device button leave
 the selection up to you.
 
-To select several devices, open **Review visit** and choose **Edit visit**. Check or uncheck
-rows to update the visit immediately. Search and filters keep your selections. Choose **Done**
-to return to **Review visit**. You can also choose **Remove from visit** in details or review.
+To select several devices, open **Review** and choose **Edit list**. Check or uncheck
+rows to update the list immediately. Search and filters keep your selections. Choose **Done**
+to return to **Review**. You can also choose **Remove from review** in details or review.
 
-In **Review visit**, choose **Clear visit** to remove all devices from this tab's list at once.
-**Undo** restores the list until you change the selection or reload the page. Clearing the visit
+In **Review**, choose **Clear list** to remove all devices from this tab's list at once.
+**Undo** restores the list until you change the selection or reload the page. Clearing the list
 leaves approvals and active connections unchanged.
 
 Choose **Open device** on a device row, then **Web UI** or **SSH terminal**. If only one destination
@@ -365,7 +365,7 @@ or **Failed** when the service finishes. For **Unknown**, check the device befor
    and choose a task such as **APT upgrade**. The number beside each task counts eligible devices.
    Lite groups quick buttons and menu actions by matching ID and label across device types.
 2. Check individual devices or choose **Select all**. Only approved, online devices offering the
-   task with no action in progress are eligible. Filtering removes hidden selections. Your visit
+   task with no action in progress are eligible. Filtering removes hidden selections. Your review list
    stays unchanged. **Cancel** exits without sending anything.
 3. Choose **Review** and check each device name and MAC address. If a selected device changes or
    becomes unavailable, go back and review the selection again. Choose **Run action** to confirm.

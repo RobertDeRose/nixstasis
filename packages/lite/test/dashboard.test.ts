@@ -167,8 +167,8 @@ describe("identification", () => {
 		expect(rowStatus({ ...pending, pending: false, online: false }, 61_000)).toBe("Offline");
 	});
 	it("keeps the visit toggle beside quick actions without waiting for a button press", () => {
-		expect(visitAction(false, "devices")).toBe("Add to visit");
-		expect(visitAction(true, "devices")).toBe("In visit");
+		expect(visitAction(false, "devices")).toBe("Add for review");
+		expect(visitAction(true, "devices")).toBe("In review");
 	});
 	it("keeps the main list in device mode on initial load and after navigation", () => {
 		expect(visitList("")).toEqual({ review: false, selecting: false });
@@ -180,19 +180,19 @@ describe("identification", () => {
 	});
 	it("offers direct addition and removal without prompting for an ID", () => {
 		expect(deviceHint(device, 61_000)).toBe("");
-		expect(deviceHint(device, 61_000, true)).toBe("Added to this visit.");
-		expect(visitAction(false, "detail")).toBe("Add to visit");
-		expect(visitAction(true, "detail")).toBe("Remove from visit");
-		expect(visitAction(true, "review")).toBe("Remove from visit");
+		expect(deviceHint(device, 61_000, true)).toBe("Added for review.");
+		expect(visitAction(false, "detail")).toBe("Add for review");
+		expect(visitAction(true, "detail")).toBe("Remove from review");
+		expect(visitAction(true, "review")).toBe("Remove from review");
 	});
 	it("counts pending and offline devices separately from usable devices", () => {
 		const devices = [device, { ...device, pending: true }, { ...device, online: false }];
 		expect(listCount(devices, false)).toEqual({ online: 1, text: "1 device online · 1 pending" });
-		expect(listCount(devices, true)).toEqual({ online: 1, text: "3 devices in visit" });
+		expect(listCount(devices, true)).toEqual({ online: 1, text: "3 devices for review" });
 		expect(listCount([], false).text).toBe("0 devices online");
 		expect(emptyMessage(false, 0)).toContain("checked in");
 		expect(emptyMessage(false, 1)).toContain("No matches");
-		expect(emptyMessage(true, 0)).toContain("visit");
+		expect(emptyMessage(true, 0)).toContain("review");
 	});
 	it("groups writes by reservation and device", () => {
 		expect(lockKey("a", "open")).toBe(accessLock("a"));

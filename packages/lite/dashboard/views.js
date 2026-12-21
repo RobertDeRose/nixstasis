@@ -169,7 +169,7 @@ function setupUnit(root) {
 	child(root, ".actions").prepend(el("controls", HTMLTemplateElement).content.cloneNode(true));
 	const web = el("web-controls", HTMLTemplateElement).content.cloneNode(true);
 	if (root === detail) child(root, ".access").append(web);
-	else child(root, ".quick").after(web);
+	else child(root, ".quick").after(web, child(root, ".more-actions"));
 }
 
 setupUnit(detail);
@@ -254,8 +254,8 @@ function showList(view, mode, count) {
 	message("selected-count", selecting ? count + " selected" : "");
 	const clear = el("clear-visit");
 	clear.hidden = !review || (!found.size && !view.cleared);
-	text(clear, view.cleared ? "Undo" : "Clear visit");
-	text(child(finder, "h1"), selecting ? "Edit visit" : review ? "Review visit" : "Devices");
+	text(clear, view.cleared ? "Undo" : "Clear list");
+	text(child(finder, "h1"), selecting ? "Edit list" : review ? "Review" : "Devices");
 	el("help").hidden = review || selecting;
 	el("filters", HTMLFormElement).hidden = review;
 
@@ -305,7 +305,7 @@ function showList(view, mode, count) {
 		devices.length
 			? ""
 			: review && view.cleared
-				? "Visit cleared."
+				? "Review list cleared."
 				: bulk
 					? "No eligible devices. Check your filters or choose another action."
 					: emptyMessage(review, model.devices.length),
@@ -378,7 +378,7 @@ export function render(view) {
 	finder.hidden = activity || !!selected;
 	el("activity").hidden = !activity;
 	document.title =
-		(activity ? "Activity" : page === "#review" ? "Review visit" : "Devices") + " · Nixstasis Lite";
+		(activity ? "Activity" : page === "#review" ? "Review" : "Devices") + " · Nixstasis Lite";
 	const refresh = el("refresh");
 	refresh.title = activity ? "Refresh activity" : "Refresh devices";
 	refresh.setAttribute("aria-label", refresh.title);

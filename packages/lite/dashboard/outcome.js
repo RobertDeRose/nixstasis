@@ -10,7 +10,8 @@ const outcomes = {
 	unconfirmed: "Result unknown. Check the device before retrying.",
 };
 
-/** @param {import("../src/operator.ts").ActionRun} run Current report.
+/**
+ * @param {import("../src/operator.ts").ActionRun} run Current report.
  * @return {string} The outcome the device actually confirmed.
  */
 export function outcomeLabel(run) {
@@ -18,14 +19,16 @@ export function outcomeLabel(run) {
 	return submissionOnly(run) ? "Request accepted" : outcomes[run.state];
 }
 
-/** @param {import("../src/operator.ts").ActionRun} run Current report.
+/**
+ * @param {import("../src/operator.ts").ActionRun} run Current report.
  * @return {boolean} Whether only the submission was acknowledged.
  */
 export function submissionOnly(run) {
-	return run.state === "succeeded" && !run.tracked && run.type === "menu";
+	return run.state === "succeeded" && !run.tracked;
 }
 
-/** @param {import("../src/operator.ts").ActionRun} run Current report.
+/**
+ * @param {import("../src/operator.ts").ActionRun} run Current report.
  * @return {string} Public job feedback without script output.
  */
 export function feedback(run) {
@@ -33,14 +36,16 @@ export function feedback(run) {
 	return [run.message, code].filter(Boolean).join(" · ");
 }
 
-/** @param {import("../src/operator.ts").ActionRun} run Current report.
+/**
+ * @param {import("../src/operator.ts").ActionRun} run Current report.
  * @return {string} Action label, outcome and any public feedback.
  */
 export function describeRun(run) {
 	return [run.label, outcomeLabel(run), feedback(run)].filter(Boolean).join(" · ");
 }
 
-/** @param {import("../src/operator.ts").HistoryEntry} run Retained request.
+/**
+ * @param {import("../src/operator.ts").HistoryEntry} run Retained request.
  * @return {string} Time from dispatch to the final report, if available.
  */
 export function duration(run) {
@@ -49,7 +54,8 @@ export function duration(run) {
 		: "";
 }
 
-/** @param {import("../src/operator.ts").ActivityEntry} run One request.
+/**
+ * @param {import("../src/operator.ts").ActivityEntry} run One request.
  * @param {string} query Text from the search field.
  * @param {string} filter Outcome group selected by the operator.
  * @return {boolean} Whether to include the request in the current view.

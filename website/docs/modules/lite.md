@@ -14,8 +14,7 @@ The Worker decides who can connect. The agent controls which local service the t
   unexpired reservation can record a successful check.
   In `migrations/0001_mini.sql`, `devices` holds credential hashes, scope, capabilities, labels, hostnames,
   network digests and reported and pinned SSH keys. `leases` tracks reservations and cleanup progress.
-  `presses` records button events and `audit` records changes. Migration `0003` removes the old
-  light reservations and identification flag without changing enrolled identities.
+  `presses` records button events and `audit` records changes.
 - `src/profile.ts` resolves the authenticated operator's display name, photo and scope label.
   With [automatic photos](../operations/lite.md#refresh-photos-at-sign-in), `dashboard/graph.js`
   uses MSAL and the isolated `photo/` callback to request the operator's own Graph profile.
@@ -33,7 +32,9 @@ The Worker decides who can connect. The agent controls which local service the t
   [shared Stary runtime](client-starlark-runtime.md) independently of the connector. One optional `quick` action appears
   as a button. The other registrations appear in the device's `Actions` menu.
 - `internal/actionjob` persists a pending request and validates local status records. The Lite
-  poller delivers progress on heartbeats. `migrations/0010_action_percent.sql` adds the current
+  poller delivers progress on heartbeats. Once a launcher can have started a service, the
+  matching status file and persisted deadline determine the result, even if the launcher fails.
+  `migrations/0010_action_percent.sql` adds the current
   request's optional percentage. The Worker checks the request ID and rejects decreasing samples.
   The dashboard uses a native progress bar until the result becomes final or unconfirmed.
   `migrations/0009_action_feedback.sql` archives replaced
@@ -44,8 +45,8 @@ The Worker decides who can connect. The agent controls which local service the t
 - `dashboard/bulk.js` keeps the [bulk selection](../operations/lite.md#run-an-action-on-multiple-devices)
   separate from visit storage. `dashboard/batch.js` groups visible devices by action ID and label.
   It sends up to eight concurrent operator requests, each with the reviewed device's own revision.
-  Each confirmed request has its own run ID. The recorded action type determines the result label
-  even if the device later changes its catalog.
+  Each confirmed request has its own run ID. The recorded tracking mode determines whether
+  success confirms submission or completion. Quick and menu choices use the same rule.
   The Worker authorizes and audits each request independently. A rejection leaves other requests
   intact and the dashboard never automatically retries a write.
 - Keep `src/operator.ts` dependency-free. It defines the [operator API](../reference/lite.md#operator-api)
@@ -83,7 +84,9 @@ The Worker decides who can connect. The agent controls which local service the t
 - The dashboard reads the [device list](../reference/lite.md#device-list) and posts [actions](../reference/lite.md#actions).
   `dashboard/access-menu.js` offers the permitted browser destinations. `dashboard/launch.js` passes
   a single selection through the new tab's session storage. The `/connect/` page consumes it before
-  requesting access. Both this page and the device detail panel follow only the acknowledged
+  requesting access and compares the email and scope with the new snapshot. The Review key
+  also binds the selection to the verified Access subject across sign-ins.
+  Both this page and the device detail panel follow only the acknowledged
   reservation for the same operator and scope. Visiting the connection URL alone starts nothing.
   The browser obtains a short-lived [ticket](../reference/lite.md#browser-terminal) from the Worker.
   For native SSH, `dashboard/ssh.js` submits a temporary public key. Once the device confirms it,

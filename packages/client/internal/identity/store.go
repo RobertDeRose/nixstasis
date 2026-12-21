@@ -71,6 +71,9 @@ func (s *Store) Load() (Credentials, error) {
 	if err := json.Unmarshal([]byte(trimmed), &credentials); err != nil {
 		return Credentials{}, fmt.Errorf("identity file is not valid JSON: %w", err)
 	}
+	if credentials.Pending() {
+		return Credentials{}, errors.New("device enrollment is pending")
+	}
 	if credentials.Reenrolling {
 		credentials.Token = credentials.ReplacementToken
 	}

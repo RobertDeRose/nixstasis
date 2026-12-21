@@ -38,7 +38,7 @@ function busy(view, d) {
 }
 
 /**
- * Bind drafts to the rendered action, identity, device and host key.
+ * Binds drafts to the rendered action, identity, device and host key.
  * @param {View} view Current dashboard state.
  * @param {Device} d Selected device.
  * @param {"pin-ssh"|"ssh"} action Available action.
@@ -49,7 +49,7 @@ function formContext(view, d, action) {
 }
 
 /**
- * Recheck readiness at copy time, including between timer ticks.
+ * Rechecks readiness at copy time, including between timer ticks.
  * @param {View|null} view Current dashboard state.
  * @return {string} SSH command or empty text.
  */
@@ -61,9 +61,8 @@ function currentLine(view) {
 }
 
 /**
- * Refresh the SSH panel and clear obsolete drafts, commands and feedback.
+ * Refreshes the SSH panel and clears obsolete drafts, commands and feedback.
  * @param {View|null} view Current selection, or null on loss of access.
- * @return {void}
  */
 export function updateSsh(view) {
 	const d = view?.selected;
@@ -145,10 +144,9 @@ export function updateSsh(view) {
 }
 
 /**
- * Bind SSH input, submission, error display and revalidated clipboard access.
+ * Binds SSH input, submission, error display and revalidated clipboard access.
  * @param {GetView} getView Live permissions and selection.
  * @param {Change} change Submit an authorized write.
- * @return {void}
  */
 export function bindSsh(getView, change) {
 	nativeToggle.onclick = () => {

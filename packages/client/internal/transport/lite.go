@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/actionjob"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
@@ -25,7 +26,7 @@ func (c *Client) DashboardOrigin() string {
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return ""
 	}
-	return "https://" + u.Host
+	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443")
 }
 
 // LiteGrant authorizes one route independently of local actions.

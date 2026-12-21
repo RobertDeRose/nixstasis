@@ -1,14 +1,6 @@
 #!/bin/bash
 #
 # Prepare client accounts, state, SSH permissions and automatic registration.
-# Globals:
-#   None
-# Arguments:
-#   Package manager arguments are ignored.
-# Outputs:
-#   Installation progress and system tool diagnostics
-# Returns:
-#   Zero on success, nonzero if installation fails.
 
 set -euo pipefail
 

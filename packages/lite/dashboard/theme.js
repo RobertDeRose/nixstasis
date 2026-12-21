@@ -3,10 +3,9 @@
 const key = "phx:theme";
 
 /**
- * Apply the selected mode and keep same-origin tabs in sync. A blocked
+ * Applies the selected mode and keeps same-origin tabs in sync. A blocked
  * storage API only limits persistence, even during initial sign-in.
- * @param {(dark: boolean) => void} [onChange] Update theme-dependent content.
- * @return {void}
+ * @param {((dark: boolean) => void)=} onChange Update theme-dependent content.
  */
 export function bindTheme(onChange) {
 	const system = window.matchMedia("(prefers-color-scheme: dark)");

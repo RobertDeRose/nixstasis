@@ -19,7 +19,7 @@ const rowRun = el("row-run", HTMLButtonElement);
 let rowId;
 /**
  * @param {import("../src/operator.ts").Device|undefined} device Current device.
- * @param {boolean} [compact] Keep the row summary short under the hostname.
+ * @param {boolean=} compact Keep the row summary short under the hostname.
  * @return {string} The last reported outcome, without script output.
  */
 export function actionStatus(device, compact = false) {
@@ -31,7 +31,7 @@ export function actionStatus(device, compact = false) {
 }
 
 /**
- * Keep a native progress control across polls. No value means indeterminate.
+ * Keeps a native progress control across polls. No value means indeterminate.
  * @param {HTMLProgressElement} meter Device row or detail progress bar.
  * @param {Device|undefined} device Current device from a fresh snapshot.
  */
@@ -69,7 +69,6 @@ function identity(view, d) {
  * @param {HTMLSelectElement} select Action picker to populate.
  * @param {Device|undefined} d Approved device.
  * @param {string} key Identity captured when the options were displayed.
- * @return {void}
  */
 function populate(select, d, key) {
 	select.dataset.identity = key;
@@ -80,7 +79,6 @@ function populate(select, d, key) {
 /**
  * @param {View} view Visit when the button was pressed.
  * @param {Device} d Listed device.
- * @return {void}
  */
 export function openActions(view, d) {
 	const key = identity(view, d);
@@ -96,7 +94,7 @@ export function openActions(view, d) {
 }
 
 /**
- * Dismiss the dialog if a refresh changed the device, catalog or operator.
+ * Dismisses the dialog if a refresh changed the device, catalog or operator.
  * @param {View|null} view Latest permissions and device list.
  * @return {Device|undefined} Original target if the request is still valid.
  */
@@ -119,9 +117,8 @@ function rowTarget(view) {
 }
 
 /**
- * Keep the selection across refreshes only for the same device and catalog.
+ * Keeps the selection across refreshes only for the same device and catalog.
  * @param {View|null} view Most recent dashboard state.
- * @return {void}
  */
 export function updateActions(view) {
 	rowTarget(view);
@@ -139,10 +136,9 @@ export function updateActions(view) {
 }
 
 /**
- * Recheck the selected device and catalog before sending only an ID and revision.
+ * Rechecks the selected device and catalog before sending only an ID and revision.
  * @param {GetView} getView Current visit.
  * @param {Change} change Submit a scoped operator action.
- * @return {void}
  */
 export function bindActions(getView, change) {
 	el("row-cancel").onclick = () => dialog.close();

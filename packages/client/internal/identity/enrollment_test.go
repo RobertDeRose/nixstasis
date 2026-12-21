@@ -7,6 +7,23 @@ import (
 	"testing"
 )
 
+func TestPendingUUIDDoesNotAuthorizeRuntime(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "id"))
+	pair := Enrollment{
+		UUID:  "351831e6-08a7-49c8-94df-85da7fe4e1d6",
+		Token: NewToken(), ReplacementToken: NewToken(),
+	}
+	if err := store.SaveEnrollment(pair); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Load(); err == nil {
+		t.Fatal("accepted pending proof as a runtime token")
+	}
+	if got, err := store.LoadEnrollment(); err != nil || got != pair || !got.Pending() {
+		t.Fatalf("pending pair unavailable for pairing and retry: %v", err)
+	}
+}
+
 func TestEnrollmentStoreBeforeUUIDAssignment(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "registration")
 	store := NewStore(path)

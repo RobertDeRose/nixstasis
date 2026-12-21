@@ -10,7 +10,9 @@ const heading = child(document, "h1");
 const progress = el("progress");
 bindTheme();
 
-/** @return {Promise<void>} Navigate once the owner has a validated destination. */
+/**
+ * @return {Promise<void>} Resolves when the owner can navigate to a verified destination.
+ */
 async function connect() {
 	const job = takeLaunch();
 	const controller = new AbortController();

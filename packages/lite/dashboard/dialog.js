@@ -15,11 +15,10 @@ const dialog = el("decision", HTMLDialogElement);
 let decision;
 
 /**
- * Capture only the identity and pairing state needed for later revalidation.
+ * Captures only the identity and pairing state needed for later revalidation.
  * @param {DecisionAction} action Requested confirmation.
  * @param {Device} d Device to approve, reject or revoke.
  * @param {string} scope Operator scope.
- * @return {void}
  */
 export function ask(action, d, scope) {
 	const pairing = d.pending;
@@ -54,7 +53,7 @@ export function ask(action, d, scope) {
 }
 
 /**
- * Explain stale decisions in the dialog and disable confirmation until it is reopened.
+ * Explains stale decisions in the dialog and disables confirmation until it is reopened.
  * @param {View} view Latest device state and permissions.
  * @return {{action: DecisionAction, current: Device}|undefined} Validated decision and target.
  */
@@ -80,8 +79,7 @@ export function revalidateDecision({ model, fresh }) {
 }
 
 /**
- * Discard any captured pairing state.
- * @return {void}
+ * Discards any captured pairing state.
  */
 export function closeDialog() {
 	dialog.close();
@@ -90,10 +88,9 @@ export function closeDialog() {
 }
 
 /**
- * Bind cancellation and revalidate the captured decision before submitting it.
+ * Binds cancellation and revalidates the captured decision before submitting it.
  * @param {GetView} getView Current dashboard state at submission time.
  * @param {Change} change Dispatch an admin action.
- * @return {void}
  */
 export function bindDialog(getView, change) {
 	el("cancel").onclick = closeDialog;

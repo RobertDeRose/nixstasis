@@ -30,8 +30,10 @@ If the device has no `/etc/nixstasis/config.yaml` yet, the package creates one f
 `/usr/share/nixstasis/config.example.yaml`. An existing config is left alone.
 
 The packages and the self-extracting installer share a post-install hook. On a running systemd host it reloads
-systemd, then enables and starts `nixstasis-registration.service` and `nixstasis-poll.path`. The path unit triggers
-polling when the device identity is available.
+systemd, then enables and starts `nixstasis-registration.service` and `nixstasis-poll.path`. Registration runs
+only if `/etc/nixstasis/id` is absent. The path unit starts `nixstasis-poll.service` when that file
+exists. Keep pending enrollment in a separate file so the watcher waits for the approved identity.
+The dedicated Lite SSH service stays disabled until you [enable it](lite.md#native-ssh).
 
 Without `systemctl`, the hook skips unit activation. If `systemctl` is installed but cannot reach the system
 manager, `daemon-reload` fails and the hook exits before enabling either unit.
@@ -50,8 +52,10 @@ sudo sh nixstasis-<version>-linux-<arch>.run
 It installs the same files as the packages: `/usr/bin/nixstasis`, `/usr/libexec/nixstasis/frpc`,
 `/usr/share/nixstasis/*`, the systemd unit files, and `/etc/nixstasis/config.yaml` on a first install.
 
-On an upgrade, it replaces the binaries, the unit files, and the FRP template at `/usr/share/nixstasis/frpc.toml`. It
-keeps your existing `/etc/nixstasis/config.yaml`. Compare it with the supplied example before starting a new release.
+Running the installer again replaces the binaries, unit files and FRP template at
+`/usr/share/nixstasis/frpc.toml`. It preserves `/etc/nixstasis/config.yaml` and uses the
+[same registration service and polling path](#deb-and-rpm-packages) as the native packages.
+Compare the preserved configuration with the supplied example before starting a new release.
 
 To look inside an installer without installing anything:
 

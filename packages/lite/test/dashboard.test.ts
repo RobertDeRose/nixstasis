@@ -15,13 +15,7 @@ import {
 } from "../dashboard/launch.js";
 import { editVisit, loadVisit } from "../dashboard/visit.js";
 import { dispatch, groupActions, sameTarget } from "../dashboard/batch.js";
-import {
-	decodeResponse,
-	isAck,
-	networkMessage,
-	postAction,
-	validSnapshot,
-} from "../dashboard/api.js";
+import { decodeResponse, isAck, networkMessage, postRun, validSnapshot } from "../dashboard/api.js";
 import {
 	name,
 	operatorLabels,
@@ -541,13 +535,13 @@ describe("bulk actions", () => {
 
 	it("starts concurrent independent requests and reports a failure without retry", async () => {
 		const send = vi
-			.fn<typeof import("../dashboard/api.js").postAction>()
+			.fn<typeof postRun>()
 			.mockRejectedValueOnce(new Error("Lost response"))
 			.mockResolvedValueOnce({ ok: true, runId: crypto.randomUUID() });
 		const result = dispatch([first, second], upgrade.id, () => view, send);
 		expect(send.mock.calls).toEqual([
-			["a", "run", { action: upgrade.id, revision: first.actions?.revision }],
-			["b", "run", { action: upgrade.id, revision: second.actions?.revision }],
+			["a", { action: upgrade.id, revision: first.actions?.revision }],
+			["b", { action: upgrade.id, revision: second.actions?.revision }],
 		]);
 		expect(await result).toEqual([{ device: first, reason: "Lost response" }]);
 		expect(send).toHaveBeenCalledTimes(2);
@@ -567,7 +561,7 @@ describe("bulk actions", () => {
 			.mockResolvedValueOnce(reply())
 			.mockResolvedValueOnce(reply("invalid"));
 		try {
-			const result = dispatch(targets, upgrade.id, () => current, postAction, tracked);
+			const result = dispatch(targets, upgrade.id, () => current, postRun, tracked);
 			await vi.waitFor(() => expect(tracked).toHaveBeenCalledWith(second, ids[1]));
 			firstResponse.resolve(reply(ids[0]));
 			expect((await result).map((failure) => failure.device)).toEqual(targets.slice(2));
@@ -585,7 +579,7 @@ describe("bulk actions", () => {
 		const devices = Array.from("abcdefghi", board);
 		let current: View | null = { ...view, model: { ...operator, devices } };
 		const send = vi
-			.fn<typeof import("../dashboard/api.js").postAction>()
+			.fn<typeof postRun>()
 			.mockResolvedValue({ ok: true, runId: crypto.randomUUID() });
 		const result = dispatch(devices, upgrade.id, () => current, send);
 		expect(send).toHaveBeenCalledTimes(8);
@@ -595,7 +589,7 @@ describe("bulk actions", () => {
 	});
 
 	it("skips stale devices, unregistered actions and inactive snapshots", async () => {
-		const send = vi.fn<typeof import("../dashboard/api.js").postAction>();
+		const send = vi.fn<typeof postRun>();
 		for (const current of [
 			null,
 			{ ...view, fresh: false },
@@ -818,6 +812,7 @@ describe("device panel handlers", () => {
 			for (const report of [
 				{ ...success, id: "second", state: "failed" as const },
 				{ ...success, id: "second", tracked: false },
+				{ ...success, id: "second", tracked: false, type: "quick" as const },
 				{ ...success, id: "unrelated" },
 			]) {
 				b.run = report;
@@ -940,7 +935,7 @@ describe("device panel handlers", () => {
 				actions: null,
 				run: { id: crypto.randomUUID(), type: "quick", state: "succeeded", label: task.label },
 			}),
-		).toBe("Run test · Completed");
+		).toBe("Run test · Request accepted");
 		expect(
 			actionStatus({
 				...d,
@@ -1243,6 +1238,7 @@ describe("device list launches", () => {
 		id,
 		action: "open" as const,
 		scope: operator.scope,
+		visitKey: operator.review.key,
 		email: operator.email,
 		at: 1000,
 	};
@@ -1266,6 +1262,10 @@ describe("device list launches", () => {
 	});
 	it("rechecks the current operator, scope, device and capabilities before creating access", () => {
 		expect(launchDevice(model, job)).toBe(unit);
+		expect(launchDevice({ ...model, issuedAt: 2000 }, job)).toBe(unit);
+		expect(() =>
+			launchDevice({ ...model, review: { ...model.review, key: "b".repeat(64) } }, job),
+		).toThrow();
 		expect(() => launchDevice({ ...model, email: "new@example.test" }, job)).toThrow();
 		expect(() => launchDevice({ ...model, scope: "other" }, job)).toThrow();
 		expect(() => launchDevice({ ...model, devices: [] }, job)).toThrow();
@@ -1316,7 +1316,7 @@ describe("device list launches", () => {
 			openTab(operator, unit, "terminal");
 			expect(tab.opener).toBeNull();
 			expect(tab.location.replace).toHaveBeenCalledWith("/connect/");
-			expect(takeLaunch()).toMatchObject({ id, action: "terminal" });
+			expect(takeLaunch()).toMatchObject({ id, action: "terminal", visitKey: model.review.key });
 			expect(() => takeLaunch()).toThrow();
 			vi.stubGlobal("window", { open: () => null });
 			expect(() => openTab(operator, unit, "open")).toThrow(/Allow new tabs/);

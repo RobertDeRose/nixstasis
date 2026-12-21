@@ -15,7 +15,7 @@ const cancel = el("rename-cancel", HTMLButtonElement);
 /** @type {{id:string, visitKey:string, previous:string}|undefined} */
 let draft;
 
-/** Discard the draft when leaving this device or operator. */
+/** Discards the draft when leaving this device or operator. */
 function finish() {
 	draft = undefined;
 	form.hidden = true;
@@ -25,7 +25,7 @@ function finish() {
 }
 
 /**
- * Preserve unsaved text through polling and disable writes on stale snapshots.
+ * Preserves unsaved text through polling and disables writes on stale snapshots.
  * @param {View|null} view Current selection, or null when access is lost.
  */
 export function updateRename(view) {
@@ -43,7 +43,7 @@ export function updateRename(view) {
 
 /**
  * @param {GetView} getView Current device and administrator permissions.
- * @param {Change} change Submit a scoped rename and refresh the list.
+ * @param {Change} change Submit a scoped rename and refreshes the list.
  */
 export function bindRename(getView, change) {
 	edit.onclick = () => {

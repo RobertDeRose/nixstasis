@@ -10,7 +10,7 @@ import {
 	runtime,
 	present,
 } from "./fixtures.ts";
-import { validCatalog } from "../src/operator.ts";
+import { historyLimit, validCatalog } from "../src/operator.ts";
 
 const revision = "A".repeat(26);
 const items = [{ id: "inspect", label: "Check panel", type: "menu" }];
@@ -107,11 +107,21 @@ it.each([true, false])("delivers once and records a bounded result (%s)", async 
 
 it("cancels queued actions after scope loss, catalog withdrawal or rejection", async () => {
 	const { run, beat, path } = await setup();
-	await call(run, selection, support);
+	const { data } = await (await call(run, selection, support)).json<{ data: { runId: string } }>();
+	const checkCancellation = async () => {
+		const cancelled = { id: data.runId, state: "cancelled", started: null, finished: null };
+		expect(await (await call(path + "/history", undefined, admin)).json()).toMatchObject({
+			data: expect.arrayContaining([expect.objectContaining(cancelled)]),
+		});
+		expect(await (await call("/api/operator/activity", undefined, admin)).json()).toMatchObject({
+			data: { entries: expect.arrayContaining([expect.objectContaining(cancelled)]) },
+		});
+	};
 	config.OPERATORS = JSON.stringify({ [admin]: { scope: "lab", admin: true } });
-	await call(beat, report, runtime);
-	expect((await devices(admin))[0].run?.state).toBe("cancelled");
+	expect(await (await call(beat, report, runtime)).json()).not.toHaveProperty("data.action");
+	await checkCancellation();
 	expect((await call(run, selection, admin)).status).toBe(200);
+	await checkCancellation();
 	await call(beat, present, runtime);
 	expect((await devices(admin))[0].run?.state).toBe("cancelled");
 	await call(beat, report, runtime);
@@ -246,7 +256,7 @@ it("bounds history and keeps newer actions separate after a reporting timeout", 
 	const timed = { ...report, actions: { revision, items: [{ ...items[0], timeout: 600 }] } };
 	await call(beat, timed, runtime);
 	let previous = "";
-	for (let i = 0; i < 12; i++) {
+	for (let i = 0; i < historyLimit + 2; i++) {
 		const response = await call(run, selection, support);
 		expect(response.status).toBe(200);
 		const {
@@ -267,9 +277,11 @@ it("bounds history and keeps newer actions separate after a reporting timeout", 
 	const history = await (
 		await call(path + "/history", undefined, support)
 	).json<{ data: { id: string }[] }>();
-	expect(history.data).toHaveLength(10);
+	expect(history.data).toHaveLength(historyLimit);
 	expect(history.data[0].id).toBe(previous);
-	expect(await config.DB.prepare("SELECT count(*) AS n FROM action_history").first("n")).toBe(9);
+	expect(await config.DB.prepare("SELECT count(*) AS n FROM action_history").first("n")).toBe(
+		historyLimit - 1,
+	);
 });
 
 it("lists live and archived actions across approved devices only in the sign-in scope", async () => {

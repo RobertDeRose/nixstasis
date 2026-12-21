@@ -39,12 +39,12 @@ export function sameTarget(original, current) {
 }
 
 /**
- * Bound concurrent writes across a large list. Never retry an ambiguous request.
+ * Bounds concurrent writes across a large list. Never retries an ambiguous request.
  * @param {Device[]} targets Reviewed devices, each with its own catalog revision.
  * @param {string} action Public action ID.
  * @param {() => View|null} current Latest snapshot for the confirming operator, or null on change.
- * @param {typeof import("./api.js").postAction} send Single-device operator API.
- * @param {(device:Device,id:string)=>void} [track] Associate the acknowledgement with a specific run.
+ * @param {typeof import("./api.js").postRun} send Single-device operator API.
+ * @param {((device:Device,id:string)=>void)=} track Associate the acknowledgement with a specific run.
  * @return {Promise<Failure[]>} Unconfirmed or skipped requests, in selection order.
  */
 export async function dispatch(targets, action, current, send, track) {
@@ -66,8 +66,8 @@ export async function dispatch(targets, action, current, send, track) {
 				continue;
 			}
 			try {
-				const ack = await send(device.id, "run", { action, revision: device.actions.revision });
-				if (ack.runId) track?.(device, ack.runId);
+				const ack = await send(device.id, { action, revision: device.actions.revision });
+				track?.(device, ack.runId);
 			} catch (error) {
 				failures[slot] = {
 					device,

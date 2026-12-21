@@ -133,7 +133,9 @@ func (a *actionRunner) finish(result transport.ActionResult) {
 	if a.job == nil {
 		a.result = &result
 	} else if !result.Success {
-		a.progress = &actionjob.Report{ID: result.ID, State: "failed", Message: "Could not start job"}
+		// The launcher may have started the job before failing. Only a matching
+		// status or the persisted deadline can release the device slot.
+		slog.Warn("Action launcher failed, waiting for job status", "id", result.ID)
 	}
 	a.catalog = &transport.ActionCatalog{Revision: rand.Text(), Items: a.catalog.Items}
 }

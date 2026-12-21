@@ -27,9 +27,7 @@ var pairingCodeCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("no pending enrollment: %w", err)
 		}
-		// A shared path can contain an approved identity or its retry state.
-		// A pending device can already have a UUID after its first response.
-		if enrollment.Reenrolling || enrollment.ReplacementToken == "" || enrollment.ReplacementToken == enrollment.Token {
+		if !enrollment.Pending() || enrollment.ReplacementToken == enrollment.Token {
 			return errors.New("no pending Lite enrollment")
 		}
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), lite.PairingCode(enrollment.Token))

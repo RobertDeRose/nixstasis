@@ -1,5 +1,5 @@
 // Package lite handles pairing, heartbeats, Cloudflare tunnels, optional
-// native SSH authorization and local Stary actions.
+// native and browser SSH access, and local Stary actions.
 package lite
 
 import (
@@ -191,6 +191,8 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 	s.actions.receive(ctx, response.Action)
 }
 
+// apply renews a live connector only for the same lease and route. A replacement
+// must stop the old connector before starting within the original loss window.
 func (s *session) apply(ctx context.Context, grant transport.LiteGrant, requested time.Time) {
 	s.failure = ""
 	if grant == (transport.LiteGrant{}) {

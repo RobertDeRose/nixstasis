@@ -20,6 +20,34 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 )
 
+func TestTerminalDashboardOrigin(t *testing.T) {
+	const origin = "https://console.example.com"
+	for _, tt := range []struct {
+		url, origin string
+		want        int
+	}{
+		{"https://Console.Example.com", origin, http.StatusBadRequest},
+		{origin + ":443", origin, http.StatusBadRequest},
+		{origin + ":8443", origin + ":8443", http.StatusBadRequest},
+		{origin + ":8443", origin, http.StatusNotFound},
+		{origin, "https://other.example.com", http.StatusNotFound},
+	} {
+		c, err := transport.NewClient(config.APIConfig{URL: tt.url})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := terminalBridge{ctx: t.Context(), host: "term.example.com", origin: c.DashboardOrigin()}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://term.example.com/socket", nil)
+		req.Header.Set("Origin", tt.origin)
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, req)
+		// A matching origin reaches the upgrader without a WebSocket handshake.
+		if rec.Code != tt.want {
+			t.Errorf("URL %s, origin %s: got %d, want %d", tt.url, tt.origin, rec.Code, tt.want)
+		}
+	}
+}
+
 func TestTerminalOnlyOnLiveMatchingGrant(t *testing.T) {
 	s := sshSession()
 	defer s.stop()

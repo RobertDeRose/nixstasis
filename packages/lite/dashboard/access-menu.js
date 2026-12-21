@@ -11,7 +11,7 @@ const menu = el("access-options");
 /** @type {HTMLButtonElement|undefined} */
 let trigger;
 
-/** Keep the choices beside the invoking button, including on the last visible row. */
+/** Keeps the choices beside the invoking button, including on the last visible row. */
 function position() {
 	if (!trigger || !menu.matches(":popover-open")) return;
 	const rect = trigger.getBoundingClientRect();
@@ -92,7 +92,7 @@ export function bindAccessMenu(getView) {
 	};
 }
 
-/** Close a stale popover if the row was removed or lost either route. */
+/** Closes a stale popover if the row was removed or lost either route. */
 export function checkAccessMenu() {
 	if (trigger && (!trigger.isConnected || trigger.hidden || !trigger.hasAttribute("popovertarget")))
 		menu.hidePopover();

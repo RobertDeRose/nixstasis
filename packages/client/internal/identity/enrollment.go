@@ -24,6 +24,12 @@ type Enrollment struct {
 	MACAddress string `json:"mac_address,omitempty"`
 }
 
+// Pending reports whether the file holds a proposal awaiting first approval.
+// A pending reply can assign a UUID before the runtime token is usable.
+func (e Enrollment) Pending() bool {
+	return !e.Reenrolling && e.ReplacementToken != ""
+}
+
 // NewToken generates a 256-bit, unpadded base64url credential.
 func NewToken() string {
 	var token [32]byte

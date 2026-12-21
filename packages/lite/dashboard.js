@@ -2,7 +2,7 @@
 
 import { macAddress } from "./src/constants.ts";
 import { bindTheme } from "./dashboard/theme.js";
-import { fetchDevices, fetchProfile, postAction } from "./dashboard/api.js";
+import { fetchDevices, fetchProfile, postAction, postRun } from "./dashboard/api.js";
 import { bindActions, updateActions } from "./dashboard/actions.js";
 import { dispatch } from "./dashboard/batch.js";
 import { loadPhoto } from "./dashboard/graph.js";
@@ -37,7 +37,7 @@ let model = null;
 let profile = null;
 const connectPhoto = el("connect-photo", HTMLButtonElement);
 
-/** Detach the old account's photo permission action before accepting new data. */
+/** Detaches the old account's photo permission action before accepting new data. */
 function clearProfile() {
 	profile = null;
 	connectPhoto.hidden = true;
@@ -55,7 +55,7 @@ let fresh = false;
 let dark = false;
 
 /**
- * Estimate server time from the request send time.
+ * Estimates server time from the request send time.
  * Charge the entire list round trip against device deadlines. Slow reads must
  * never extend an acknowledgement or lease.
  * @param {Snapshot} snapshot Latest successful read.
@@ -66,7 +66,7 @@ function serverTime(snapshot) {
 }
 
 /**
- * Read the selected device and dashboard state at one instant.
+ * Reads the selected device and dashboard state at one instant.
  * @return {View|null} Dashboard state with one consistent clock reading.
  */
 function getView() {
@@ -77,8 +77,7 @@ function getView() {
 }
 
 /**
- * Recompute the next transition on every render, ignoring elapsed deadlines.
- * @return {void}
+ * Recomputes the next transition on every render, ignoring elapsed deadlines.
  */
 function redraw() {
 	const view = getView();
@@ -92,10 +91,9 @@ function redraw() {
 }
 
 /**
- * Save the review selection without sending a device command.
+ * Saves the review selection without sending a device command.
  * @param {Device} d Selected device.
  * @param {boolean} add Whether to include this device.
- * @return {void}
  */
 function mark(d, add) {
 	void updateVisit(
@@ -105,7 +103,7 @@ function mark(d, add) {
 }
 
 /**
- * Announce confirmed changes and reconcile the list after concurrent edits.
+ * Announces confirmed changes and reconciles the list after concurrent edits.
  * @param {VisitEdit} edit Selection change.
  * @param {string} status Screen reader announcement.
  * @return {Promise<void>} Resolves after saving and reconciling this list.
@@ -133,11 +131,11 @@ async function updateVisit(edit, status) {
 }
 
 /**
- * Serialize conflicting writes, route errors to the initiating control and refresh the list.
+ * Serializes conflicting writes, routes errors to the initiating control and refreshes the list.
  * @param {Device} d Target device.
  * @param {Action} action Requested operation.
  * @param {Record<string,string>} input Operation-specific fields.
- * @param {(reason:string) => void} [report] Override the page error destination.
+ * @param {((reason:string) => void)=} report Override the page error destination.
  * @return {Promise<Awaited<ReturnType<typeof postAction>>|undefined>} Acknowledgement for this visit.
  */
 async function change(d, action, input, report = (reason) => message("error", reason)) {
@@ -161,7 +159,7 @@ async function change(d, action, input, report = (reason) => message("error", re
 }
 
 /**
- * Lock all reviewed devices before starting requests. Reconcile the group with
+ * Locks all reviewed devices before starting requests. Reconciles the group with
  * one fresh read so individual responses cannot abort each other's refresh.
  * @param {Device[]} targets Validated checkbox selection.
  * @param {string} action Shared registered action ID.
@@ -178,7 +176,7 @@ async function runBatch(targets, action) {
 			targets,
 			action,
 			() => (visit === owner ? getView() : null),
-			postAction,
+			postRun,
 			(d, id) => {
 				if (visit === owner) trackRun(d, id);
 			},
@@ -190,7 +188,7 @@ async function runBatch(targets, action) {
 }
 
 /**
- * Supersede older reads. Release completed writes only after a fresh snapshot,
+ * Supersedes older reads. Releases completed writes only after a fresh snapshot,
  * even if another write or manual refresh cancels this request.
  * @return {Promise<void>} Resolves after reconciliation or cancellation.
  */
@@ -266,7 +264,9 @@ async function refresh() {
 	}
 }
 
-/** Only send a complete MAC when the local list can omit an approval candidate. */
+/**
+ * @return {string} Exact pending MAC for a truncated admin list, or an empty string.
+ */
 function pendingLookup() {
 	const query = search.value.trim();
 	return model?.admin && model.limited && macAddress.test(query) ? query : "";

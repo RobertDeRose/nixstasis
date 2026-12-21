@@ -36,7 +36,7 @@ export function leaseHost(hostname: string, route: "web" | "ssh" | "term", id: s
 	);
 }
 
-/** Allow a local absolute path without ambiguous segments or URL components. */
+/** Allows a local absolute path without ambiguous segments or URL components. */
 export function validPath(path: unknown): path is string {
 	if (path === "/") return true;
 	if (typeof path !== "string" || path.length > 1024 || !path.startsWith("/")) return false;

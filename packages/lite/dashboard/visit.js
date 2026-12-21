@@ -8,7 +8,7 @@ import { postReview } from "./api.js";
 /** @typedef {"clear"|"undo"|{id:string, add:boolean}} VisitEdit */
 
 /**
- * Keep a stable owner for callbacks. A poll started before an edit must never
+ * Keeps a stable owner for callbacks. A poll started before an edit must never
  * undo it. The dashboard requests a fresh snapshot as the last write settles.
  * @param {Snapshot} data New operator snapshot.
  * @param {Visit|undefined} previous Last visit in this tab.
@@ -29,12 +29,12 @@ export function loadVisit({ review }, previous) {
 }
 
 /**
- * Update selection immediately. Independent device edits can save in parallel.
- * Only restore IDs that this tab actually removed, even if another tab edited
+ * Updates selection immediately. Independent device edits can save in parallel.
+ * Restores only IDs that this tab actually removed, even if another tab edited
  * the list before the clear reached the Worker.
  * @param {Visit} visit Current operator's list.
  * @param {VisitEdit} edit Selection change.
- * @param {typeof postReview} [save] Persist a single delta.
+ * @param {typeof postReview=} save Persist a single delta.
  * @return {Promise<void>} Resolves after the Worker confirms the edit.
  * @throws {Error} Reverts the optimistic change if the write fails.
  */

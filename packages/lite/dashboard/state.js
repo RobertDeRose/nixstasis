@@ -21,7 +21,7 @@ import { publicKey } from "../src/keys.ts";
  */
 
 /**
- * Keep the account readable while profile information loads or is unavailable.
+ * Keeps the account readable while profile information loads or is unavailable.
  * @param {Snapshot} model Verified operator and permissions.
  * @param {import("../src/operator.ts").Profile|null} profile Optional display labels.
  * @return {{user:string,scope:string,initials:string}} Header labels and avatar.
@@ -201,7 +201,7 @@ export function rowStatus(d, now) {
 /**
  * @param {Device} d Listed device.
  * @param {number} now Current time.
- * @param {boolean} [confirmed] Whether the device is in this visit.
+ * @param {boolean=} confirmed Whether the device is in this visit.
  * @return {string} Identification guidance for device details.
  */
 export function deviceHint(d, now, confirmed = false) {
@@ -233,7 +233,7 @@ export function visitAction(confirmed, page) {
 /**
  * @param {Device[]} devices Filtered list.
  * @param {boolean} review Whether the operator is reviewing this visit.
- * @param {number} [saved] Total saved selections, including devices outside the page.
+ * @param {number=} saved Total saved selections, including devices outside the page.
  * @return {{online:number, text:string}} Status count and display text.
  */
 export function listCount(devices, review, saved = devices.length) {
@@ -254,7 +254,7 @@ export function listCount(devices, review, saved = devices.length) {
 /**
  * @param {boolean} review Whether the operator is reviewing this visit.
  * @param {number} total Number of devices before filtering.
- * @param {number} [saved] Total saved selections.
+ * @param {number=} saved Total saved selections.
  * @return {string} Explanation for an empty list.
  */
 export function emptyMessage(review, total, saved = 0) {
@@ -286,7 +286,7 @@ export function freshSession(d, now) {
 }
 
 /**
- * Skip elapsed deadlines, including transitions already reflected by this render.
+ * Skips elapsed deadlines, including transitions already reflected by this render.
  * @param {Device[]} devices Listed devices.
  * @param {number} now Render time.
  * @return {number} Next state transition, or Infinity if none remain.
@@ -304,7 +304,7 @@ export function nextExpiry(devices, now) {
 }
 
 /**
- * Return the destination of a current, owned HTTPS session.
+ * Returns the destination of a current, owned HTTPS session.
  * @param {Device} d Listed device.
  * @param {number} now Current time.
  * @return {string|undefined} Safe web destination for the ready owner.
@@ -326,7 +326,7 @@ export function readyUrl(d, now) {
 }
 
 /**
- * Allow an identified reservation to be closed until the server reports it closing.
+ * Allows an identified reservation to be closed until the server reports it closing.
  * A slow read can put the conservative local clock ahead of the server.
  * @param {Session|null} session Last confirmed reservation.
  * @return {session is Session & {id:string}} Whether the operator can still ask the Worker to close it.
@@ -348,7 +348,7 @@ export function accessKind(d, action) {
 }
 
 /**
- * Describe a pending access change or the current reservation.
+ * Describes a pending access change or the current reservation.
  * @param {Device} d Listed device.
  * @param {number} now Current time.
  * @param {Action|undefined} action Outstanding access write.
@@ -379,7 +379,7 @@ export function accessStatus(d, now, action, url, fresh) {
 }
 
 /**
- * Return the SSH action the operator may take now.
+ * Returns the SSH action the operator may take now.
  * @param {Snapshot} model Current permissions.
  * @param {Device} d Selected device.
  * @return {"pin-ssh"|"ssh"|undefined} Allowed operation before checking outstanding writes.
@@ -391,7 +391,7 @@ export function sshAction(model, d) {
 }
 
 /**
- * Explain which prerequisites still block the SSH workflow.
+ * Explains which prerequisites still block the SSH workflow.
  * @param {Snapshot} model Current permissions.
  * @param {Device} d Selected device with SSH support.
  * @param {number} now Current time.
@@ -418,7 +418,7 @@ export function sshNotes(model, d, now, line, busy) {
 }
 
 /**
- * Recheck permissions, the host pin and local deadlines before exposing an SSH command.
+ * Rechecks permissions, the host pin and local deadlines before exposing an SSH command.
  * @param {Snapshot} model Current permissions.
  * @param {Device} d Selected device.
  * @param {number} now Current time.
@@ -457,7 +457,7 @@ export function connectionLine(model, d, now, fresh, busy) {
 }
 
 /**
- * Allow one terminal line ending from the clipboard. Preserve all key bytes.
+ * Allows one terminal line ending from the clipboard. Preserves all key bytes.
  * @param {string} value Textarea input.
  * @return {string|null} One line, or null for unsafe input.
  */

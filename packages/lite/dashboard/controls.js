@@ -11,16 +11,15 @@ import { canClose, canOpen, canRun, quickAction, lockKey } from "./state.js";
 /** @import {Change, GetView, Mark} from "../dashboard.js" */
 
 /**
- * Bind delegated device actions and recheck expiring links before navigation.
+ * Binds delegated device actions and rechecks expiring links before navigation.
  * @param {GetView} getView Live snapshot and permissions.
  * @param {Mark} mark Update the operator's saved review list.
  * @param {Change} change Submit an action.
  * @param {() => void} render Reconcile both views.
- * @return {void}
  */
 export function bindControls(getView, mark, change, render) {
 	/**
-	 * Recheck links at click time because expiry timers can lag in background tabs.
+	 * Rechecks links at click time because expiry timers can lag in background tabs.
 	 * @param {MouseEvent} event Primary or auxiliary click.
 	 */
 	const checkLink = (event) => {

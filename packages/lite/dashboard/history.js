@@ -15,7 +15,10 @@ let pending;
 /** @type {View|null} */
 let latest = null;
 
-/** @param {HistoryEntry} run Scoped action record. */
+/**
+ * @param {HistoryEntry} run Scoped action record.
+ * @return {HTMLLIElement} Outcome, request time, actor and any known duration.
+ */
 function line(run) {
 	const item = document.createElement("li");
 	const description = document.createElement("strong");

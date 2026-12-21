@@ -47,7 +47,10 @@ export function validPercent(value: unknown): value is number {
 	return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100;
 }
 
-/** Last ten requests for the selected device in the current scope. */
+/** Retained requests per device, including the current slot. */
+export const historyLimit = 10;
+
+/** One request for the selected device in the current scope. */
 export type HistoryEntry = ActionRun & {
 	actor: string;
 	queued: number;
@@ -72,7 +75,7 @@ export type Activity = {
 	entries: ActivityEntry[];
 };
 
-/** Validate registrations in both the Worker and browser. Reject paths and extra fields. */
+/** Rejects local paths and unknown catalog fields in both the Worker and browser. */
 export function validCatalog(value: unknown): value is Catalog {
 	if (
 		!value ||
@@ -150,7 +153,7 @@ export type Session = {
 	sshConnection: { hostname: string; hostKey: string } | null;
 	terminalUrl?: string;
 };
-/** Accept a single line of display text without control or bidi override characters. */
+/** Accepts a single line of display text without control or bidi override characters. */
 export function validLabel(value: unknown, limit: number): value is string {
 	return (
 		typeof value === "string" &&
@@ -187,7 +190,7 @@ export type Device = {
 	ssh: HostKey | null;
 	session: Session | null;
 };
-/** Limit an inline JPEG to 16 KiB, including base64 overhead. */
+/** Limits an inline JPEG to 16 KiB, including base64 overhead. */
 export function validAvatar(value: unknown): value is string {
 	return (
 		typeof value === "string" &&

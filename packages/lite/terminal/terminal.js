@@ -50,9 +50,9 @@ function size() {
 	return { cols: Math.min(500, terminal.cols), rows: Math.min(300, terminal.rows) };
 }
 /**
- * Track socket changes during teardown without replacing the pending stop message.
+ * Tracks socket changes during teardown without replacing the pending stop message.
  * @param {string} message Status visible to the operator.
- * @param {boolean} [connected] Whether the shell is accepting input.
+ * @param {boolean=} connected Whether the shell is accepting input.
  */
 function state(message, connected = false) {
 	live = connected;
@@ -60,7 +60,7 @@ function state(message, connected = false) {
 }
 /**
  * @param {string} message Text for the terminal's live region.
- * @param {boolean} [active] Whether to enable terminal input.
+ * @param {boolean=} active Whether to enable terminal input.
  */
 function showStatus(message, active = false) {
 	text(status, message);
@@ -98,7 +98,7 @@ pad.onclick = (event) => {
 	}
 	terminal.focus();
 };
-/** Fit to the visible area above the on-screen keyboard. */
+/** Fits to the visible area above the on-screen keyboard. */
 function resize() {
 	document.body.style.height = (window.visualViewport?.height ?? window.innerHeight) + "px";
 	fit.fit();
@@ -125,7 +125,7 @@ function valid(data) {
 		/^\d{13}\.[a-f0-9]{64}$/.test(data.ticket)
 	);
 }
-/** Revalidate the role and host before each connection. Never persist a ticket. */
+/** Revalidates the role and host before each connection. Never persists a ticket. */
 async function connect() {
 	retry.hidden = true;
 	state("Connecting…");

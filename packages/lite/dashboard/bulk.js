@@ -31,13 +31,13 @@ let dismissTimer;
 /** @type {Map<string,string>} Device ID to the precise run acknowledged for this group. */
 const tracked = new Map();
 
-/** Prevent an earlier success from hiding a later result. */
+/** Prevents an earlier success from hiding a later result. */
 function cancelDismissal() {
 	clearTimeout(dismissTimer);
 	dismissTimer = undefined;
 }
 
-/** Retire the current notification and stop following its requests. */
+/** Retires the current notification and stops following its requests. */
 function dismissResult() {
 	cancelDismissal();
 	batch = undefined;
@@ -45,7 +45,7 @@ function dismissResult() {
 	result.hidden = true;
 }
 
-/** Clear transient targets on cancel, navigation or loss of a fresh view. */
+/** Clears transient targets on cancel, navigation or loss of a fresh view. */
 function reset() {
 	if (dialog.open) dialog.close();
 	checked.clear();
@@ -55,7 +55,7 @@ function reset() {
 }
 
 /**
- * Avoid rebuilding the native picker during polls unless choices or counts change.
+ * Avoids rebuilding the native picker during polls unless choices or counts change.
  * @param {Map<string,Group>} groups Registrations shared by the current rows.
  */
 function options(groups) {
@@ -82,11 +82,11 @@ function options(groups) {
 }
 
 /**
- * Restrict selection to visible devices. A changed target invalidates an open
+ * Restricts selection to visible devices. A changed target invalidates an open
  * confirmation, even if another device with the same name just appeared.
  * @param {View|null} view Current operator snapshot.
- * @param {Device[]} [devices] Devices eligible for selection on this page, before action checks.
- * @param {boolean} [inReview] Keep Review selections separate from Devices.
+ * @param {Device[]=} devices Devices eligible for selection on this page, before action checks.
+ * @param {boolean=} inReview Keep Review selections separate from Devices.
  * @return {{devices:Device[], checked:Map<string,Device>}|undefined} Checkbox mode and eligible rows.
  */
 export function updateBulk(view, devices, inReview = false) {
@@ -137,7 +137,7 @@ export function updateBulk(view, devices, inReview = false) {
 
 /**
  * @param {Device} device Target selected by the operator.
- * @param {string} [reason] Per-device error detail.
+ * @param {string=} reason Per-device error detail.
  * @return {HTMLLIElement} Plain text, including the MAC for duplicate names.
  */
 function deviceLine(device, reason) {
@@ -158,7 +158,7 @@ export function pickTarget(device, include) {
 
 /**
  * @param {() => void} redraw Revalidate rows against the current snapshot.
- * @param {RunBatch} run Submit a confirmed set and reconcile it once.
+ * @param {RunBatch} run Submit a confirmed set and reconciles it once.
  */
 export function bindBulk(redraw, run) {
 	menu.onchange = () => {
@@ -231,7 +231,8 @@ export function bindBulk(redraw, run) {
 	};
 }
 
-/** @param {Device} device Reviewed target.
+/**
+ * @param {Device} device Reviewed target.
  * @param {string} id Worker-issued request ID.
  */
 export function trackRun(device, id) {

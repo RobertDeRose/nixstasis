@@ -6,6 +6,7 @@ import {
 	validCatalog,
 	validPercent,
 	activityLimit,
+	historyLimit,
 	type ActivityEntry,
 	type ActionRun,
 	type Catalog,
@@ -14,7 +15,7 @@ import {
 const pickupWindow = 90_000;
 
 /**
- * Validate a selection against the current catalog in the same write that reserves it.
+ * Checks the catalog and reserves the selection in one write.
  * @param input Only the local ID and advertised revision are accepted.
  * @throws Problem for malformed input or unavailable devices and actions.
  */
@@ -69,7 +70,7 @@ export function catalogJSON(input: unknown): string | null {
 }
 
 /**
- * Record a matching acknowledgement and claim at most one pending job. A lost
+ * Records a matching acknowledgement and claims at most one pending job. A lost
  * response leaves the outcome unconfirmed. Never retry an uncertain side effect.
  * @param result Client acknowledgement. No script output enters the database.
  * @param progress Optional status from a tracked background job.
@@ -115,7 +116,8 @@ export async function actionGrant(
 	const allowed = roleFor(env, job.email)?.scope === scope;
 	const [claim] = await db.batch<{ id: string; action: string; revision: string }>([
 		db
-			.prepare(`UPDATE action_runs SET state=?1,started=?2,expires=?2+coalesce(timeout*1000+?8,?8)
+			.prepare(`UPDATE action_runs SET state=?1,
+    started=CASE WHEN ?1='sent' THEN ?2 END,expires=?2+coalesce(timeout*1000+?8,?8)
     WHERE id=?3 AND device_id=?4 AND scope=?5 AND state='queued' AND expires>?6
     AND EXISTS (SELECT 1 FROM devices WHERE id=?4 AND scope=?5 AND status='approved'
      AND action_catalog=?7 AND json_extract(action_catalog,'$.revision')=action_runs.revision)
@@ -261,7 +263,7 @@ export async function actionHistory(
 	const { results } =
 		await env.DB.prepare(`${select("action_runs")} UNION ALL ${select("action_history")}
  ORDER BY queued_at DESC, run_id DESC LIMIT ?3`)
-			.bind(user.scope, device ?? null, device ? 10 : activityLimit)
+			.bind(user.scope, device ?? null, device ? historyLimit : activityLimit)
 			.all<
 				Omit<ActionRow, "action_catalog"> & {
 					email: string;

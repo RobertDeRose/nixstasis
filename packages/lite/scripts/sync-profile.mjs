@@ -4,7 +4,7 @@ import { emailPattern, uuid } from "../src/constants.ts";
 import { validAvatar, validLabel } from "../src/operator.ts";
 
 /**
- * Build a parameterized D1 update from Graph responses for a single identity.
+ * Builds a parameterized D1 update from Graph responses for a single identity.
  * @param {string} email Expected lowercase Lite email.
  * @param {(path: string) => Promise<Response>} get Authenticated Graph request.
  * @return {Promise<{sql: string, params: string[]}>} Only display fields leave the machine.
@@ -40,7 +40,7 @@ export async function profileQuery(email, get) {
 }
 
 /**
- * Use the local Azure CLI login only against Microsoft's fixed Graph origin.
+ * Uses the local Azure CLI login only against Microsoft's fixed Graph origin.
  * @param {string} tenant Home tenant UUID.
  * @return {(path: string) => Promise<Response>} Short-lived Graph reader.
  */
@@ -70,7 +70,7 @@ function graphReader(tenant) {
 }
 
 /**
- * Write the profile using the project cf CLI in process so the photo never
+ * Writes the profile using the project cf CLI in process so the photo never
  * appears in shell arguments or a temporary SQL file.
  * @param {string[]} args Database, expected Lite email and home tenant or --remove.
  */

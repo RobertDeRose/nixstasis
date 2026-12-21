@@ -3,6 +3,7 @@
 import { deviceListLimit, uuid } from "../src/constants.ts";
 import {
 	activityLimit,
+	historyLimit,
 	validAvatar,
 	validDisplayName,
 	validCatalog,
@@ -36,7 +37,7 @@ function validIcon(value) {
 }
 
 /**
- * Check nested fields before replacing the last complete snapshot.
+ * Checks nested fields before replacing the last complete snapshot.
  * @param {any} d Untrusted JSON device.
  * @return {d is Device} Whether the dashboard can render the device.
  */
@@ -80,7 +81,10 @@ function validDevice(d) {
 	);
 }
 
-/** @param {unknown} ids Device identifiers from a Review read or edit. */
+/**
+ * @param {unknown} ids Device identifiers from a Review read or edit.
+ * @return {ids is string[]} Whether the list contains only UUIDs within the device limit.
+ */
 function validIds(ids) {
 	return (
 		Array.isArray(ids) &&
@@ -123,8 +127,8 @@ export function isAck(data) {
 }
 
 /**
- * Decode an operator envelope and validate its payload before use.
- * Only display explicit API errors. Access pages and proxy responses may be HTML.
+ * Decodes an operator envelope and validates its payload before use.
+ * Displays only explicit API errors. Access pages and proxy responses may be HTML.
  * @template T
  * @param {string} text Response body.
  * @param {boolean} ok Whether the response succeeded.
@@ -151,7 +155,7 @@ export function decodeResponse(text, ok, validate) {
 }
 
 /**
- * Explain how to recover from a timeout or interrupted request.
+ * Explains how to recover from a timeout or interrupted request.
  * @param {unknown} error Transport or body read failure.
  * @param {boolean} write Whether the device may have changed.
  * @return {string} Recovery guidance without raw fetch errors.
@@ -219,9 +223,9 @@ export function fetchProfile() {
 }
 
 /**
- * Fetch and validate the operator's device list.
+ * Fetches and validates the operator's device list.
  * @param {AbortSignal} signal Cancel a superseded read.
- * @param {string} [pendingMac] Prioritize an exact pending enrollment before truncation.
+ * @param {string=} pendingMac Prioritize an exact pending enrollment before truncation.
  * @return {Promise<Snapshot>} Latest operator snapshot.
  */
 export function fetchDevices(signal, pendingMac = "") {
@@ -230,18 +234,27 @@ export function fetchDevices(signal, pendingMac = "") {
 }
 
 /**
- * Submit a device action and require a positive acknowledgement.
+ * Submits a device action and requires a positive acknowledgement.
  * @param {string} id Device ID.
  * @param {Action} action Operator action.
  * @param {Record<string,string>} input Action-specific fields.
  * @return {Promise<{ok:true, lease?:string,runId?:string}>} Includes a run ID or browser lease when requested.
  * @throws {Error} When the request fails or a run cannot be tracked.
  */
-export async function postAction(id, action, input) {
-	const ack = await postDevice(id, action, input, isAck);
-	if (action === "run" && !ack.runId)
-		throw new Error("Request unconfirmed. Check Activity before retrying.");
-	return ack;
+export function postAction(id, action, input) {
+	return action === "run" ? postRun(id, input) : postDevice(id, action, input, isAck);
+}
+
+/**
+ * @param {string} id Device ID.
+ * @param {Record<string,string>} input Selected action and catalog revision.
+ * @return {Promise<{ok:true, runId:string}>} Confirmed request and its tracking ID.
+ * @throws {Error} If the Worker cannot confirm a specific run.
+ */
+export async function postRun(id, input) {
+	const ack = await postDevice(id, "run", input, isAck);
+	if (!ack.runId) throw new Error("Request unconfirmed. Check Activity before retrying.");
+	return { ok: true, runId: ack.runId };
 }
 
 /**
@@ -264,7 +277,8 @@ export function postDevice(id, action, input, validate) {
 	);
 }
 
-/** @param {any} value Response with the IDs actually changed by this edit.
+/**
+ * @param {any} value Response with the IDs actually changed by this edit.
  * @return {value is {ids:string[]}} Whether the acknowledgement is usable for undo.
  */
 function validReviewEdit(value) {
@@ -272,7 +286,7 @@ function validReviewEdit(value) {
 }
 
 /**
- * Send only the edited IDs, including when navigating away from the dashboard.
+ * Sends only the edited IDs, including when navigating away from the dashboard.
  * @param {string} key Account and group guard from the snapshot.
  * @param {boolean} add Whether to include the IDs.
  * @param {string[]} ids Changed selection.
@@ -291,7 +305,10 @@ export function postReview(key, add, ids) {
 	);
 }
 
-/** @param {any} run Untrusted action status. */
+/**
+ * @param {any} run Untrusted action status.
+ * @return {boolean} Whether the status has valid public fields for its state.
+ */
 function validRun(run) {
 	return (
 		RUN_STATES.includes(run?.state) &&
@@ -308,7 +325,10 @@ function validRun(run) {
 	);
 }
 
-/** @param {any} row Untrusted history entry. */
+/**
+ * @param {any} row Untrusted history entry.
+ * @return {boolean} Whether the run includes an actor and valid timestamps.
+ */
 function validEntry(row) {
 	return (
 		validRun(row) &&
@@ -320,14 +340,16 @@ function validEntry(row) {
 	);
 }
 
-/** @param {any} value Scoped history from the Worker.
+/**
+ * @param {any} value Scoped history from the Worker.
  * @return {value is import("../src/operator.ts").HistoryEntry[]} Validated rows.
  */
 function validHistory(value) {
-	return Array.isArray(value) && value.length <= 10 && value.every(validEntry);
+	return Array.isArray(value) && value.length <= historyLimit && value.every(validEntry);
 }
 
-/** @param {string} id Approved device.
+/**
+ * @param {string} id Approved device.
  * @param {AbortSignal} signal Cancel when selection changes.
  * @return {Promise<import("../src/operator.ts").HistoryEntry[]>} Latest requests for the device.
  */
@@ -335,7 +357,8 @@ export function fetchHistory(id, signal) {
 	return request("/devices/" + encodeURIComponent(id) + "/history", { signal }, validHistory);
 }
 
-/** @param {any} value Untrusted feed.
+/**
+ * @param {any} value Untrusted feed.
  * @return {value is import("../src/operator.ts").Activity} Whether all rows have a device and outcome.
  */
 export function validActivity(value) {

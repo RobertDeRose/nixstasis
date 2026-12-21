@@ -86,6 +86,13 @@ Restart=on-failure
 WantedBy=multi-user.target
 EOF
 
+require_lines "$DROPIN" << 'EOF'
+Match User nixstasis-support
+    AuthorizedKeysFile none
+    AuthorizedKeysCommand /usr/libexec/nixstasis/ssh-authorized-keys %u %t %k
+    AuthorizedKeysCommandUser nixstasis-ssh-authority
+EOF
+
 require_lines "$LITE_CONFIG" << 'EOF'
 ListenAddress 127.0.0.1:2222
 PidFile /run/nixstasis-lite-sshd.pid
@@ -122,10 +129,79 @@ $2" ] || fail "unexpected authorization command or socket from $1: $invocation"
 check_helper "$HELPER" default
 check_helper "$LITE_HELPER" /run/nixstasis/lite-ssh-authority.sock
 
+require_lines "$BUILD/../.goreleaser.yaml" << 'EOF'
+      - openssh-server
+EOF
+
+# The image provisions accounts without postinstall.
+require_lines "$BUILD/../Dockerfile" << 'EOF'
+    groupadd --system nixstasis-ssh && \
+    useradd --system --no-create-home --home-dir /var/lib/empty --shell /usr/sbin/nologin --gid nixstasis-ssh -G nixstasis-ssh nixstasis-ssh-authority && \
+    passwd --lock nixstasis-ssh-authority && \
+    usermod --append --groups nixstasis-ssh nixstasis && \
+    install -d -m 0750 -o nixstasis -g nixstasis /var/lib/nixstasis/scripts && \
+    install -d -m 0750 -o nixstasis -g nixstasis-ssh /run/nixstasis && \
+EOF
+if grep -Eq 'chown .*/usr/libexec/nixstasis/scripts' "$POSTINSTALL" "$BUILD/../Dockerfile"; then
+  fail "packaged system scripts must remain root-owned"
+fi
+
 # Exercise both package managers without ever calling the host's systemctl.
-stub=$(mktemp -d "${TMPDIR:-/tmp}/nixstasis-preremove.XXXXXX")
+stub=$(mktemp -d "${TMPDIR:-/tmp}/nixstasis-packaging.XXXXXX")
 trap 'rm -rf -- "${stub:?}"' EXIT
 trap 'exit 1' HUP INT TERM
+# Redirect file writes and existence checks into the fixture. Only stubbed
+# commands are on PATH, so no host accounts, permissions or services change.
+mkdir -p "$stub/etc/sudoers.d" "$stub/bin"
+sed 's|/etc/|"$stub"/etc/|g; s|/run/systemd/|"$stub"/run/systemd/|g' "$POSTINSTALL" > "$stub/install.sh"
+for tool in groupadd useradd usermod install chmod chown cp mkdir sshd; do
+  printf '%s\n' '#!/bin/sh' 'echo "${0##*/} $*"' > "$stub/bin/$tool"
+  chmod 0755 "$stub/bin/$tool"
+done
+for existing in 0 1; do
+  stub="$stub" existing="$existing" bash -s > "$stub/calls" << 'EOF'
+PATH="$stub/bin"
+getent() { [ "$existing" = 1 ]; }
+systemctl() {
+  echo "systemctl $*"
+  # Exercise the alternate service name on the existing-account path.
+  [[ "$existing" = 0 || "$*" != "is-active --quiet sshd.service" ]]
+}
+source "$stub/install.sh"
+EOF
+  if [ "$existing" = 0 ]; then
+    require_lines "$stub/calls" << 'EOF'
+systemctl reload sshd.service
+groupadd --system nixstasis-ssh
+useradd --system --no-create-home --home-dir /var/lib/empty --shell /usr/sbin/nologin --gid nixstasis-ssh nixstasis-ssh-authority
+EOF
+  else
+    require_lines "$stub/calls" << 'EOF'
+systemctl reload ssh.service
+usermod --home /var/lib/empty --shell /usr/sbin/nologin --gid nixstasis-ssh nixstasis-ssh-authority
+EOF
+  fi
+  require_lines "$stub/calls" << 'EOF'
+usermod --append --groups nixstasis-ssh nixstasis
+usermod --append --groups nixstasis-ssh nixstasis-ssh-authority
+usermod --lock nixstasis-ssh-authority
+install -d -m 0750 -o nixstasis -g nixstasis-ssh /run/nixstasis
+install -d -m 0750 -o nixstasis -g nixstasis /var/lib/nixstasis/scripts
+chmod 0755 /usr/libexec/nixstasis/ssh-authorized-keys
+chmod 0755 /usr/libexec/nixstasis/lite-ssh-authorized-keys
+sshd -t
+systemctl daemon-reload
+systemctl enable nixstasis-registration.service
+systemctl enable nixstasis-poll.path
+EOF
+  require_lines "$stub/calls" << EOF
+chown root:root /usr/libexec/nixstasis/ssh-authorized-keys $stub/etc/ssh/sshd_config.d/nixstasis-support.conf
+chmod 0644 $stub/etc/ssh/sshd_config.d/nixstasis-support.conf
+chown root:root /usr/libexec/nixstasis/lite-ssh-authorized-keys $stub/etc/ssh/nixstasis-lite-sshd.conf
+chmod 0644 $stub/etc/ssh/nixstasis-lite-sshd.conf
+EOF
+done
+
 PATH="$stub" "$PREREMOVE" remove
 cat > "$stub/systemctl" << 'EOF'
 #!/bin/sh

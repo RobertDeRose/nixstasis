@@ -18,7 +18,8 @@ The original plan is in the [design record](design.md).
   device row and in device details.
 - Technicians can [run a shared action on multiple devices](../../operations/lite.md#run-an-action-on-multiple-devices)
   from **Bulk actions** on Devices or Review. They confirm the visible targets before dispatch.
-  The dashboard tracks each acknowledged request by its run ID.
+  The dashboard tracks each acknowledged request by its run ID. For quick and menu actions,
+  **Request accepted** confirms script submission and **Completed** confirms a tracked job succeeded.
 - [Background jobs](../../operations/lite.md#report-a-background-job) can report progress and final
   results. Devices shows a progress bar below each hostname while a request is pending. Tracked
   jobs can supply a percentage. The device view shows recent requests, operators and elapsed time.
@@ -70,8 +71,8 @@ the pending enrollment. Device integrations handle factory identity verification
   `pairing_code_test.go` and `button_pressed_test.go` exercise the local commands. `poll_test.go` checks
   the shared poll interval. Under `packages/client`, `internal/lite` and `internal/transport` test the
   Lite poll loop, grants, action delivery, connector shutdown and SSH authorization.
-- `packages/client/build/tests/native_packaging_test.sh` checks the daemon, wrapper and socket selection
-  on Linux.
+- `packages/client/build/tests/native_packaging_test.sh` checks SSH accounts, daemon configuration,
+  wrapper and socket selection, and service setup and removal with stubbed system commands.
 - Live Access, network and hardware checks are separate [deployment tests](design.md#validation).
 
 ## Related pages

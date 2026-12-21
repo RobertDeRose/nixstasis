@@ -7,7 +7,7 @@ import { validAvatar, validLabel } from "../src/operator.ts";
 /** @typedef {{name: string|null, jpeg?: string}} DirectoryProfile */
 
 /**
- * Read only the delegated account. A second Microsoft account in the same
+ * Reads only the delegated account. A second Microsoft account in the same
  * browser must never supply the current operator's name or image.
  * @param {string} tenantId Configured directory.
  * @param {string} email Verified Access email.
@@ -44,7 +44,7 @@ export async function readPhoto(tenantId, email, result) {
 }
 
 /**
- * Try SSO without interrupting the dashboard. Only a direct user gesture
+ * Tries SSO without interrupting the dashboard. Only a direct user gesture
  * can open a popup when Microsoft cannot complete silent sign-in.
  * @param {EntraPhotos} directory Tenant-specific public app IDs.
  * @param {string} email Current verified Lite account.

@@ -49,7 +49,6 @@ const rows = new Map();
  * @param {HTMLElement} root Device row or detail.
  * @param {Device} d Listed device.
  * @param {View} view Current dashboard state.
- * @return {void}
  */
 function updateAccess(root, d, view) {
 	const compact = root !== detail;
@@ -95,7 +94,6 @@ function updateAccess(root, d, view) {
  * @param {Device} d Listed device.
  * @param {View} view Current dashboard state.
  * @param {"devices"|"review"|"detail"} page Current dashboard page.
- * @return {void}
  */
 function updateUnit(root, d, view, page) {
 	const { model, found, pending, now } = view;
@@ -155,9 +153,8 @@ function updateUnit(root, d, view, page) {
 }
 
 /**
- * Clone each template directly at its final position.
+ * Clones each template directly at its final position.
  * @param {HTMLElement} root Device row or detail.
- * @return {void}
  */
 function setupUnit(root) {
 	child(root, ".illustration, .identity").prepend(
@@ -178,7 +175,6 @@ setupUnit(detail);
 /**
  * @param {Device} d Selected device.
  * @param {View} view Current dashboard state.
- * @return {void}
  */
 function showDetail(d, view) {
 	const { model, found, pending, now } = view;
@@ -204,7 +200,7 @@ function showDetail(d, view) {
  * @param {Device} d Listed device.
  * @param {View} view Current dashboard state.
  * @param {ReturnType<typeof visitList>} mode List page and selection state.
- * @param {Map<string,Device>} [checked] Bulk targets, independent of the current visit.
+ * @param {Map<string,Device>=} checked Bulk targets, independent of the current visit.
  * @return {HTMLElement} Stable list item.
  */
 function row(d, view, { review, selecting }, checked) {
@@ -246,7 +242,6 @@ function row(d, view, { review, selecting }, checked) {
  * @param {View} view Current dashboard state.
  * @param {ReturnType<typeof visitList>} mode List page and selection state.
  * @param {number} count Visit size across all filters.
- * @return {void}
  */
 function showList(view, mode, count) {
 	const { model, found, now } = view;
@@ -324,7 +319,7 @@ function showList(view, mode, count) {
 }
 
 /**
- * Keep initials underneath until the photo decodes. Clear the old photo on
+ * Keeps initials underneath until the photo decodes. Clears the old photo on
  * account changes even when the next operator has the same initials.
  * @param {string} initials Fallback text.
  * @param {string | undefined} jpeg Validated base64 JPEG.
@@ -348,10 +343,9 @@ function showAvatar(initials, jpeg) {
 }
 
 /**
- * Show the current operator and scope, including any device list limit.
+ * Shows the current operator and scope, including any device list limit.
  * @param {Snapshot} model Current operator and scope.
  * @param {import("../src/operator.ts").Profile|null} profile Optional display labels.
- * @return {void}
  */
 export function showOperator(model, profile) {
 	const { user, initials, scope } = operatorLabels(model, profile);
@@ -368,9 +362,8 @@ export function showOperator(model, profile) {
 }
 
 /**
- * Remove any inactive destinations, including hidden rows left from a previous route.
+ * Removes any inactive destinations, including hidden rows left from a previous route.
  * @param {HTMLElement} root Inactive section.
- * @return {void}
  */
 function clearLinks(root) {
 	for (const link of root.querySelectorAll(".web a[href]")) {
@@ -380,9 +373,8 @@ function clearLinks(root) {
 }
 
 /**
- * Clear operator details and destinations when the list cannot be loaded.
+ * Clears operator details and destinations when the list cannot be loaded.
  * @param {string} reason Failure to display.
- * @return {void}
  */
 export function unavailable(reason) {
 	for (const link of document.querySelectorAll(".sidebar nav a[aria-current]"))
@@ -398,9 +390,8 @@ export function unavailable(reason) {
 }
 
 /**
- * Reconcile the list or selected device and remove links from the inactive view.
+ * Reconciles the list or selected device and removes links from the inactive view.
  * @param {View} view State at one instant across all controls.
- * @return {void}
  */
 export function render(view) {
 	const mode = visitList(location.hash);
@@ -434,9 +425,8 @@ export function render(view) {
 }
 
 /**
- * Refresh only running countdowns between transitions.
+ * Refreshes only running countdowns between transitions.
  * @param {View} view Current dashboard state.
- * @return {void}
  */
 export function updateTimes({ model, now }) {
 	for (const d of model.devices) {

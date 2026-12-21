@@ -49,7 +49,9 @@ service restarts, and failed identity saves recover without losing credentials.
 After success, the separate enrollment file is removed. If the identity and
 registration path overrides point to the same file, that file is retained with
 the runtime credentials, even when the paths use different spellings such as
-`/etc/nixstasis/./id` and `/etc/nixstasis/id`.
+`/etc/nixstasis/./id` and `/etc/nixstasis/id`. The runtime rejects a pending
+pair even when it has a UUID. Use the separate default paths for automatic
+startup. The packaged units check only whether `/etc/nixstasis/id` exists.
 
 ```bash
 bin/nixstasis register
@@ -217,7 +219,9 @@ The generated archive and native packages install these client assets:
 - opt-in Lite SSH unit at `/lib/systemd/system/nixstasis-lite-sshd.service`, standalone configuration at
   `/etc/ssh/nixstasis-lite-sshd.conf` and wrapper at `/usr/libexec/nixstasis/lite-ssh-authorized-keys`
 
-The installer leaves the Lite SSH unit disabled.
+When `systemctl` is available, installation enables registration and the polling
+path. On a running systemd host both start immediately. The path starts the
+poll service when `/etc/nixstasis/id` exists. Lite SSH stays opt-in.
 Follow [Native SSH](../../website/docs/operations/lite.md#native-ssh) to enable it.
 
 On package install, the maintainer script seeds `/etc/nixstasis/config.yaml`
@@ -268,6 +272,11 @@ Do not use `bash -n` or `sh -n` as an installer integrity check. A makeself
 installer is a shell stub with appended archive bytes, so shell syntax checkers
 can report false heredoc errors after the script payload boundary. Use
 `VERIFY_INSTALLERS=true mise run release:verify` to extract and validate the payload.
+
+After a normal install, the entrypoint removes `/entrypoint.sh`, `/package.lsm`
+and `/cleanup.sh`. The post-install hook remains at
+`/usr/libexec/nixstasis/postinstall.sh`. Inspection with `--noexec` skips the
+entrypoint and its cleanup.
 
 The bundled FRP client uses
 `serverAddr = "{{ .Envs.FRPS_SERVER_ADDR }}"`; the packaged client injects that

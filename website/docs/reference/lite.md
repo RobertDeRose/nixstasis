@@ -166,7 +166,9 @@ Use the matching request ID and `running`, `succeeded` or `failed` in `state`. O
 allows up to 96 ASCII letters, digits, spaces and punctuation from `.,:()/_+-`. Optional
 `exit_code` accepts 0–255 on failure or 0 on success. Do not include process output. A missing,
 invalid or stale record cannot confirm success. The poller reports `unconfirmed` at the deadline
-if no valid final result is available. It keeps the request until a successful heartbeat.
+if no valid final result is available. A launcher error after the request is saved cannot confirm
+failure. The poller continues observing the job and keeps its request until the heartbeat carrying
+the final report succeeds.
 
 HTTP 200 returns `commands: []`. Lite rejects nonempty command lists. An optional `action` supplies
 a request UUID in `id`, the chosen ID in `action`, the device revision and `expires_at_ms`. The
@@ -252,6 +254,8 @@ following fields can be null.
 - `actions` contains the public registration or null. `run` contains the last request's `id`, `label`,
   `type` (`quick` or `menu` at submission) and `state` or is null. The states are `queued`, `sent`, `running`, `succeeded`, `failed`, `cancelled`,
   `expired` and `unconfirmed`. Optional fields include `tracked`, `busy`, `message` and `exitCode`.
+  For `succeeded`, the dashboard shows **Completed** only when `tracked` is true. Otherwise it shows
+  **Request accepted** for either action type.
   For a tracked, running request, `percent` carries the latest measured percentage when available.
   Stale and final results omit it in Devices, Activity and device history.
 - `ssh` contains `fingerprint`, `pinned` and `changed` when a host key is available to an administrator or SSH operator.
@@ -297,7 +301,8 @@ from the current scope for devices still approved in that scope.
 
 `GET /api/operator/devices/{id}/history` returns up to ten scoped requests for an approved device,
 newest first. Each run includes `actor` (operator email), `queued`, `started` and `finished` in Unix
-milliseconds. Dispatch and result times are null until known.
+milliseconds. `started` records dispatch and `finished` records reported success or failure. Both remain null
+for requests cancelled before dispatch, including after the request moves into history.
 
 A successful `run` returns a UUID in `data.runId`. The dashboard requires it to confirm and track a
 submission. The request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
@@ -394,7 +399,10 @@ custom action, or null for enrollment, renaming and pinning.
 
 - Enrollment and pinning record `approved`, `rejected` (including revocation) and `ssh-host-pinned`.
 - Setting or clearing a display name records `renamed`.
-- Custom actions record `action:<id>`, then `action-sent` or `action-cancelled` on a delivery decision
-  and `action-succeeded`, `action-failed` or `action-unconfirmed` for an accepted final report.
+- Custom actions record `action:<id>` at submission and `action-sent` at dispatch. If the requester
+  loses scope before pickup, the delivery check records `action-cancelled`. The database trigger
+  that cancels queued requests on catalog withdrawal writes no separate audit event. Check device
+  history or Activity for those cancellations. Accepted final reports record `action-succeeded`,
+  `action-failed` or `action-unconfirmed`.
 - Access records `requested`, `ssh-requested` or `terminal-requested`, `provisioned`, `failed`, `stopped`, `withdrawn` and `closed`.
   `stopped` records an operator's request. `closed` records completed cleanup.

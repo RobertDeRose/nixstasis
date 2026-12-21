@@ -4,14 +4,14 @@ import { canOpen, readyUrl, sshAction, terminalUrl } from "./state.js";
 
 /** @import {Device, Snapshot} from "../src/operator.ts" */
 /** @typedef {"open"|"terminal"} Route */
-/** @typedef {{id:string, email:string, scope:string, action:Route, at:number}} Launch */
+/** @typedef {{id:string, email:string, scope:string, visitKey:string, action:Route, at:number}} Launch */
 
 const key = "lite.connect";
 
 /**
  * @param {Snapshot} model Current permissions.
  * @param {Device} d Device in the list.
- * @return {Route|"choose"|undefined} Offer only currently available destinations.
+ * @return {Route|"choose"|undefined} Available route or a prompt to choose between routes.
  */
 export function launchChoice(model, d) {
 	const ssh = d.ssh?.terminal && sshAction(model, d) === "ssh";
@@ -20,7 +20,7 @@ export function launchChoice(model, d) {
 }
 
 /**
- * Open during the click, before any asynchronous work. Only the new tab can consume
+ * Opens the connection tab during the click, before asynchronous work. Only the new tab can consume
  * this handoff. A blocked popup cannot leave a reservation behind.
  * @param {Snapshot} model Current permissions.
  * @param {Device} d Selected device.
@@ -31,7 +31,14 @@ export function openTab(model, d, action) {
 	if (!tab) throw new Error("Allow new tabs for this site, then try again.");
 	try {
 		tab.opener = null;
-		const job = { id: d.id, email: model.email, scope: model.scope, action, at: Date.now() };
+		const job = {
+			id: d.id,
+			email: model.email,
+			scope: model.scope,
+			visitKey: model.review.key,
+			action,
+			at: Date.now(),
+		};
 		tab.sessionStorage.setItem(key, JSON.stringify(job));
 		tab.location.replace("/connect/");
 	} catch {
@@ -41,7 +48,7 @@ export function openTab(model, d, action) {
 }
 
 /**
- * Consume before making any requests. Reloading or following a URL cannot start access.
+ * Consumes the selection before making any requests. Reloading or following a URL cannot start access.
  * @return {Launch} Fresh, tab-local selection.
  * @throws {Error} When the tab does not have a valid selection.
  */
@@ -52,6 +59,7 @@ export function takeLaunch() {
 	if (
 		!job ||
 		!uuid.test(job.id) ||
+		typeof job.visitKey !== "string" ||
 		!["open", "terminal"].includes(job.action) ||
 		!Number.isFinite(job.at) ||
 		Math.abs(Date.now() - job.at) > minute
@@ -63,14 +71,19 @@ export function takeLaunch() {
 /**
  * @param {Snapshot} model Fresh operator snapshot.
  * @param {Launch} job Original selection.
- * @param {string} [lease] Acknowledged reservation, if already requested.
- * @param {number} [now] Server time including the list round trip.
+ * @param {string=} lease Acknowledged reservation, if already requested.
+ * @param {number=} now Server time including the list round trip.
  * @return {Device} Same operator, device and reservation throughout setup.
  * @throws {Error} If the selection has lost access or another session replaced it.
  */
 export function launchDevice(model, job, lease, now = model.now) {
 	const d = model.devices.find((item) => item.id === job.id);
-	if (!d || model.email !== job.email || model.scope !== job.scope)
+	if (
+		!d ||
+		model.email !== job.email ||
+		model.scope !== job.scope ||
+		model.review.key !== job.visitKey
+	)
 		throw new Error("Device or account changed. Return to Devices.");
 	if (!lease) {
 		const choice = launchChoice(model, d);

@@ -118,9 +118,7 @@ Production `DB` selects `nixstasis-lite` by name. Start with a fresh database.
 Check the exact name and copy its database UUID into `D1_ID`. The migrations command takes that UUID.
 Apply pending migrations before publishing the Worker. `0012_review_devices.sql` creates
 private Review lists and removes obsolete selections when a device changes scope or is revoked.
-On an existing Lite database,
-`0002_actions.sql` adds action registration and results without changing device identities or leases.
-`0003_retire_lights.sql` removes dedicated light requests. Register LED controls through
+Use a fresh database for a new deployment. Register LED controls through
 [local actions](#register-local-actions).
 
 ```sh
@@ -261,7 +259,12 @@ send credentials from the previous installation to the new endpoint.
    outside the displayed list.
 3. Let registration retry with the same MAC and secrets. The client saves its approved UUID and token
    in `/etc/nixstasis/id`. Keep this file private. The packaged `nixstasis-poll.path` starts
-   `nixstasis-poll.service` when the identity appears. Confirm the device comes online in the dashboard.
+   `nixstasis-poll.service` when the identity appears. Keep registration and identity in separate
+   files for automatic startup. The watcher checks file existence, so a shared path can trigger
+   polling before approval and prevent registration from restarting.
+4. Confirm a post-approval heartbeat by checking that the device advertises web access
+   (`web: true` in the [device list](../reference/lite.md#device-list)). A recent registration can
+   make the device appear **Online** before the client has exchanged its proof for a runtime token.
 
 ## Identify a device and open its web UI
 
@@ -399,8 +402,11 @@ lite:
    For **Failed**, check the message and service journal. If the result is unknown, verify the
    service before retrying. The reporting timeout does not stop the service.
 
-The poller resumes tracking on restart without launching the service again. Test both a successful
-and a failing service on a disposable job before enabling a maintenance action.
+If the poller cannot save the request, it reports failure without running the script. Once the
+script starts, a timeout or invalid script output can occur after the service has started. The
+poller keeps watching for the matching result until the deadline, even across restarts. It never
+relaunches the service during recovery. Check the service journal and request ID before retrying an
+unknown result. Test both success and failure on a disposable job before enabling maintenance.
 
 ### Review activity
 
@@ -414,8 +420,8 @@ name to open its details when the device is on the current device page. Other na
 plain text. Each entry shows the local request time and operator. Elapsed time
 runs from dispatch until the device reports a final result.
 
-**Accepted** confirms submission of an untracked menu action. A tracked job reports **Completed**
-or **Failed** when the service finishes. For **Unknown**, check the device before retrying.
+The **Accepted** filter finds **Request accepted** results for untracked actions, including quick
+buttons. Only a tracked job can report **Completed**. For **Unknown**, check the device before retrying.
 
 ### Run an action on multiple devices
 
@@ -433,9 +439,9 @@ or **Failed** when the service finishes. For **Unknown**, check the device befor
    submission unconfirmed. Check **Activity** before retrying. Each device picks up its request independently
    on a check-in, so start times can differ. A queued request does not guarantee completion.
    The summary follows each request while the page stays open. **Accepted** counts untracked
-   menu submissions separately from completed jobs.
+   submissions from both quick buttons and menus separately from completed jobs.
 5. The summary closes 10 seconds after every selected device confirms completion. If any request
-   fails, is skipped or has no confirmed result, the summary stays visible. Check **Activity**
+   fails, is skipped, is only accepted or has no confirmed result, the summary stays visible. Check **Activity**
    before retrying and use **Dismiss** to close the summary.
 
 Use the same action ID and label only for tasks with the same meaning. Each device runs its own
@@ -468,7 +474,7 @@ runtime:
       - ["start"]
 ```
 
-**Completed** means the helper accepted the request. Check the device to confirm the LEDs flashed.
+**Request accepted** means the helper accepted the request. Check the device to confirm the LEDs flashed.
 The dashboard has no separate stop control or shared reservation for LEDs. To identify several devices
 visually, wait for each pattern to finish before starting the next one.
 
@@ -501,7 +507,8 @@ during the session persist.
 
 Keep the dashboard and tunnel hostnames under the same site, such as `console.example.com` and
 `term-<lease>.example.com`. Protect `/terminal/` and `/connect/` with the dashboard's Access policy. The device's
-configured server origin must match the URL technicians use to reach the dashboard.
+configured server origin must match the URL technicians use to reach the dashboard. The poller
+lowercases the HTTPS host and omits the default port 443. Include any non-default port in both URLs.
 
 1. Choose **SSH terminal** from the list or **Open terminal** in device details. This requires SSH
    permission, a pinned key and a client advertising browser SSH. The poller creates a temporary key.

@@ -180,6 +180,69 @@ func TestQuickActionUsesLocalStaryPolicy(t *testing.T) {
 	}
 }
 
+func TestAsyncRequestMustBeSavedBeforeLaunch(t *testing.T) {
+	const action = "start"
+	cfg := actionjob.Config{Status: filepath.Join(t.TempDir(), "missing", "job.json"), Timeout: time.Hour}
+	a := actionRunner{
+		catalog: &transport.ActionCatalog{Revision: "initial"},
+		async:   map[string]actionjob.Config{action: cfg},
+		run:     map[string]func(context.Context) bool{action: func(context.Context) bool { return true }},
+	}
+	a.receive(t.Context(), &transport.ActionRequest{
+		ID: testRequestID, Action: action, Revision: a.catalog.Revision,
+		ExpiresAtMS: time.Now().Add(time.Minute).UnixMilli(),
+	})
+	if got := a.observe(); a.done != nil || got == nil || got.ID != testRequestID || got.State != "failed" {
+		t.Fatalf("expected failure before launch, got %+v", got)
+	}
+}
+
+func TestFailedLauncherKeepsRunningJob(t *testing.T) {
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "helper")
+	path := filepath.Join(dir, "launch.stary")
+	status := filepath.Join(dir, "status.json")
+	write := "#!/bin/sh\necho '{\"id\":\"" + testRequestID + "\",\"state\":\"running\",\"percent\":34}' > status.json\n"
+	if err := os.WriteFile(helper, []byte(write), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The helper starts before output validation rejects the missing field.
+	source := "---\nname: start\nschema: {type: object, required: [accepted]}\n---\ndef main():\n    exec_cmd(\"start\")\n    return {}\n"
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := actionjob.Config{Status: status, Timeout: time.Hour}
+	entry := config.LiteAction{ID: "start", Label: "Start", Script: path, Async: &cfg}
+	a, err := loadActions([]config.LiteAction{entry}, script.RuntimeConfig{
+		ExecWorkDir: dir, ExecCommandAllowlist: map[string]string{"start": helper},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := transport.ActionRequest{
+		ID: testRequestID, Action: entry.ID, Revision: a.catalog.Revision,
+		ExpiresAtMS: time.Now().Add(time.Minute).UnixMilli(),
+	}
+	a.receive(t.Context(), &req)
+	if a.done == nil {
+		t.Fatal("launcher not started")
+	}
+	result := <-a.done
+	if result.Success {
+		t.Fatal("expected output validation failure")
+	}
+	a.finish(result)
+	if got := a.observe(); got == nil || got.State != "running" || got.Percent == nil || *got.Percent != 34 {
+		t.Fatalf("lost job status: %+v", got)
+	}
+	req.ID, req.Revision = "351831e6-08a7-49c8-94df-85da7fe4e1d6", a.catalog.Revision
+	a.receive(t.Context(), &req)
+	restored, err := cfg.Resume()
+	if err != nil || restored == nil || a.done != nil || restored.Observe(time.Now()).ID != testRequestID {
+		t.Fatalf("running job released or replaced: %v", err)
+	}
+}
+
 func TestAsyncRecovery(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "job.stary")

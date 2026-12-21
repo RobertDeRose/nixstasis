@@ -4,7 +4,7 @@
  * @template {HTMLElement} [T=HTMLElement]
  * @param {ParentNode} root Page or device container.
  * @param {string} selector Required element in the template.
- * @param {new () => T} [type] Expected element class for specialized controls.
+ * @param {(new () => T)=} type Expected element class for specialized controls.
  * @return {T} Matching element.
  */
 export function child(root, selector, type) {
@@ -17,7 +17,7 @@ export function child(root, selector, type) {
 /**
  * @template {HTMLElement} [T=HTMLElement]
  * @param {string} id ID from the dashboard markup.
- * @param {new () => T} [type] Expected element class for specialized controls.
+ * @param {(new () => T)=} type Expected element class for specialized controls.
  * @return {T} Required element.
  */
 export function el(id, type) {
@@ -25,10 +25,9 @@ export function el(id, type) {
 }
 
 /**
- * Set plain text while preserving unchanged text nodes across polls.
+ * Sets plain text while preserving unchanged text nodes across polls.
  * @param {Element} node Text container.
  * @param {string} value Plain text.
- * @return {void}
  */
 export function text(node, value) {
 	if (node.textContent !== value) node.textContent = value;
@@ -36,8 +35,7 @@ export function text(node, value) {
 
 /**
  * @param {string} id Optional message container.
- * @param {string} [value] Plain text, empty to hide.
- * @return {void}
+ * @param {string=} value Plain text, empty to hide.
  */
 export function message(id, value = "") {
 	const node = el(id);
@@ -46,9 +44,8 @@ export function message(id, value = "") {
 }
 
 /**
- * Update the persistent status region without hiding it between announcements.
+ * Updates the persistent status region without hiding it between announcements.
  * @param {string} value Plain text to announce.
- * @return {void}
  */
 export function announce(value) {
 	el("live").textContent = value;

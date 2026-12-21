@@ -1,4 +1,4 @@
-/** Apply the saved palette before CSS paints, even on a slow module load. */
+/** Applies the saved palette before CSS paints, even on a slow module load. */
 try {
 	const mode = localStorage.getItem("phx:theme");
 	if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode;

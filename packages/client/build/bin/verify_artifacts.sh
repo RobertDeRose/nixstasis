@@ -115,6 +115,13 @@ file lib/systemd/system/nixstasis-registration.service
 EOF
 }
 
+#######################################
+# Runs an installer inspection directly as root or through sudo.
+# Arguments:
+#   Command and its arguments.
+# Returns:
+#   The command status. Exits with an error if sudo is required but unavailable.
+#######################################
 as_root() {
   if [ "$(id -u)" -eq 0 ]; then
     "$@"

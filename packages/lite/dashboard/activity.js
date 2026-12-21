@@ -1,5 +1,5 @@
 /** @fileoverview Read-only action history across the operator's approved devices. */
-import { activityLimit } from "../src/operator.ts";
+import { activityLimit, historyLimit } from "../src/operator.ts";
 import { fetchActivity } from "./api.js";
 import { child, el, text, message } from "./dom.js";
 import { duration, feedback, matchesActivity, outcomeLabel } from "./outcome.js";
@@ -27,7 +27,8 @@ let entries;
 let pending;
 let owner = "";
 
-/** @param {ActivityEntry} run Retained request.
+/**
+ * @param {ActivityEntry} run Retained request.
  * @param {Map<string,import("../src/operator.ts").Device>} devices Available device destinations.
  * @return {HTMLElement} One request with outcome, origin and timing.
  */
@@ -53,7 +54,7 @@ function row(run, devices) {
 	return item;
 }
 
-/** Reconcile changed results without disturbing focused links on an unchanged poll. */
+/** Reconciles changed results without disturbing focused links on an unchanged poll. */
 function display() {
 	el("activity-clear").hidden = !query.value && !filter.value;
 	if (!entries || !snapshot) return;
@@ -88,7 +89,8 @@ function display() {
 			?.focus({ preventScroll: true });
 }
 
-/** Clear old results before an identity change or failed request.
+/**
+ * Clears old results before an identity change or failed request.
  * @param {string} reason Current loading or error message.
  */
 function clearResults(reason) {
@@ -104,7 +106,8 @@ filters.oninput = display;
 // Native reset applies control defaults after the reset event finishes.
 filters.onreset = () => requestAnimationFrame(display);
 
-/** Fetch only on Activity, once per successful device refresh.
+/**
+ * Fetches only on Activity, once per successful device refresh.
  * @param {View|null} view Active authenticated view, or null when leaving.
  */
 export function updateActivity(view) {
@@ -137,8 +140,8 @@ export function updateActivity(view) {
 			text(
 				el("activity-description"),
 				entries.length === activityLimit
-					? "Latest " + activityLimit + " requests across your devices. Up to 10 per device."
-					: "Up to 10 recent actions per device.",
+					? `Latest ${activityLimit} requests across your devices. Up to ${historyLimit} per device.`
+					: `Up to ${historyLimit} recent actions per device.`,
 			);
 			display();
 		})

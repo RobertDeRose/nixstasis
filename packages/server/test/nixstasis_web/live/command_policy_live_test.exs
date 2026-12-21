@@ -372,6 +372,29 @@ defmodule NixstasisWeb.CommandPolicyLiveTest do
     assert {:ok, []} = Domain.list_command_policy_assignments()
   end
 
+  test "losing the only target clears the preview until another device is selected", %{conn: conn, entry: entry} do
+    device = approved_device!("AA:BB:CC:AA:BC:14", "original")
+    replacement = approved_device!("AA:BB:CC:AA:BC:15", "replacement")
+    {:ok, view, _} = live(conn, ~p"/scripts/command-policies")
+
+    preview = fn target ->
+      view
+      |> form("form[phx-submit='preview_assignment']", assignment: %{device_ids: [target.id], entry_ids: [entry.id]})
+      |> render_submit()
+    end
+
+    preview.(device)
+    :ok = Nixstasis.Devices.delete_device(device)
+    assert render_click(element(view, "button", "Confirm and queue")) =~ "Select at least one available approved device"
+    refute has_element?(view, "button", "Confirm and queue")
+    assert {:ok, []} = Domain.list_command_policy_assignments()
+
+    preview.(replacement)
+    render_click(element(view, "button", "Confirm and queue"))
+    assert {:ok, [assignment]} = Domain.list_command_policy_assignments()
+    assert assignment.device_id == replacement.id
+  end
+
   test "losing a target refreshes the entire selection before queueing", %{conn: conn, entry: entry} do
     first = approved_device!("AA:BB:CC:AA:BC:10", "first")
     second = approved_device!("AA:BB:CC:AA:BC:11", "second")

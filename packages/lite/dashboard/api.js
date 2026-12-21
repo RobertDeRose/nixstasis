@@ -87,6 +87,7 @@ function validDevice(d) {
 export function validSnapshot(data) {
 	return (
 		Number.isFinite(data?.now) &&
+		(data.issuedAt === undefined || (Number.isSafeInteger(data.issuedAt) && data.issuedAt > 0)) &&
 		typeof data.email === "string" &&
 		typeof data.scope === "string" &&
 		typeof data.admin === "boolean" &&
@@ -192,7 +193,11 @@ function validProfile(data) {
 		typeof data.scope === "string" &&
 		nullableText(data.fullName) &&
 		nullableText(data.scopeName) &&
-		(data.avatarJpeg === undefined || validAvatar(data.avatarJpeg))
+		(data.entraPhotos === undefined
+			? data.avatarJpeg === undefined || validAvatar(data.avatarJpeg)
+			: data.avatarJpeg === undefined &&
+				uuid.test(data.entraPhotos?.tenantId) &&
+				uuid.test(data.entraPhotos?.clientId))
 	);
 }
 

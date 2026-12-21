@@ -152,3 +152,43 @@ it("isolates the synced profile and rejects unsafe names and images", async () =
 		).toEqual({ data: { email: admin, scope: "lab", scopeName: null, fullName: null } });
 	}
 });
+
+it("exposes only the signed Access issue time as a profile refresh signal", async () => {
+	const issued = Math.floor(Date.now() / 1000);
+	for (const iat of [issued, issued - 90, 0, -1, 1.5, undefined]) {
+		const assertion = await signed(admin, undefined, undefined, {
+			iat,
+			custom: { name: "Test User" },
+		});
+		const result = await call("/api/operator/devices", undefined, undefined, {
+			"Cf-Access-Jwt-Assertion": assertion,
+			"X-Session-Issued-At": "9999999999",
+		});
+		const { data } = await result.json<{ data: Record<string, unknown> }>();
+		expect(data.issuedAt).toBe(iat === issued || iat === issued - 90 ? iat : undefined);
+		expect(data).not.toHaveProperty("fullName");
+		expect(data).not.toHaveProperty("avatarJpeg");
+		expect(data).not.toHaveProperty("custom");
+	}
+});
+
+it("prefers the signed-in directory and never leaks an imported avatar into that profile", async () => {
+	const directory = {
+		tenantId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+		clientId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+	};
+	config.ENTRA_PHOTOS = directory;
+	config.SCOPE_NAMES = { lab: "Lab" };
+	await config.DB.prepare("INSERT INTO operator_profiles VALUES (?, ?, ?)")
+		.bind(admin, "Wrong Directory", "/9j/AAAA")
+		.run();
+	const assertion = await signed(admin, undefined, undefined, { custom: { name: "Ada Lovelace" } });
+	const profile = () =>
+		call(path, undefined, undefined, { "Cf-Access-Jwt-Assertion": assertion }).then((r) =>
+			r.json(),
+		);
+	const fields = { email: admin, scope: "lab", scopeName: "Lab", fullName: "Ada Lovelace" };
+	expect(await profile()).toEqual({ data: { ...fields, entraPhotos: directory } });
+	config.ENTRA_PHOTOS = { ...directory, tenantId: "not-a-tenant" };
+	expect(await profile()).toEqual({ data: fields });
+});

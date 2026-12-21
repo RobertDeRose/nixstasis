@@ -22,6 +22,8 @@ export default defineConfig(({ mode }) => ({
 			WEB_PATHS: bindings.json<Record<string, string>>({}),
 			// Optional display labels for Lite scopes without directory group names.
 			SCOPE_NAMES: bindings.json<Record<string, string>>({}),
+			// Optional public identifiers for delegated Microsoft Graph photos.
+			ENTRA_PHOTOS: bindings.json({ tenantId: "", clientId: "" }),
 			ACCESS_TEAM: bindings.secret(),
 			ACCESS_AUD: bindings.secret(),
 			OPERATORS: bindings.secret(),

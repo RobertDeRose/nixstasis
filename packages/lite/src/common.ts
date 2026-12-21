@@ -48,6 +48,8 @@ export type Device = {
 export type Operator = {
 	/** Display only. Never used for access, ownership or audit. */
 	fullName?: string | null;
+	/** Access application token issue time in seconds, for profile refresh only. */
+	issuedAt?: number;
 	email: string;
 	subject: string;
 	scope: string;

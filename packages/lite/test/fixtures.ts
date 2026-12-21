@@ -104,6 +104,7 @@ beforeEach(async () => {
 		DB: env.DB,
 		WEB_PATHS: {},
 		ENROLL: env.ENROLL,
+		ENTRA_PHOTOS: { tenantId: "", clientId: "" },
 		ACCESS_TEAM: "testing",
 		ACCESS_AUD: audience,
 		OPERATORS: JSON.stringify({

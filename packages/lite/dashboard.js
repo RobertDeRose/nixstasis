@@ -5,6 +5,7 @@ import { bindTheme } from "./dashboard/theme.js";
 import { fetchDevices, fetchProfile, postAction } from "./dashboard/api.js";
 import { bindActions, updateActions } from "./dashboard/actions.js";
 import { dispatch } from "./dashboard/batch.js";
+import { loadPhoto } from "./dashboard/graph.js";
 import { bindBulk, updateBulk, trackRun } from "./dashboard/bulk.js";
 import { bindControls } from "./dashboard/controls.js";
 import { bindDialog, closeDialog, revalidateDecision } from "./dashboard/dialog.js";
@@ -34,6 +35,14 @@ const completed = new Set();
 let model = null;
 /** @type {import("./src/operator.ts").Profile|null} */
 let profile = null;
+const connectPhoto = el("connect-photo", HTMLButtonElement);
+
+/** Detach the old account's photo permission action before accepting new data. */
+function clearProfile() {
+	profile = null;
+	connectPhoto.hidden = true;
+	connectPhoto.onclick = null;
+}
 /** @type {Visit|undefined} */
 let visit;
 /** @type {number|undefined} */
@@ -186,19 +195,34 @@ async function refresh() {
 			closeDialog();
 			message("error");
 		}
-		if (!model || visit !== nextVisit) {
-			profile = null;
-			// Fetch once per operator and scope. Never hold up device polling on Access.
+		if (!model || visit !== nextVisit || model.issuedAt !== data.issuedAt) {
+			clearProfile();
+			// Refresh once per Access session without delaying device polling.
 			void fetchProfile().then((result) => {
 				if (
 					visit !== nextVisit ||
 					!model ||
+					model.issuedAt !== data.issuedAt ||
 					result?.email !== model.email ||
 					result.scope !== model.scope
 				)
 					return;
 				profile = result;
 				showOperator(model, profile);
+				if (result.entraPhotos) {
+					void loadPhoto(
+						result.entraPhotos,
+						result.email,
+						connectPhoto,
+						() => profile === result,
+						(photo) => {
+							if (profile !== result || !model) return;
+							result.fullName ??= photo.name;
+							result.avatarJpeg = photo.jpeg;
+							showOperator(model, result);
+						},
+					);
+				}
 			});
 		}
 		visit = nextVisit;
@@ -210,6 +234,7 @@ async function refresh() {
 	} catch (error) {
 		if (controller.signal.aborted) return;
 		model = null;
+		clearProfile();
 		fresh = false;
 		updateSsh(null);
 		updateRename(null);

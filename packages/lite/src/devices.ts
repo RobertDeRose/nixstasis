@@ -281,6 +281,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 			.all<DeviceRow>();
 	return json({
 		now,
+		issuedAt: user.issuedAt,
 		email: user.email,
 		scope: user.scope,
 		admin: user.admin,

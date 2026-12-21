@@ -295,6 +295,11 @@ nav a[aria-current] {
 	display: block;
 	font-size: 0.75rem;
 }
+#connect-photo {
+	font-size: 0.75rem;
+	padding: 0;
+	min-height: 2rem;
+}
 #avatar {
 	position: relative;
 	overflow: hidden;

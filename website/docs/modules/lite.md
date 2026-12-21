@@ -17,9 +17,12 @@ The Worker decides who can connect. The agent controls which local service the t
   `presses` records button events and `audit` records changes. Migration `0003` removes the old
   light reservations and identification flag without changing enrolled identities.
 - `src/profile.ts` resolves the authenticated operator's display name, photo and scope label.
-  `scripts/sync-profile.mjs` uses the local Azure sign-in to [sync a Graph profile](../operations/lite.md#sync-a-microsoft-graph-profile)
-  into `operator_profiles` in D1. The Worker selects the row by verified email. The dashboard loads
-  the profile once per account and scope. Profile fields never grant access.
+  With [automatic photos](../operations/lite.md#refresh-photos-at-sign-in), `dashboard/graph.js`
+  uses MSAL and the isolated `photo/` callback to request the operator's own Graph profile.
+  The browser checks the tenant and verified email before displaying the result. Graph credentials
+  stay in browser memory. With both directory settings empty, `scripts/sync-profile.mjs` can
+  [import a profile](../operations/lite.md#sync-a-microsoft-graph-profile) into D1 instead.
+  The dashboard refreshes on account, scope or Access session changes. Profile fields never grant access.
 - `src/icons.ts` stores a default PNG and optional dark override in one `device_icons` row. It replaces
   the pair in the authenticated heartbeat transaction and checks the approved scope when serving either
   image. The device list includes only digests. The dashboard requests the current theme's image as

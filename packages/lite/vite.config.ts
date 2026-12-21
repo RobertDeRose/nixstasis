@@ -6,7 +6,9 @@ export default defineConfig({
 	environments: {
 		client: {
 			build: {
-				rolldownOptions: { input: ["index.html", "terminal/index.html", "connect/index.html"] },
+				rolldownOptions: {
+					input: ["index.html", "terminal/index.html", "connect/index.html", "photo/index.html"],
+				},
 			},
 		},
 	},

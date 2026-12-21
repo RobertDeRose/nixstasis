@@ -197,6 +197,9 @@ export function validAvatar(value: unknown): value is string {
 	);
 }
 
+/** Public single-tenant SPA configuration. */
+export type EntraPhotos = { tenantId: string; clientId: string };
+
 /** Display-only directory fields bound to the current account and scope. */
 export type Profile = {
 	email: string;
@@ -205,11 +208,15 @@ export type Profile = {
 	scopeName: string | null;
 	/** Optional base64 JPEG, served only to the account owner. */
 	avatarJpeg?: string;
+	/** When configured, fetch from this directory instead of the imported profile. */
+	entraPhotos?: EntraPhotos;
 };
 
 /** A bounded device list for one verified operator. */
 export type Snapshot = {
 	now: number;
+	/** Issue time in Unix seconds. Only used to detect new Access sessions. */
+	issuedAt?: number;
 	email: string;
 	scope: string;
 	admin: boolean;

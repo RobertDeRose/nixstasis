@@ -60,10 +60,29 @@ To give a scope a readable name, set `SCOPE_NAMES` in the Worker's `env` configu
 for everyone in `lab`. Leave the entry out to use the [matching directory group](../reference/lite.md#account-labels)
 when available. Keep the original scope ID in `OPERATORS`.
 
+### Refresh photos at sign-in
+
+To use the directory that signs operators in, configure the existing single-tenant Entra application.
+
+1. Keep the Cloudflare Access redirect URI. Add `https://console.example.com/photo/` as a
+   **Single-page application** redirect URI, substituting the dashboard hostname. Keep the trailing
+   slash and protect the callback with the same Access application as the dashboard.
+2. Add the delegated Microsoft Graph `User.Read` permission. A tenant administrator can consent for
+   all users to avoid individual prompts. Lite only requests the signed-in user's own profile.
+3. In `cloudflare.config.ts`, set `ENTRA_PHOTOS` to
+   `bindings.json({ tenantId: "<directory UUID>", clientId: "<application UUID>" })` and deploy.
+   Both identifiers are public. Keep secrets out of the dashboard.
+
+Lite tries [silent sign-in](https://learn.microsoft.com/en-us/entra/msal/javascript/browser/login-user#silent-login-with-ssosilent)
+when the dashboard loads or detects a new Access session. If the browser blocks it, select
+**Load Microsoft photo** to sign in through a popup. The dashboard shows initials if a photo is
+unavailable. A guest may have a photo only in their home directory. Lite stays in the configured
+tenant and ignores any imported profile while automatic lookup is enabled.
+
 ### Sync a Microsoft Graph profile
 
-The dashboard uses the name from the verified Access sign-in when available. To show a photo
-and provide a fallback name, sync your own Microsoft profile after applying D1 migrations.
+For manual imports, leave both `ENTRA_PHOTOS` identifiers empty. To show a photo and provide a
+fallback name, sync your own Microsoft profile after applying D1 migrations.
 Run this from `packages/lite` on a trusted workstation with the Azure CLI signed in to your
 home tenant and the project `cf` CLI authorized to write the Lite database. A guest account
 may have no photo in the directory used for sign-in.

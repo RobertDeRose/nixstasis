@@ -79,7 +79,7 @@ export async function operator(req: Request, env: Env): Promise<Operator> {
 		requiredClaims: ["exp", "sub", "email"],
 	}).catch(() => null);
 	check(result, 401, "Session invalid or expired");
-	const { email, sub: subject } = result.payload;
+	const { email, sub: subject, iat } = result.payload;
 	check(
 		typeof email === "string" &&
 			typeof subject === "string" &&
@@ -92,5 +92,11 @@ export async function operator(req: Request, env: Env): Promise<Operator> {
 	check(roles, 503, "Operator configuration unavailable");
 	const role = roles[email.toLowerCase()];
 	check(role, 403, "Operator access is disabled");
-	return { email: email.toLowerCase(), subject, ...role, fullName: assertionName(result.payload) };
+	return {
+		email: email.toLowerCase(),
+		subject,
+		...role,
+		fullName: assertionName(result.payload),
+		issuedAt: typeof iat === "number" && Number.isSafeInteger(iat) && iat > 0 ? iat : undefined,
+	};
 }

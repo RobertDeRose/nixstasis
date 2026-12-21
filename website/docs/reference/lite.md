@@ -16,6 +16,9 @@ apply to Lite. The [Full device API](openapi/index.md) runs on Phoenix.
 - `SCOPE_NAMES` is an optional JSON map from Lite scope IDs to display names. The default is `{}`.
   A configured label takes precedence over a matching directory group's display name. Labels have
   no effect on permissions, group membership or enrollment.
+- `ENTRA_PHOTOS` contains the public `tenantId` and `clientId` UUIDs for
+  [automatic photos](../operations/lite.md#refresh-photos-at-sign-in). Both default to empty strings.
+  Filling either field disables imported profiles. Both must be valid to enable Graph requests.
 - `WEB_PATHS` is a JSON object keyed by enrollment UUID. The default `{}` opens every web UI at `/`.
   A configured path starts with `/` and contains at most 1,024 characters. Segments use ASCII letters,
   digits, underscores, hyphens and dots. Segments cannot start with a dot or be empty. A single trailing
@@ -199,11 +202,14 @@ connection details. The owner and scoped administrators can close the lease.
 ### Account labels
 
 `GET /api/operator/profile` returns the verified `email` and `scope` plus nullable `fullName` and
-`scopeName`. The optional `avatarJpeg` is a base64 JPEG limited to 16 KiB of encoded text. The
-dashboard requests the current operator's profile separately from device polling. The name comes
-from the verified Access assertion, then the [synced Graph profile](../operations/lite.md#sync-a-microsoft-graph-profile),
-then the Access identity lookup. Missing names fall back to the email prefix, missing photos to
-initials and missing group labels to the scope ID.
+`scopeName`. With automatic photos, `entraPhotos` contains the configured tenant and client IDs.
+The browser fetches the current account's name and 48 × 48 JPEG directly from Graph. Only a
+matching tenant and email can supply display fields. The Worker receives no Graph token or image.
+With manual imports, the response can include `avatarJpeg`, a base64 JPEG limited to 16 KiB of text.
+
+The verified Access name takes precedence. Manual imports can supply a missing name before the
+Access identity lookup. Automatic mode fills any remaining gap from Graph. Missing names fall back
+to the email prefix, missing photos to initials and missing group labels to the scope ID.
 
 The Worker checks the email returned by [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/#user-identity)
 against the verified operator. It reads the profile name or OIDC `name` and looks for a group whose
@@ -213,7 +219,9 @@ out of the response. A failed identity lookup leaves the device list and authori
 ### Device list
 
 `GET /api/operator/devices` returns `now`, `email`, `scope`, `admin`, `ssh`, `limited` and `devices` in
-`data`. The list includes approved devices in scope and, for administrators, pending candidates. It returns
+`data`. The optional `issuedAt` is the verified Access assertion's issue time in Unix seconds.
+A change triggers a new profile lookup without fetching photos on every device poll.
+The list includes approved devices in scope and, for administrators, pending candidates. It returns
 up to 250 entries and sets `limited` when more match. Recent presses sort first, followed by reservations,
 online status, display name (falling back to label then registered name) and MAC.
 Administrators may supply `pendingMac` as a complete colon-separated MAC address. The Worker

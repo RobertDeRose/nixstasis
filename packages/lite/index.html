@@ -5,7 +5,7 @@
 		<meta name="viewport" content="width=device-width,initial-scale=1" />
 		<meta
 			http-equiv="Content-Security-Policy"
-			content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"
+			content="default-src 'self'; connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com; frame-src 'self' https://login.microsoftonline.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"
 		/>
 		<meta name="referrer" content="same-origin" />
 		<meta name="color-scheme" content="light dark" />
@@ -82,7 +82,10 @@
 			</div>
 			<div class="account flex">
 				<span id="avatar" aria-hidden="true"></span>
-				<div><strong id="scope"></strong><small id="operator"></small></div>
+				<div>
+					<strong id="scope"></strong><small id="operator"></small>
+					<button id="connect-photo" class="link" type="button" hidden>Load Microsoft photo</button>
+				</div>
 				<button id="refresh" class="link" aria-label="Refresh devices" title="Refresh devices">
 					<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
 						<path d="M21 6v5h-5M3 18v-5h5M5 8a8 8 0 0 1 14-1l2 4M3 13l2 4a8 8 0 0 0 14-1" />

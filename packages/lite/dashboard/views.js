@@ -313,6 +313,30 @@ function showList(view, mode, count) {
 }
 
 /**
+ * Keep initials underneath until the photo decodes. Clear the old photo on
+ * account changes even when the next operator has the same initials.
+ * @param {string} initials Fallback text.
+ * @param {string | undefined} jpeg Validated base64 JPEG.
+ */
+function showAvatar(initials, jpeg) {
+	const avatar = el("avatar");
+	text(avatar, initials);
+	const current = avatar.querySelector("img");
+	const src = jpeg ? "data:image/jpeg;base64," + jpeg : null;
+	if (current?.getAttribute("src") === src) return;
+	current?.remove();
+	if (!src) return;
+	const photo = new Image();
+	photo.alt = "";
+	photo.hidden = true;
+	photo.onload = () => {
+		photo.hidden = false;
+	};
+	photo.src = src;
+	avatar.append(photo);
+}
+
+/**
  * Show the current operator and scope, including any device list limit.
  * @param {Snapshot} model Current operator and scope.
  * @param {import("../src/operator.ts").Profile|null} profile Optional display labels.
@@ -321,7 +345,7 @@ function showList(view, mode, count) {
 export function showOperator(model, profile) {
 	const { user, initials, scope } = operatorLabels(model, profile);
 	text(el("operator"), user);
-	text(el("avatar"), initials);
+	showAvatar(initials, profile?.avatarJpeg);
 	text(
 		el("scope"),
 		[

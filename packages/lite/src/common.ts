@@ -46,6 +46,8 @@ export type Device = {
 
 /** Verified Access identity and permissions in its assigned scope. */
 export type Operator = {
+	/** Display only. Never used for access, ownership or audit. */
+	fullName?: string | null;
 	email: string;
 	subject: string;
 	scope: string;

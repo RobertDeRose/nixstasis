@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { check, hash, type Operator } from "./common.ts";
+import { assertionName } from "./profile.ts";
 import { emailPattern } from "./constants.ts";
 
 /** Narrows a Lite credential to its unpadded base64url representation. */
@@ -77,8 +78,8 @@ export async function operator(req: Request, env: Env): Promise<Operator> {
 		audience: env.ACCESS_AUD,
 		requiredClaims: ["exp", "sub", "email"],
 	}).catch(() => null);
-	const email = result?.payload.email;
-	const subject = result?.payload.sub;
+	check(result, 401, "Session invalid or expired");
+	const { email, sub: subject } = result.payload;
 	check(
 		typeof email === "string" &&
 			typeof subject === "string" &&
@@ -91,5 +92,5 @@ export async function operator(req: Request, env: Env): Promise<Operator> {
 	check(roles, 503, "Operator configuration unavailable");
 	const role = roles[email.toLowerCase()];
 	check(role, 403, "Operator access is disabled");
-	return { email: email.toLowerCase(), subject, ...role };
+	return { email: email.toLowerCase(), subject, ...role, fullName: assertionName(result.payload) };
 }

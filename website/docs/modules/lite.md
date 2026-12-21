@@ -16,8 +16,10 @@ The Worker decides who can connect. The agent controls which local service the t
   network digests and reported and pinned SSH keys. `leases` tracks reservations and cleanup progress.
   `presses` records button events and `audit` records changes. Migration `0003` removes the old
   light reservations and identification flag without changing enrolled identities.
-- `src/profile.ts` resolves display labels from Access for an authenticated operator. The dashboard
-  loads them once per account and scope. All decisions still use the verified identity and scope ID.
+- `src/profile.ts` resolves the authenticated operator's display name, photo and scope label.
+  `scripts/sync-profile.mjs` uses the local Azure sign-in to [sync a Graph profile](../operations/lite.md#sync-a-microsoft-graph-profile)
+  into `operator_profiles` in D1. The Worker selects the row by verified email. The dashboard loads
+  the profile once per account and scope. Profile fields never grant access.
 - `src/icons.ts` stores a default PNG and optional dark override in one `device_icons` row. It replaces
   the pair in the authenticated heartbeat transaction and checks the approved scope when serving either
   image. The device list includes only digests. The dashboard requests the current theme's image as

@@ -1,11 +1,25 @@
 import type { Operator } from "./common.ts";
-import { type Profile, validLabel } from "./operator.ts";
+import { type Profile, validAvatar, validLabel } from "./operator.ts";
 
 /** Keep identity text on one line, including in narrow account menus. */
 function label(value: unknown) {
 	if (typeof value !== "string") return null;
 	const text = value.trim();
 	return validLabel(text, 128) ? text : null;
+}
+
+/** Ignore addresses returned in place of display names. */
+function displayName(value: unknown) {
+	const text = label(value);
+	return text && !text.includes("@") ? text : null;
+}
+
+/** Read only display labels from a verified Access JWT. */
+export function assertionName(payload: Record<string, unknown>) {
+	const custom = payload.custom as { name?: unknown; oidc_fields?: { name?: unknown } } | undefined;
+	return (
+		displayName(custom?.name) ?? displayName(custom?.oidc_fields?.name) ?? displayName(payload.name)
+	);
 }
 
 /**
@@ -38,9 +52,23 @@ export async function operatorProfile(req: Request, env: Env, user: Operator): P
 	const profile: Profile = {
 		email,
 		scope,
-		fullName: null,
+		fullName: user.fullName ?? null,
 		scopeName: label(env.SCOPE_NAMES?.[scope]),
 	};
+	// The caller cannot select another email. A missing sync or unavailable
+	// database must never suppress a verified name or affect authorization.
+	try {
+		const saved = await env.DB.prepare(
+			"SELECT display_name, avatar_jpeg FROM operator_profiles WHERE email = ?",
+		)
+			.bind(email)
+			.first<{ display_name: string; avatar_jpeg: string | null }>();
+		profile.fullName ??= displayName(saved?.display_name);
+		if (validAvatar(saved?.avatar_jpeg)) profile.avatarJpeg = saved.avatar_jpeg;
+	} catch {
+		// An operator can use Lite even before the optional photo is available.
+	}
+	if (profile.fullName && profile.scopeName) return profile;
 	const token = req.headers.get("Cf-Access-Jwt-Assertion");
 	if (!token) return profile;
 	try {
@@ -61,13 +89,7 @@ export async function operatorProfile(req: Request, env: Env, user: Operator): P
 			groups?: unknown;
 		}>();
 		if (typeof info?.email !== "string" || info.email.toLowerCase() !== email) return profile;
-		for (const field of [info.name, info.oidc_fields?.name]) {
-			const name = label(field);
-			if (name && !name.includes("@")) {
-				profile.fullName = name;
-				break;
-			}
-		}
+		profile.fullName ??= displayName(info.oidc_fields?.name) ?? displayName(info.name);
 		profile.scopeName ??= groupName(info.groups, scope);
 	} catch {
 		// Profile availability must never block access to an authorized device list.

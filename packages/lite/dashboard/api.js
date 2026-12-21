@@ -3,6 +3,7 @@
 import { uuid } from "../src/constants.ts";
 import {
 	activityLimit,
+	validAvatar,
 	validDisplayName,
 	validCatalog,
 	validPercent,
@@ -190,7 +191,8 @@ function validProfile(data) {
 		typeof data?.email === "string" &&
 		typeof data.scope === "string" &&
 		nullableText(data.fullName) &&
-		nullableText(data.scopeName)
+		nullableText(data.scopeName) &&
+		(data.avatarJpeg === undefined || validAvatar(data.avatarJpeg))
 	);
 }
 

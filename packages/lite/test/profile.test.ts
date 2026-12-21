@@ -73,3 +73,82 @@ it("keeps the verified account on missing, malformed, mismatched or unavailable 
 		});
 	}
 });
+
+it("uses only verified display claims and skips a redundant Access lookup", async () => {
+	config.SCOPE_NAMES = { lab: "Engineering" };
+	const get = vi.fn();
+	vi.stubGlobal("fetch", get);
+	for (const claims of [
+		{ custom: { name: "  Ada Lovelace  ", admin: false, scope: "other" } },
+		{ custom: { oidc_fields: { name: "Ada Lovelace" } } },
+		{ name: "Ada Lovelace" },
+	]) {
+		const assertion = await signed(admin, undefined, undefined, claims);
+		const response = await call(path, undefined, undefined, {
+			"Cf-Access-Jwt-Assertion": assertion,
+		});
+		expect(await response.json()).toEqual({
+			data: { email: admin, scope: "lab", fullName: "Ada Lovelace", scopeName: "Engineering" },
+		});
+	}
+	const wrongAudience = await signed(admin, "invalid", undefined, {
+		custom: { name: "Ada Lovelace" },
+	});
+	expect(
+		(await call(path, undefined, undefined, { "Cf-Access-Jwt-Assertion": wrongAudience })).status,
+	).toBe(401);
+	expect(get).not.toHaveBeenCalled();
+});
+
+it("keeps the signed name when looking up a directory group", async () => {
+	vi.stubGlobal("fetch", async () =>
+		Response.json({
+			email: admin,
+			name: "Other",
+			groups: [{ id: "lab", displayName: "Lab team" }],
+		}),
+	);
+	const assertion = await signed(admin, undefined, undefined, { custom: { name: "Ada Lovelace" } });
+	expect(
+		await (await call(path, undefined, undefined, { "Cf-Access-Jwt-Assertion": assertion })).json(),
+	).toMatchObject({ data: { fullName: "Ada Lovelace", scopeName: "Lab team" } });
+});
+
+it("isolates the synced profile and rejects unsafe names and images", async () => {
+	vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+	const jpeg = "/9j/AAAA";
+	await config.DB.prepare("INSERT INTO operator_profiles VALUES (?, ?, ?)")
+		.bind(admin, "Synced Name", jpeg)
+		.run();
+	const own = await call(path, undefined, admin);
+	expect(own.headers.get("cache-control")).toContain("no-store");
+	expect(await own.json()).toEqual({
+		data: {
+			email: admin,
+			scope: "lab",
+			fullName: "Synced Name",
+			avatarJpeg: jpeg,
+			scopeName: null,
+		},
+	});
+	expect(await (await call(path + "?email=" + admin, undefined, other)).json()).toEqual({
+		data: { email: other, scope: "store", fullName: null, scopeName: null },
+	});
+	const signedName = await signed(admin, undefined, undefined, { custom: { name: "New Name" } });
+	expect(
+		await (
+			await call(path, undefined, undefined, { "Cf-Access-Jwt-Assertion": signedName })
+		).json(),
+	).toMatchObject({ data: { fullName: "New Name", avatarJpeg: jpeg } });
+	await config.DB.prepare("UPDATE operator_profiles SET display_name=?, avatar_jpeg=?")
+		.bind(admin, "https://example.com/photo")
+		.run();
+	for (const name of [admin, "\u202eExample", "X".repeat(129), ["untrusted"]]) {
+		const assertion = await signed(admin, undefined, undefined, { custom: { name } });
+		expect(
+			await (
+				await call(path, undefined, undefined, { "Cf-Access-Jwt-Assertion": assertion })
+			).json(),
+		).toEqual({ data: { email: admin, scope: "lab", scopeName: null, fullName: null } });
+	}
+});

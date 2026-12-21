@@ -187,12 +187,24 @@ export type Device = {
 	ssh: HostKey | null;
 	session: Session | null;
 };
+/** Limit an inline JPEG to 16 KiB, including base64 overhead. */
+export function validAvatar(value: unknown): value is string {
+	return (
+		typeof value === "string" &&
+		value.length <= 16384 &&
+		value.length % 4 === 0 &&
+		/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value)
+	);
+}
+
 /** Display-only directory fields bound to the current account and scope. */
 export type Profile = {
 	email: string;
 	scope: string;
 	fullName: string | null;
 	scopeName: string | null;
+	/** Optional base64 JPEG, served only to the account owner. */
+	avatarJpeg?: string;
 };
 
 /** A bounded device list for one verified operator. */

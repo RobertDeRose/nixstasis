@@ -199,8 +199,11 @@ connection details. The owner and scoped administrators can close the lease.
 ### Account labels
 
 `GET /api/operator/profile` returns the verified `email` and `scope` plus nullable `fullName` and
-`scopeName`. The dashboard requests these labels separately from device polling. It uses the part
-of the email before `@` when there is no full name, and the scope ID when there is no group label.
+`scopeName`. The optional `avatarJpeg` is a base64 JPEG limited to 16 KiB of encoded text. The
+dashboard requests the current operator's profile separately from device polling. The name comes
+from the verified Access assertion, then the [synced Graph profile](../operations/lite.md#sync-a-microsoft-graph-profile),
+then the Access identity lookup. Missing names fall back to the email prefix, missing photos to
+initials and missing group labels to the scope ID.
 
 The Worker checks the email returned by [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/#user-identity)
 against the verified operator. It reads the profile name or OIDC `name` and looks for a group whose

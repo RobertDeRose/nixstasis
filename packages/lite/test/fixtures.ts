@@ -44,8 +44,13 @@ const runtime = "Bearer " + replacement;
 const present = { capabilities: ["cloudflare-web-v1"], connection_status: { active: false } };
 
 let config: Env;
-async function signed(email: string, aud = audience, subject = "sub-" + email) {
-	return new SignJWT({ email })
+async function signed(
+	email: string,
+	aud = audience,
+	subject = "sub-" + email,
+	claims: Record<string, unknown> = {},
+) {
+	return new SignJWT({ ...claims, email })
 		.setSubject(subject)
 		.setIssuer("https://testing.cloudflareaccess.com")
 		.setExpirationTime("1h")

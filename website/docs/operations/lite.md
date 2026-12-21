@@ -60,6 +60,34 @@ To give a scope a readable name, set `SCOPE_NAMES` in the Worker's `env` configu
 for everyone in `lab`. Leave the entry out to use the [matching directory group](../reference/lite.md#account-labels)
 when available. Keep the original scope ID in `OPERATORS`.
 
+### Sync a Microsoft Graph profile
+
+The dashboard uses the name from the verified Access sign-in when available. To show a photo
+and provide a fallback name, sync your own Microsoft profile after applying D1 migrations.
+Run this from `packages/lite` on a trusted workstation with the Azure CLI signed in to your
+home tenant and the project `cf` CLI authorized to write the Lite database. A guest account
+may have no photo in the directory used for sign-in.
+
+Set `D1_ID` to the Lite database UUID, `LITE_EMAIL` to your verified operator address and
+`HOME_TENANT_ID` to the Microsoft tenant UUID containing your photo.
+
+```sh
+node scripts/sync-profile.mjs "$D1_ID" "$LITE_EMAIL" "$HOME_TENANT_ID"
+```
+
+The command checks the signed-in account's Graph mail against the operator address, ignoring
+case. It copies the display name and [48 × 48 photo](https://learn.microsoft.com/en-us/graph/api/profilephoto-get)
+to D1. The Microsoft token stays on the workstation. The Access app needs no Graph permissions.
+Repeat the command to refresh the copy and reload the dashboard. A missing photo restores initials.
+A failed request or mismatched account leaves stored data unchanged.
+
+The copy persists until replaced or deleted. Remove it when offboarding an operator or before
+reassigning their address. The removal command requires D1 write access only.
+
+```sh
+node scripts/sync-profile.mjs "$D1_ID" "$LITE_EMAIL" --remove
+```
+
 ### Initialize D1
 
 Production `DB` selects `nixstasis-lite` by name. Start with a fresh database.

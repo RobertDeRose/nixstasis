@@ -46,12 +46,16 @@ finishing all use that same lease, even after a server restart. Resuming never o
 original deadline. When a delivery finishes or is withdrawn, its credential stops working, even if another operator
 still has access to the device.
 
+The server records a terminal job result, completion time and withdrawal in one update. If cleanup stops
+after that update, repeating the withdrawal or restarting either worker closes the lease and restores the
+device's remaining access. Cleanup preserves the original withdrawal time and does not repeat the audit event.
+
 On startup the lease manager revokes expired leases. Both the manager and the provisioning worker check for
-missing withdrawal timestamps on revoked leases. Each worker reports that it has started before running this
-check and finishes recovery before handling requests. An active delivery that lost its lease becomes
-`indeterminate`. Recovery preserves terminal outcomes and earlier withdrawal timestamps. It never uploads the
-artifact or polls the device. If a pending upload or poll returns after recovery has recorded withdrawal, the
-caller gets the recorded outcome. The late response cannot change it or emit another expiry event.
+missing withdrawal timestamps on revoked leases. Each worker reports that it has started before running
+recovery and finishes it before handling requests. An active delivery that lost its lease becomes
+`indeterminate`. Recovery preserves terminal outcomes. It never uploads the artifact or polls the device.
+If a pending upload or poll returns after recovery has recorded withdrawal, the caller gets the recorded
+outcome. The late response cannot change it or emit another expiry event.
 
 Provisioning leases outrank browser leases, so an operator opening the device page cannot interrupt an upload. The full
 precedence rules are in [Server Devices](server-devices.md).

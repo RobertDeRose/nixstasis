@@ -507,7 +507,11 @@ defmodule Nixstasis.ProvisioningTest do
     assert reconciliation.id == delivery.id
     assert reconciliation.state == :indeterminate
 
+    :ok = Phoenix.PubSub.subscribe(Nixstasis.PubSub, "provisioning_audit")
     assert :ok = Provisioning.withdraw_delivery(operator_session(device), delivery.id)
+    assert_receive {:provisioning_audit, %{action: :bootstrap_lease_withdrawn}}
+    assert :ok = Provisioning.withdraw_delivery(operator_session(device), delivery.id)
+    refute_received {:provisioning_audit, _}
     refute Devices.get_device!(device.id).remote_access_requested
   end
 
@@ -546,6 +550,38 @@ defmodule Nixstasis.ProvisioningTest do
     assert Devices.get_device!(second.id).remote_access_requested
     send(worker, :finish_poll)
     assert {:ok, _} = Task.await(task)
+  end
+
+  test "retrying an interrupted withdrawal restores the other operator's lease" do
+    device = device_fixture(%{})
+    {:ok, original, other} = Devices.open_remote_access_lease(device, profile: "default", audit_owner: "other")
+    {delivery, lease} = interrupted_withdrawal(device)
+    session = operator_session(device)
+    :ok = Phoenix.PubSub.subscribe(Nixstasis.PubSub, "provisioning_audit")
+
+    assert :ok = Provisioning.withdraw_delivery(session, delivery.id)
+    assert Devices.RemoteAccess.get(lease.id).revoked_at
+    assert Devices.remote_access_lease_active?(other)
+    restored = Devices.get_device!(device.id)
+    assert restored.remote_access_profile == original.remote_access_profile
+    assert restored.remote_access_owner == "other"
+    assert {:ok, recorded} = Provisioning.get_delivery(session, delivery.id)
+    assert recorded.lease_withdrawn_at == delivery.lease_withdrawn_at
+    refute_received {:provisioning_audit, _}
+  end
+
+  test "provisioning restart finishes an interrupted withdrawal without waiting for the lease timer" do
+    device = device_fixture(%{})
+    {delivery, lease} = interrupted_withdrawal(device)
+    :ok = Phoenix.PubSub.subscribe(Nixstasis.PubSub, "provisioning_audit")
+
+    restart_worker(Provisioning)
+
+    assert Devices.RemoteAccess.get(lease.id).revoked_at
+    refute Devices.get_device!(device.id).remote_access_requested
+    assert {:ok, recorded} = Provisioning.get_delivery(operator_session(device), delivery.id)
+    assert recorded.lease_withdrawn_at == delivery.lease_withdrawn_at
+    refute_received {:provisioning_audit, _}
   end
 
   test "withdrawal after restart closes the original delivery lease" do
@@ -629,6 +665,43 @@ defmodule Nixstasis.ProvisioningTest do
     assert Devices.remote_access_lease_active?(operator_id)
     assert Repo.aggregate(Nixstasis.Devices.RemoteAccessLease, :count) == 2
     assert Devices.get_device!(device.id).remote_access_expires_at == original.remote_access_expires_at
+  end
+
+  test "a failed poll never exposes an incomplete terminal delivery to recovery" do
+    device = device_fixture(%{})
+    session = operator_session(device)
+    {delivery, lease} = running_delivery(device)
+    id = delivery.id
+    :ok = Phoenix.PubSub.subscribe(Nixstasis.PubSub, "provisioning_audit")
+
+    # Reject the intermediate state that would let recovery mistake a failed poll for an expired lease.
+    Repo.query!("""
+    ALTER TABLE provisioning_deliveries ADD CONSTRAINT complete_job_failure
+    CHECK (state <> 'failed' OR (completed_at IS NOT NULL AND lease_withdrawn_at IS NOT NULL)) NOT VALID
+    """)
+
+    job = %{"id" => delivery.job_id, "state" => "failed", "error" => "apply failed", "rollback_status" => "complete"}
+
+    assert {:ok, failed} =
+             Provisioning.deliver(session, device.id, "bundle",
+               attempt_id: delivery.attempt_id,
+               get_job_fun: fn _, _ -> {:ok, job} end
+             )
+
+    assert failed.state == :failed
+    assert failed.job_payload == job
+    assert failed.rollback_status == "complete"
+    assert failed.error == "apply failed"
+    assert failed.completed_at
+    assert failed.lease_withdrawn_at
+    assert Devices.RemoteAccess.get(lease.id).revoked_at
+    assert_receive {:provisioning_audit, %{action: :bootstrap_failed, delivery_id: ^id}}
+
+    restart_worker(Devices.RemoteAccessLeases)
+    assert {:ok, replay} = Provisioning.deliver(session, device.id, "bundle", attempt_id: delivery.attempt_id)
+    assert replay.completed_at == failed.completed_at
+    assert replay.lease_withdrawn_at == failed.lease_withdrawn_at
+    refute_received {:provisioning_audit, %{delivery_id: ^id}}
   end
 
   test "recovery records an expiry during manager downtime before any resume or withdrawal" do
@@ -813,6 +886,21 @@ defmodule Nixstasis.ProvisioningTest do
   defp expire_lease(device) do
     lease = Repo.get_by!(Devices.RemoteAccessLease, device_id: device.id, owner_kind: "provisioning")
     :ok = Devices.expire_remote_access_lease(lease.id)
+  end
+
+  defp interrupted_withdrawal(device) do
+    {delivery, lease} = running_delivery(device)
+
+    # The caller stopped after recording withdrawal but before closing its lease.
+    {:ok, withdrawn} =
+      Nixstasis.Domain.update_provisioning_delivery(delivery, %{
+        state: :indeterminate,
+        lease_withdrawn_at: DateTime.add(DateTime.utc_now(), -1, :second)
+      })
+
+    refute Devices.remote_access_lease_active?(lease.id)
+    assert Devices.get_device!(device.id).remote_access_requested
+    {withdrawn, lease}
   end
 
   defp running_delivery(device) do

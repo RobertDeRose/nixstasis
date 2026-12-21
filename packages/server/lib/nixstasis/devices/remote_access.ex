@@ -162,6 +162,15 @@ defmodule Nixstasis.Devices.RemoteAccess do
     )
   end
 
+  @doc "Returns open lease IDs whose provisioning deliveries already recorded withdrawal."
+  def pending_revocation_ids do
+    Repo.all(
+      from [l, d] in leases_with_delivery(),
+        where: is_nil(l.revoked_at) and not is_nil(d.lease_withdrawn_at),
+        select: l.id
+    )
+  end
+
   defp leases_with_delivery do
     from l in Lease,
       left_join: delivery in Delivery,

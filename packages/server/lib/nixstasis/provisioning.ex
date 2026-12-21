@@ -78,15 +78,10 @@ defmodule Nixstasis.Provisioning do
     with {:ok, delivery} <- get_delivery(session, delivery_id) do
       # A retained lease belongs to the delivery. An unrelated upload must
       # never hold up its withdrawal in the serialized delivery process.
-      cond do
-        delivery.lease_withdrawn_at ->
-          :ok
-
-        delivery.state in @active_states ->
-          {:error, {:existing_delivery, delivery}}
-
-        true ->
-          with {:ok, _} <- withdraw_lease(delivery, delivery.actor_id, :bootstrap_lease_withdrawn, %{}), do: :ok
+      if delivery.state in @active_states and is_nil(delivery.lease_withdrawn_at) do
+        {:error, {:existing_delivery, delivery}}
+      else
+        with {:ok, _} <- withdraw_lease(delivery, delivery.actor_id, :bootstrap_lease_withdrawn, %{}), do: :ok
       end
     end
   end
@@ -144,6 +139,9 @@ defmodule Nixstasis.Provisioning do
   @impl true
   def handle_continue(:reconcile_lease_expiries, state) do
     reconcile_lease_expiries()
+
+    # Closing a lease calls the manager, which also runs reconcile_lease_expiries/0 during startup.
+    Enum.each(RemoteAccess.pending_revocation_ids(), &Devices.close_remote_access_lease/1)
     {:noreply, state}
   end
 
@@ -485,17 +483,18 @@ defmodule Nixstasis.Provisioning do
   end
 
   defp apply_job_response(job, delivery, actor_id, opts, deadline) do
-    # Validate a successful result before committing the terminal state.
-    attrs = job_attributes(job)
-    attrs = if job.state == "succeeded", do: Map.put(attrs, :state, delivery.state), else: attrs
+    # A terminal state invalidates the lease. Commit it with the job details and withdrawal.
+    case job_attributes(job) do
+      %{state: :failed} = attrs ->
+        finish_failed(delivery, actor_id, job_error(job), attrs)
 
-    with {:updated, updated} <- update_open_delivery(delivery.id, attrs) do
-      case job.state do
-        "succeeded" -> finish_succeeded(updated, actor_id)
-        "failed" -> finish_failed(updated, actor_id, job_error(job))
-        state when state in ["submitted", "running"] -> poll_again(updated, actor_id, opts, deadline, nil)
-        _ -> finish_indeterminate(updated, actor_id, "provisioning service returned an unknown job state")
-      end
+      %{state: :succeeded} = attrs ->
+        finish_succeeded(delivery, actor_id, attrs)
+
+      %{state: state} = attrs when state in [:submitted, :running] ->
+        with {:updated, updated} <- update_open_delivery(delivery.id, attrs) do
+          poll_again(updated, actor_id, opts, deadline, nil)
+        end
     end
   end
 
@@ -577,47 +576,35 @@ defmodule Nixstasis.Provisioning do
     end
   end
 
-  defp finish_succeeded(delivery, actor_id) do
-    case initial_bootstrap_reapply(delivery.result) do
-      :missing ->
-        finish_succeeded_with_valid_result(delivery, actor_id)
+  defp finish_succeeded(delivery, actor_id, attrs) do
+    case initial_bootstrap_reapply(attrs.result) do
+      {:present, value} when value != false ->
+        message = "provisioning service returned invalid result.reapply value: #{inspect(value)}"
+        finish_indeterminate(delivery, actor_id, message, attrs)
 
-      {:present, false} ->
-        finish_succeeded_with_valid_result(delivery, actor_id)
-
-      {:present, value} ->
-        finish_indeterminate(
-          delivery,
-          actor_id,
-          "provisioning service returned invalid result.reapply value: #{inspect(value)}"
-        )
+      _ ->
+        withdraw_lease(delivery, actor_id, :bootstrap_succeeded, Map.put(attrs, :completed_at, DateTime.utc_now()))
     end
   end
 
-  defp finish_succeeded_with_valid_result(delivery, actor_id) do
-    withdraw_lease(delivery, actor_id, :bootstrap_succeeded, %{state: :succeeded, completed_at: DateTime.utc_now()})
-  end
-
-  defp finish_failed(delivery, actor_id, message) do
-    withdraw_lease(delivery, actor_id, :bootstrap_failed, %{
-      state: :failed,
-      error: truncate(message),
-      completed_at: DateTime.utc_now()
-    })
+  defp finish_failed(delivery, actor_id, message, attrs \\ %{}) do
+    attrs = Map.merge(attrs, %{state: :failed, error: truncate(message), completed_at: DateTime.utc_now()})
+    withdraw_lease(delivery, actor_id, :bootstrap_failed, attrs)
   end
 
   defp withdraw_lease(delivery, actor_id, event, attrs) do
     attrs = Map.put(attrs, :lease_withdrawn_at, DateTime.utc_now())
 
-    with {:updated, updated} <- update_open_delivery(delivery.id, attrs) do
-      revoke_lease(delivery.id)
-      Audit.emit(event, actor_id, delivery_attributes(updated))
-      {:ok, updated}
+    # A previous caller may have stopped after recording withdrawal but before revoking the lease.
+    with {status, saved} when status in [:updated, :ok] <- update_open_delivery(delivery.id, attrs) do
+      revoke_lease(saved.id)
+      if status == :updated, do: Audit.emit(event, actor_id, delivery_attributes(saved))
+      {:ok, saved}
     end
   end
 
-  defp finish_indeterminate(delivery, actor_id, message) do
-    attrs = %{state: :indeterminate, error: truncate(message)}
+  defp finish_indeterminate(delivery, actor_id, message, attrs \\ %{}) do
+    attrs = Map.merge(attrs, %{state: :indeterminate, error: truncate(message)})
 
     with {:updated, updated} <- update_open_delivery(delivery.id, attrs) do
       Audit.emit(:bootstrap_indeterminate, actor_id, delivery_attributes(updated))

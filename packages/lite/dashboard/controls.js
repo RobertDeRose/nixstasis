@@ -108,7 +108,8 @@ export function bindControls(getView, mark, change, render) {
 	});
 	filters.onsubmit = (event) => event.preventDefault();
 	filters.oninput = render;
-	filters.onreset = () => queueMicrotask(render);
+	// Read the defaults after the browser finishes resetting the form.
+	filters.onreset = () => requestAnimationFrame(render);
 	window.addEventListener("hashchange", () => {
 		closeDialog();
 		// Review hides the filters. Start with every device when adding from there.

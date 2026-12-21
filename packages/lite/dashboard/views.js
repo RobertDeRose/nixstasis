@@ -257,7 +257,7 @@ function showList(view, mode, count) {
 	text(clear, view.cleared ? "Undo" : "Clear list");
 	text(child(finder, "h1"), selecting ? "Edit list" : review ? "Review" : "Devices");
 	el("help").hidden = review || selecting;
-	el("filters", HTMLFormElement).hidden = review;
+	el("device-tools").hidden = review;
 
 	const query = el("search", HTMLInputElement).value;
 	const filter = el("filter", HTMLSelectElement).value;

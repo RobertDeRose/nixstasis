@@ -101,6 +101,8 @@ The guiding rule is that the server never risks creating the same provisioning j
   verifies the outcome there, even when the upload response already reports a terminal state.
 - **An unclear upload becomes `indeterminate`.** That covers a network error, a 5xx, or an oversized `202` or 5xx
   response. A definite 4xx that is too large fails without the server reading the body.
+- **Readiness probes and job polls run in separate supervised tasks.** If a task exits unexpectedly, the worker
+  treats it as a transport failure and retries within the remaining time budget.
 - **Polling never re-uploads.** Each wait and job request is capped at the remaining poll budget.
   The request deadline covers the connection and the entire response, even if data keeps arriving.
   The original route lease and the polling deadline must both be valid before and after each request.

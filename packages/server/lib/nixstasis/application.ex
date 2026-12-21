@@ -19,6 +19,7 @@ defmodule Nixstasis.Application do
           {Phoenix.PubSub, name: Nixstasis.PubSub},
           # Session PIDs survive a lease manager restart, but never an application restart.
           {Nixstasis.Devices.RemoteAccessLeases, owners: :ets.new(:session_owners, [:public])},
+          {Task.Supervisor, name: Nixstasis.Provisioning.RequestSupervisor},
           Nixstasis.Provisioning,
           {Nixstasis.Devices.SshKeyManager, :terminal_sessions},
           NixstasisWeb.RateLimiterStore,

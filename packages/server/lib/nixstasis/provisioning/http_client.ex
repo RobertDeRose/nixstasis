@@ -49,11 +49,14 @@ defmodule Nixstasis.Provisioning.HTTPClient do
   # A receive timeout restarts with every chunk. Cancel the whole request at the deadline.
   defp within_timeout(opts, request) do
     timeout = Keyword.get(opts, :request_timeout_ms, @default_timeout)
-    task = Task.async(fn -> request.(timeout) end)
+    task = Task.Supervisor.async_nolink(Nixstasis.Provisioning.RequestSupervisor, fn -> request.(timeout) end)
 
     case Task.yield(task, timeout) do
       {:ok, result} ->
         result
+
+      {:exit, reason} ->
+        {:error, {:transport, reason}}
 
       nil ->
         Task.shutdown(task, :brutal_kill)

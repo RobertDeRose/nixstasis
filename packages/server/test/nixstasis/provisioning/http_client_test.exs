@@ -25,6 +25,12 @@ defmodule Nixstasis.Provisioning.HTTPClientTest do
              )
   end
 
+  @tag capture_log: true
+  test "a job request that exits returns its reason without taking down the caller" do
+    assert {:error, {:transport, :connection_lost}} =
+             HTTPClient.get_job("http://atom.test/api/jobs/job-1", plug: fn _ -> exit(:connection_lost) end)
+  end
+
   test "get_job aborts an oversized polling response before JSON decoding" do
     body = Jason.encode!(%{"id" => "job-1", "state" => "running", "padding" => String.duplicate("x", 256)})
 

@@ -5,6 +5,7 @@ import {
 	activityLimit,
 	validDisplayName,
 	validCatalog,
+	validPercent,
 	RUN_STATES,
 	SESSION_KINDS,
 	SESSION_STATES,
@@ -248,6 +249,8 @@ function validRun(run) {
 		typeof run.label === "string" &&
 		(run.id === undefined || (typeof run.id === "string" && uuid.test(run.id))) &&
 		(run.message === undefined || (typeof run.message === "string" && run.message.length <= 96)) &&
+		(run.percent === undefined ||
+			(run.state === "running" && run.tracked === true && validPercent(run.percent))) &&
 		(run.exitCode === undefined || Number.isInteger(run.exitCode)) &&
 		(run.tracked === undefined || typeof run.tracked === "boolean") &&
 		(run.busy === undefined || typeof run.busy === "boolean")

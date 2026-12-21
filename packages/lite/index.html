@@ -296,6 +296,7 @@
 							<button type="submit" class="primary" id="run-selected">Run action</button>
 						</form>
 						<p id="action-status" role="status"></p>
+						<progress id="action-progress" class="action-progress" max="100" hidden></progress>
 						<details id="action-history">
 							<summary>Action history</summary>
 							<p id="history-status" role="status"></p>
@@ -403,6 +404,7 @@
 						<h2><a class="name"></a></h2>
 						<p class="host"></p>
 						<div class="state"></div>
+						<progress class="action-progress" max="100" hidden></progress>
 					</div>
 				</div>
 				<div class="matches"><span class="status"></span><small></small></div>

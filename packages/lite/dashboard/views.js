@@ -5,7 +5,7 @@ import { checkAccessMenu } from "./access-menu.js";
 import { updateActivity } from "./activity.js";
 import { updateBulk } from "./bulk.js";
 import { browserUrl, launchChoice } from "./launch.js";
-import { actionStatus, menuItems } from "./actions.js";
+import { actionStatus, menuItems, updateProgress } from "./actions.js";
 import { child, el, message, text } from "./dom.js";
 import {
 	operatorLabels,
@@ -118,7 +118,11 @@ function updateUnit(root, d, view, page) {
 	if (root !== detail) {
 		const state = child(root, ".state");
 		state.dataset.outcome = d.run?.state ?? "";
-		text(state, actionStatus(d));
+		text(state, actionStatus(d, true));
+		updateProgress(
+			child(root, ".action-progress", HTMLProgressElement),
+			view.fresh ? d : undefined,
+		);
 	}
 	const quick = child(root, ".quick", HTMLButtonElement);
 	const choice = quickAction(d);

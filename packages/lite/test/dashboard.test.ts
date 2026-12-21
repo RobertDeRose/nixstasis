@@ -582,6 +582,7 @@ describe("device panel handlers", () => {
 	beforeAll(async () => {
 		for (const type of [
 			"HTMLElement",
+			"HTMLProgressElement",
 			"HTMLTextAreaElement",
 			"HTMLAnchorElement",
 			"HTMLButtonElement",
@@ -655,6 +656,35 @@ describe("device panel handlers", () => {
 		expect(control("#bulk-summary").textContent).toContain("Queued on 1 of 1");
 		updateBulk({ ...view, visitKey: "other" }, [a, b]);
 		expect(control("#bulk-result").hidden).toBe(true);
+	});
+	it("keeps zero distinct from indeterminate progress and clears a finished job", async () => {
+		const { updateProgress, actionStatus } = await import("../dashboard/actions.js");
+		const meter = new Control();
+		const bar = meter as unknown as Parameters<typeof updateProgress>[0];
+		const run = { label: "Upgrade", state: "running" as const, tracked: true };
+		const d = { ...device, run };
+		for (const percent of [0, 73, 100]) {
+			const current = { ...d, run: { ...run, percent } };
+			expect(validSnapshot({ ...operator, devices: [current] })).toBe(true);
+			expect(actionStatus(current, true)).toBe("Upgrade · " + percent + "%");
+			expect(actionStatus(current)).toBe("Upgrade · Running · " + percent + "%");
+			updateProgress(bar, current);
+			expect(bar.hidden).toBe(false);
+			expect(bar.value).toBe(percent);
+		}
+		for (const percent of [-1, 101, null, 1.5, "42"])
+			expect(validSnapshot({ ...operator, devices: [{ ...d, run: { ...run, percent } }] })).toBe(
+				false,
+			);
+		updateProgress(bar, d);
+		expect(bar.hidden).toBe(false);
+		expect(meter.removeAttribute).toHaveBeenCalledWith("value");
+		for (const state of ["failed", "unconfirmed", "expired", "cancelled", "succeeded"] as const) {
+			updateProgress(bar, { ...d, run: { ...run, state } });
+			expect(bar.hidden).toBe(true);
+		}
+		updateProgress(bar, undefined);
+		expect(bar.hidden).toBe(true);
 	});
 	it("targets the listed device and rechecks the visit, catalog and availability on submit", async () => {
 		const { bindActions, openActions, updateActions, actionStatus } =

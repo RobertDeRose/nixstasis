@@ -13,6 +13,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/actionjob"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
 
@@ -257,6 +258,31 @@ func TestLiteActionWireContract(t *testing.T) {
 		resp, err := client.LiteHeartbeat(t.Context(), "device", LiteReport{Actions: &ActionCatalog{Revision: "test", Items: []ActionChoice{{ID: "run", Label: "Flash LEDs", Type: "quick"}}}, Result: &ActionResult{ID: "prior"}})
 		if err != nil || (resp.Action != nil) != (extra == "") {
 			t.Fatalf("action with extra %q: %+v %v", extra, resp.Action, err)
+		}
+	}
+}
+
+func TestLiteHeartbeatProgress(t *testing.T) {
+	for _, percent := range []*int{nil, new(0), new(42)} {
+		client := liteTestClient(func(req *http.Request) string {
+			var body struct {
+				Progress map[string]any `json:"action_progress"`
+			}
+			if err := json.UnmarshalRead(req.Body, &body); err != nil {
+				t.Fatal(err)
+			}
+			value, sent := body.Progress["percent"]
+			if body.Progress["state"] != "running" || sent != (percent != nil) || (sent && value != float64(*percent)) {
+				t.Fatalf("unexpected progress: %v", body.Progress)
+			}
+			return `{"data":{"commands":[]}}`
+		})
+		_, err := client.LiteHeartbeat(t.Context(), "device", LiteReport{
+			Actions:  &ActionCatalog{Revision: "test", Items: []ActionChoice{{ID: "run", Label: "Upgrade", Type: "menu", Timeout: 3600}}},
+			Progress: &actionjob.Report{ID: "job", State: "running", Percent: percent},
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

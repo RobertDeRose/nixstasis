@@ -25,6 +25,7 @@ type Report struct {
 	ID       string `json:"id"`
 	State    string `json:"state"`
 	Message  string `json:"message,omitempty"`
+	Percent  *int   `json:"percent,omitempty"` // Whole percent while running. Zero is measurable.
 	ExitCode *int   `json:"exit_code,omitempty"`
 }
 
@@ -115,12 +116,18 @@ func (c Config) Begin(id string, now time.Time) (*Job, error) {
 	return j, nil
 }
 
+// validFields bounds the optional public fields before the poller forwards them.
+func (r Report) validFields() bool {
+	return publicMessage.MatchString(r.Message) &&
+		(r.Percent == nil || (r.State == "running" && *r.Percent >= 0 && *r.Percent <= 100)) &&
+		(r.ExitCode == nil || (*r.ExitCode >= 0 && *r.ExitCode <= 255))
+}
+
 // Observe never treats a missing, stale or malformed status as success.
 // Check for a terminal result first in case connectivity returned after expiry.
 func (j *Job) Observe(now time.Time) Report {
 	var r Report
-	if read(j.status, &r) == nil && r.ID == j.ID && publicMessage.MatchString(r.Message) &&
-		(r.ExitCode == nil || (*r.ExitCode >= 0 && *r.ExitCode <= 255)) {
+	if read(j.status, &r) == nil && r.ID == j.ID && r.validFields() {
 		switch r.State {
 		case "succeeded":
 			if r.ExitCode == nil || *r.ExitCode == 0 {

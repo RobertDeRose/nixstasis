@@ -1,6 +1,7 @@
 package actionjob
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,5 +63,41 @@ func TestJobRecovery(t *testing.T) {
 	}
 	if j, err := cfg.Resume(); err != nil || j != nil {
 		t.Fatal("still pending", err)
+	}
+}
+
+func TestObservePercent(t *testing.T) {
+	cfg := Config{Status: filepath.Join(t.TempDir(), "task.json"), Timeout: time.Hour}
+	now := time.Now()
+	job, err := cfg.Begin(id, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observe := func(state, value string) Report {
+		t.Helper()
+		data := fmt.Sprintf(`{"id":"%s","state":"%s","percent":%s}`, id, state, value)
+		if err := os.WriteFile(cfg.Status, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return job.Observe(now)
+	}
+	for _, value := range []int{0, 53, 100} {
+		got := observe("running", fmt.Sprint(value))
+		if got.State != "running" || got.Percent == nil || *got.Percent != value {
+			t.Fatalf("percent %d: %+v", value, got)
+		}
+	}
+	if got := job.Observe(now.Add(time.Hour)); got.State != "unconfirmed" || got.Percent != nil {
+		t.Fatal("progress extended the deadline", got)
+	}
+	for _, value := range []string{"-1", "101", "1.5", `"25"`, "false"} {
+		if got := observe("running", value); got.Percent != nil || got.Message != "Waiting for job status" {
+			t.Fatalf("invalid percent %s: %+v", value, got)
+		}
+	}
+	for _, state := range []string{"succeeded", "failed"} {
+		if got := observe(state, "100"); got.State != "running" || got.Percent != nil {
+			t.Fatal("invalid terminal report", got)
+		}
 	}
 }

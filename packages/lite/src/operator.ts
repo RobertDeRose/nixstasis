@@ -39,7 +39,13 @@ export type ActionRun = {
 	busy?: boolean;
 	message?: string;
 	exitCode?: number;
+	percent?: number;
 };
+
+/** A device can measure zero before it has completed any work. */
+export function validPercent(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100;
+}
 
 /** Last ten requests for the selected device in the current scope. */
 export type HistoryEntry = ActionRun & {

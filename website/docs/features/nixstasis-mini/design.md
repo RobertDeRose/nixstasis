@@ -48,7 +48,8 @@ retrying a script can repeat a physical operation.
 
 Separate launch from completion for long jobs. Bind local status to a persistent request ID and
 resume observation across restarts. Use the existing heartbeat for bounded progress and final
-results. Keep the service journal local and show recent requests only in the approved scope.
+results. Display a measured percentage only when the device supplies one. Do not infer success
+from a full bar or estimate progress from elapsed time. Keep the service journal local and show recent requests only in the approved scope.
 
 Group advertised choices by action ID and label on Devices. Let technicians check eligible devices
 and review the exact targets before dispatch. Keep visit membership separate. Invalidate a review

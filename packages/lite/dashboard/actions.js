@@ -11,6 +11,7 @@ import { canRun, lockKey, name } from "./state.js";
 const menu = el("action-choice", HTMLSelectElement);
 const submit = el("run-selected", HTMLButtonElement);
 const status = el("action-status");
+const bar = el("action-progress", HTMLProgressElement);
 const dialog = el("row-actions", HTMLDialogElement);
 const rowMenu = el("row-choice", HTMLSelectElement);
 const rowRun = el("row-run", HTMLButtonElement);
@@ -18,15 +19,36 @@ const rowRun = el("row-run", HTMLButtonElement);
 let rowId;
 /**
  * @param {import("../src/operator.ts").Device|undefined} device Current device.
+ * @param {boolean} [compact] Keep the row summary short under the hostname.
  * @return {string} The last reported outcome, without script output.
  */
-export function actionStatus(device) {
+export function actionStatus(device, compact = false) {
 	const run = device?.run;
 	if (!run) return "";
+	if (compact && run.state === "running")
+		return run.label + " · " + (run.percent === undefined ? "Running" : run.percent + "%");
 	return describeRun(
 		run,
 		menuItems(device).some((item) => item.label === run.label),
 	);
+}
+
+/**
+ * Keep a native progress control across polls. No value means indeterminate.
+ * @param {HTMLProgressElement} meter Device row or detail progress bar.
+ * @param {Device|undefined} device Current device from a fresh snapshot.
+ */
+export function updateProgress(meter, device) {
+	const run = device?.run;
+	meter.hidden = !run || !["queued", "sent", "running"].includes(run.state);
+	if (!device || !run || meter.hidden) {
+		meter.removeAttribute("value");
+		meter.removeAttribute("aria-label");
+		return;
+	}
+	meter.setAttribute("aria-label", run.label + " · " + name(device));
+	if (run.percent === undefined) meter.removeAttribute("value");
+	else meter.value = run.percent;
 }
 
 /**
@@ -118,6 +140,7 @@ export function updateActions(view) {
 	submit.disabled = menu.disabled || !menu.value;
 	status.dataset.outcome = d?.run?.state ?? "";
 	text(status, actionStatus(d));
+	updateProgress(bar, view?.fresh ? d : undefined);
 }
 
 /**

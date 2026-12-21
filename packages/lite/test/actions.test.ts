@@ -165,11 +165,13 @@ it.each(["succeeded", "failed"])(
 			data: { action: { id } },
 		});
 		const next = { ...report, actions: { revision: "C".repeat(26), items: [choice] } };
-		const progress = { id, state: "running", message: "Updating indexes" };
+		const progress = { id, state: "running", message: "Updating indexes", percent: 0 };
 		for (const bad of [
 			{ ...progress, id: crypto.randomUUID() },
 			{ ...progress, message: "bad\noutput" },
-			{ ...progress, state: "succeeded", exit_code: 2 },
+			{ id, state: "succeeded", exit_code: 2 },
+			{ ...progress, state: "succeeded", percent: 100 },
+			...[-1, 101, "0", 0.5, null, true].map((percent) => ({ ...progress, percent })),
 		]) {
 			await call(
 				beat,
@@ -184,7 +186,25 @@ it.each(["succeeded", "failed"])(
 			busy: true,
 			...progress,
 		});
+		const sample = { ...progress, message: "Installing", percent: 63 };
+		for (const update of [sample, progress, { id, state: "running", message: "Installing" }]) {
+			await call(beat, { ...next, action_progress: update }, runtime);
+			expect((await devices(support))[0].run).toMatchObject(sample);
+		}
+		expect(await (await call(path + "/history", undefined, admin)).json()).toMatchObject({
+			data: [sample],
+		});
+		expect(await (await call("/api/operator/activity", undefined, support)).json()).toMatchObject({
+			data: { entries: [sample] },
+		});
+		await call(beat, { ...next, action_progress: { ...sample, percent: 100 } }, runtime);
+		expect((await devices(support))[0].run).toMatchObject({
+			state: "running",
+			percent: 100,
+			busy: true,
+		});
 		await config.DB.prepare("UPDATE action_runs SET reported=reported-100000").run();
+		expect((await devices(support))[0].run).not.toHaveProperty("percent");
 		expect((await devices(support))[0].run).toMatchObject({ busy: true, state: "unconfirmed" });
 		const second = { ...selection, revision: next.actions.revision };
 		expect((await call(run, second, support)).status).toBe(409);
@@ -193,7 +213,9 @@ it.each(["succeeded", "failed"])(
 		for (const update of [final, final, progress])
 			await call(beat, { ...next, action_progress: update }, runtime);
 		expect((await devices(support))[0].run).toMatchObject({ id, state, exitCode: code });
+		expect((await devices(support))[0].run).not.toHaveProperty("percent");
 		expect((await call(run, second, support)).status).toBe(200);
+		expect((await devices(support))[0].run).not.toHaveProperty("percent");
 		const history = async (actor: string) =>
 			(await (await call(path + "/history", undefined, actor)).json<{ data: unknown[] }>()).data;
 		expect(await history(other)).toEqual([]);
@@ -231,6 +253,11 @@ it("bounds history and keeps newer actions separate after a reporting timeout", 
 			data: { runId },
 		} = await response.json<{ data: { runId: string } }>();
 		await call(beat, timed, runtime);
+		await call(
+			beat,
+			{ ...timed, action_progress: { id: previous, state: "running", percent: 80 } },
+			runtime,
+		);
 		await call(beat, { ...timed, action_progress: { id: previous, state: "succeeded" } }, runtime);
 		expect((await devices(admin))[0].run?.state).toBe("sent");
 		await call(beat, { ...timed, action_progress: { id: runId, state: "unconfirmed" } }, runtime);

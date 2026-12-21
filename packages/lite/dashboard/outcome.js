@@ -15,6 +15,7 @@ const outcomes = {
  * @return {string} The outcome the device actually confirmed.
  */
 export function outcomeLabel(run, menu = true) {
+	if (run.state === "running" && run.percent !== undefined) return "Running · " + run.percent + "%";
 	return submissionOnly(run, menu) ? "Request accepted" : outcomes[run.state];
 }
 

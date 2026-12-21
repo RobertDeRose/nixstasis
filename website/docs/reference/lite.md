@@ -147,6 +147,15 @@ The poller writes `<status>.request` with `id` and `deadline` (Unix milliseconds
 a regular JSON file of at most 1,024 bytes at the configured status path. For example,
 
 ```json
+{"id":"e40bb4e0-e3e3-4efb-bf35-d12401e8c601","state":"running","message":"Installing packages","percent":62}
+```
+
+Only a `running` report can include `percent`, a whole number from 0 through 100 for the entire
+request. Omit it when progress is unknown. The Worker retains the last measured value across
+message-only updates and ignores lower samples for that request. A value of 100 does not
+complete the job or extend its deadline. Replace the file with a separate final report, for example,
+
+```json
 {"id":"e40bb4e0-e3e3-4efb-bf35-d12401e8c601","state":"failed","message":"Package upgrade failed","exit_code":100}
 ```
 
@@ -221,6 +230,8 @@ following fields can be null.
 - `actions` contains the public registration or null. `run` contains the last request's `id`, `label`
   and `state` or is null. The states are `queued`, `sent`, `running`, `succeeded`, `failed`, `cancelled`,
   `expired` and `unconfirmed`. Optional fields include `type`, `tracked`, `busy`, `message` and `exitCode`.
+  For a tracked, running request, `percent` carries the latest measured percentage when available.
+  Stale and final results omit it in Devices, Activity and device history.
 - `ssh` contains `fingerprint`, `pinned` and `changed` when a host key is available to an administrator or SSH operator.
   The optional `terminal: true` indicates support for browser SSH.
 - `session` contains `id`, `kind`, `expires`, `state`, `url` and `sshConnection`. Only the owner and scoped
@@ -303,6 +314,7 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
 
 - A device is online if seen within six minutes. Idle poll intervals range from one second to five minutes, capped at
   30 seconds with local actions enabled. An active lease or reported failure caps the delay at ten seconds.
+  A tracked job caps the delay at five seconds until its result is acknowledged.
 - A web or SSH lease starts with 65 minutes from the request. Hostnames are
   `web-<lease>.<zone>`, `ssh-<lease>.<zone>` for native SSH and `term-<lease>.<zone>` for browser SSH.
   D1 records `creating` during setup, `waiting` while the

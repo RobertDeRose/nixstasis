@@ -4,6 +4,7 @@ import { audit, check, type Operator } from "./common.ts";
 import { onlineWindow, uuid } from "./constants.ts";
 import {
 	validCatalog,
+	validPercent,
 	activityLimit,
 	type ActivityEntry,
 	type ActionRun,
@@ -39,7 +40,7 @@ export async function queueAction(
  AND json_extract(d.action_catalog,'$.revision')=?3 AND json_extract(choice.value,'$.id')=?4
  ON CONFLICT(device_id) DO UPDATE SET id=excluded.id,scope=excluded.scope,email=excluded.email,
  revision=excluded.revision,action=excluded.action,label=excluded.label,state='queued',expires=excluded.expires,
- queued_at=excluded.queued_at,timeout=excluded.timeout,choice_type=excluded.choice_type,started=NULL,reported=NULL,message=NULL,exit_code=NULL
+ queued_at=excluded.queued_at,timeout=excluded.timeout,choice_type=excluded.choice_type,started=NULL,reported=NULL,message=NULL,exit_code=NULL,percent=NULL
  WHERE (action_runs.state NOT IN ('queued','sent') OR action_runs.expires<=?9)
  AND (action_runs.state NOT IN ('succeeded','failed') OR action_runs.revision!=excluded.revision) RETURNING id`).bind(
 			id,
@@ -71,6 +72,7 @@ export function catalogJSON(input: unknown): string | null {
  * Record a matching acknowledgement and claim at most one pending job. A lost
  * response leaves the outcome unconfirmed. Never retry an uncertain side effect.
  * @param result Client acknowledgement. No script output enters the database.
+ * @param progress Optional status from a tracked background job.
  * @return A named selection for the matching client generation, or no work.
  */
 export async function actionGrant(
@@ -137,7 +139,7 @@ async function recordProgress(
 	now: number,
 ) {
 	if (!input || typeof input !== "object") return;
-	const { id, state, message, exit_code: code } = input as Record<string, unknown>;
+	const { id, state, message, percent, exit_code: code } = input as Record<string, unknown>;
 	if (
 		typeof id !== "string" ||
 		!uuid.test(id) ||
@@ -145,6 +147,7 @@ async function recordProgress(
 			state !== "failed" &&
 			state !== "succeeded" &&
 			state !== "unconfirmed") ||
+		(percent !== undefined && (state !== "running" || !validPercent(percent))) ||
 		(message !== undefined &&
 			(typeof message !== "string" || !/^[A-Za-z0-9 .,:()/_+-]{1,96}$/.test(message))) ||
 		(code !== undefined &&
@@ -157,10 +160,14 @@ async function recordProgress(
 		return;
 	const running = state === "running";
 	const uncertain = state === "unconfirmed";
+	// Keep the last measured value through status-only heartbeats. Reject older
+	// stages as one update so their message cannot replace the newer one.
 	const write = db
 		.prepare(`UPDATE action_runs SET
- state=?1, reported=?2, message=?3, exit_code=?4, expires=CASE WHEN ?5 THEN 0 ELSE expires END
+ state=?1, reported=?2, message=?3, exit_code=?4,
+ percent=CASE WHEN ?9 THEN coalesce(?10,percent) END, expires=CASE WHEN ?5 THEN 0 ELSE expires END
  WHERE device_id=?6 AND scope=?7 AND id=?8 AND state='sent' AND timeout IS NOT NULL AND expires>0
+ AND (?10 IS NULL OR percent IS NULL OR ?10>=percent)
  AND (?9=0 OR (expires>?2 AND (reported IS NULL OR reported<=?2)))`)
 		.bind(
 			running || uncertain ? "sent" : state,
@@ -172,6 +179,7 @@ async function recordProgress(
 			scope,
 			id,
 			Number(running),
+			percent ?? null,
 		);
 	if (running) await write.run();
 	else await db.batch([write, audit(db, device, "system", "action-" + state, id)]);
@@ -194,6 +202,7 @@ export type ActionRow = {
 	run_reported: number | null;
 	run_message: string | null;
 	run_code: number | null;
+	run_percent: number | null;
 };
 
 /** Stale feedback is unknown. A still-reserved job cannot be queued again. */
@@ -213,6 +222,7 @@ function runView(row: Omit<ActionRow, "action_catalog">, now: number): ActionRun
 			else if (row.run_reported !== null) run.state = "running";
 		}
 	}
+	if (run.state === "running" && row.run_percent !== null) run.percent = row.run_percent;
 	if (run.state !== "unconfirmed" && run.state !== "cancelled") {
 		if (row.run_message) run.message = row.run_message;
 		if (row.run_code !== null) run.exitCode = row.run_code;
@@ -242,8 +252,9 @@ export async function actionHistory(
 	device?: string,
 ): Promise<ActivityEntry[]> {
 	const select = (
-		source: string,
-	) => `SELECT ${runColumns},r.email,r.queued_at,r.started,d.id AS device_id,d.mac,
+		source: "action_runs" | "action_history",
+	) => `SELECT ${runColumns},${source === "action_runs" ? "r.percent" : "NULL"} AS run_percent,
+ r.email,r.queued_at,r.started,d.id AS device_id,d.mac,
  coalesce(nullif(d.display_name,''),nullif(d.label,''),nullif(d.name,''),d.mac) AS device_name
  FROM ${source} r
  JOIN devices d ON d.id=r.device_id AND d.status='approved' AND d.scope=r.scope

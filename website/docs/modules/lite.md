@@ -28,7 +28,10 @@ The Worker decides who can connect. The agent controls which local service the t
   [shared Stary runtime](client-starlark-runtime.md) independently of the connector. One optional `quick` action appears
   as a button. The other registrations appear in the device's `Actions` menu.
 - `internal/actionjob` persists a pending request and validates local status records. The Lite
-  poller delivers progress on heartbeats. `migrations/0009_action_feedback.sql` archives replaced
+  poller delivers progress on heartbeats. `migrations/0010_action_percent.sql` adds the current
+  request's optional percentage. The Worker checks the request ID and rejects decreasing samples.
+  The dashboard uses a native progress bar until the result becomes final or unconfirmed.
+  `migrations/0009_action_feedback.sql` archives replaced
   requests. `dashboard/history.js` loads scoped history and `dashboard/outcome.js` formats results.
 - `dashboard/activity.js` reads the [Activity feed](../operations/lite.md#review-activity) only
   while open. It verifies the operator and scope against the device list, discards superseded

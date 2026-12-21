@@ -18,7 +18,8 @@ The original plan is in the [design record](design.md).
   from **Bulk actions**. They review the selected devices before queuing requests and can see which
   requests were acknowledged.
 - [Background jobs](../../operations/lite.md#report-a-background-job) can report progress and final
-  results. The device view shows recent requests, operators and elapsed time.
+  results. Devices shows a progress bar below each hostname while a request is pending. Tracked
+  jobs can supply a percentage. The device view shows recent requests, operators and elapsed time.
 - [Activity](../../operations/lite.md#review-activity) shows current and past requests across
   approved devices. Operators can filter failures and find earlier results after another action.
 - One operator can reserve a device for web or SSH access. Only the owner gets connection details after

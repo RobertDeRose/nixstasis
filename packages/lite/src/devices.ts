@@ -258,7 +258,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 
 	const { results } =
 		await env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
-    d.action_catalog,i.digest AS icon_digest,i.dark_digest,${runColumns},
+    d.action_catalog,i.digest AS icon_digest,i.dark_digest,${runColumns},r.percent AS run_percent,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
     l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,
     json_extract(l.resources,'$.access_path') AS access_path

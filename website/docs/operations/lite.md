@@ -328,10 +328,16 @@ lite:
    poller writes that file before calling the script. Never take a command or arguments from it.
 2. Atomically replace `apt-upgrade.json` with a [status record](../reference/lite.md#device-api)
    for that ID at each stage. Use a public summary such as `Installing packages`. Keep logs local.
+   If the job can measure progress, include a nondecreasing whole `percent` from 0 to 100 while
+   running. For a job with several stages, map each stage to its share of the entire operation.
 3. For a systemd oneshot service, use `ExecStopPost` to publish the final outcome. Require both a
    successful `SERVICE_RESULT` and completion of all upgrade steps. Include the exit code when
-   available. Run the reporting helper as the poller user before accessing the status directory.
-4. Open **Action history** in the device view for the ten most recent requests, who requested
+   available. Omit `percent` from the final report. Run the reporting helper as the poller user before accessing the status directory.
+4. Watch the bar below the hostname in **Devices** or under **Actions** in the device view.
+   Before a measurement arrives, the bar shows that a request is pending without estimating
+   progress. Activity and bulk results also show reported percentages. Wait for the final result
+   even when the bar is full.
+5. Open **Action history** in the device view for the ten most recent requests, who requested
    them and the time from dispatch to the result. **Completed** confirms the tracked job succeeded.
    For **Failed**, check the message and service journal. If the result is unknown, verify the
    service before retrying. The reporting timeout does not stop the service.

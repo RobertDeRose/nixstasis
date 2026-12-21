@@ -83,8 +83,9 @@ A run starts only if the server queues every target successfully. Offline device
 Cancelling marks the run failed and removes commands that a heartbeat has yet to claim. A device can still finish a
 command its heartbeat already claimed. Completed actions keep their results, and late results cannot reopen the run.
 
-Retrying an old run first checks how many devices it had, then reloads only devices you can still access. An old run
-over the 250-device limit can still be viewed, but retrying it fails without changing anything.
+A retry requires access to every original target. If any device is missing or outside your current scope,
+the entire retry fails and nothing is queued. You can still view a run with more than 250 targets, but you
+cannot retry it.
 
 ## Audit trail
 

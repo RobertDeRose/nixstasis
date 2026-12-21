@@ -22,9 +22,26 @@ const checked = new Map();
 let active;
 let owner = "";
 let sending = false;
-let showResult = false;
+// Count every reviewed target, including requests that never returned a run ID.
+let resultSize = 0;
+/** @type {ReturnType<typeof setTimeout>|undefined} */
+let dismissTimer;
 /** @type {Map<string,string>} Device ID to the precise run acknowledged for this group. */
 const tracked = new Map();
+
+/** Prevent an earlier success from hiding a later result. */
+function cancelDismissal() {
+	clearTimeout(dismissTimer);
+	dismissTimer = undefined;
+}
+
+/** Retire the current notification and stop following its requests. */
+function dismissResult() {
+	cancelDismissal();
+	resultSize = 0;
+	tracked.clear();
+	result.hidden = true;
+}
 
 /** Clear transient targets on cancel, navigation or loss of a fresh view. */
 function reset() {
@@ -72,11 +89,10 @@ function options(groups) {
 export function updateBulk(view, devices) {
 	if (view && view.visitKey !== owner) {
 		reset();
-		showResult = false;
+		dismissResult();
 		owner = view.visitKey;
-		tracked.clear();
 	}
-	result.hidden = !devices || !showResult;
+	result.hidden = !devices || !resultSize;
 	if (view && !result.hidden) renderProgress(view);
 	if (!view?.fresh || !devices) {
 		reset();
@@ -141,7 +157,7 @@ export function bindBulk(redraw, run) {
 	menu.onchange = () => {
 		if (dialog.open) dialog.close();
 		checked.clear();
-		showResult = false;
+		dismissResult();
 		redraw();
 	};
 	el("bulk-cancel").onclick = () => {
@@ -167,10 +183,7 @@ export function bindBulk(redraw, run) {
 		dialog.showModal();
 	};
 	el("bulk-back").onclick = () => dialog.close();
-	el("bulk-dismiss").onclick = () => {
-		showResult = false;
-		result.hidden = true;
-	};
+	el("bulk-dismiss").onclick = dismissResult;
 	confirm.onclick = async () => {
 		redraw();
 		if (!dialog.open || confirm.disabled || !active || !checked.size || sending || document.hidden)
@@ -179,10 +192,9 @@ export function bindBulk(redraw, run) {
 		const targets = [...checked.values()];
 		const key = owner;
 		reset();
-		tracked.clear();
+		resultSize = targets.length;
 		sending = true;
 		el("bulk-progress").hidden = true;
-		showResult = true;
 		text(el("bulk-summary"), "Sending " + label + " to " + targets.length + "…");
 		const errors = el("bulk-errors");
 		errors.replaceChildren();
@@ -250,6 +262,10 @@ function renderProgress(view) {
 		);
 		rows.push(row);
 	}
+	// Polls must not restart the ten seconds after the last confirmed success.
+	if (done !== resultSize) cancelDismissal();
+	else dismissTimer ??= setTimeout(dismissResult, 10_000);
+
 	const waiting = tracked.size - done - failed - accepted - unknown;
 	text(
 		el("bulk-totals"),

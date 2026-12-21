@@ -657,6 +657,72 @@ describe("device panel handlers", () => {
 		updateBulk({ ...view, visitKey: "other" }, [a, b]);
 		expect(control("#bulk-result").hidden).toBe(true);
 	});
+	it("dismisses only a fully confirmed batch 10 seconds after its last success", async () => {
+		const { bindBulk, trackRun, updateBulk } = await import("../dashboard/bulk.js");
+		const a = board("a"),
+			b = board("b");
+		const { view } = setup(a);
+		view.selected = undefined;
+		view.model = { ...operator, devices: [a, b] };
+		const render = () => updateBulk(view, view.model.devices);
+		const result = control("#bulk-result");
+		const start = async (skip = false) => {
+			bindBulk(render, async () => {
+				trackRun(a, "first");
+				if (skip) return [{ device: b, reason: "Skipped" }];
+				trackRun(b, "second");
+				return [];
+			});
+			render();
+			const menu = control("#bulk-action");
+			menu.value = [...groupActions(view.model.devices, view.pending).keys()][0];
+			menu.onchange();
+			await control("#bulk-all").onclick();
+			await control("#bulk-review").onclick();
+			await control("#bulk-run").onclick();
+		};
+		const success = { state: "succeeded" as const, label: upgrade.label, tracked: true };
+		vi.useFakeTimers();
+		try {
+			await start();
+			a.run = { ...success, id: "first" };
+			b.run = { ...success, id: "second", state: "running" };
+			render();
+			vi.advanceTimersByTime(12_000);
+			expect(result.hidden).toBe(false);
+			b.run = { ...success, id: "second" };
+			render();
+			vi.advanceTimersByTime(5000);
+			render();
+			vi.advanceTimersByTime(4999);
+			expect(result.hidden).toBe(false);
+			vi.advanceTimersByTime(1);
+			expect(result.hidden).toBe(true);
+			render();
+			expect(result.hidden).toBe(true);
+
+			// A new selection must cancel the previous batch's pending timeout.
+			await start();
+			vi.advanceTimersByTime(5000);
+			for (const report of [
+				{ ...success, id: "second", state: "failed" as const },
+				{ ...success, id: "second", tracked: false },
+				{ ...success, id: "unrelated" },
+			]) {
+				b.run = report;
+				await start();
+				vi.advanceTimersByTime(12_000);
+				expect(result.hidden).toBe(false);
+			}
+			await start(true);
+			vi.advanceTimersByTime(12_000);
+			expect(result.hidden).toBe(false);
+			await control("#bulk-dismiss").onclick();
+			expect(result.hidden).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it("keeps zero distinct from indeterminate progress and clears a finished job", async () => {
 		const { updateProgress, actionStatus } = await import("../dashboard/actions.js");
 		const meter = new Control();

@@ -419,7 +419,10 @@ or **Failed** when the service finishes. For **Unknown**, check the device befor
 4. Check the queue summary for individual errors. Each device picks up its request independently
    on a check-in, so start times can differ. A queued request does not guarantee completion.
    The summary follows each request while the page stays open. **Accepted** counts untracked
-   menu submissions separately from completed jobs. Inspect uncertain results before retrying.
+   menu submissions separately from completed jobs.
+5. The summary closes 10 seconds after every selected device confirms completion. If any request
+   fails, is skipped or has no confirmed result, the summary stays visible. Check **Activity**
+   before retrying and use **Dismiss** to close the summary.
 
 Use the same action ID and label only for tasks with the same meaning. Each device runs its own
 local script. Lite cannot compare the contents of those scripts.

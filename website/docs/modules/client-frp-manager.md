@@ -20,6 +20,12 @@ reports tunnel state back in heartbeats.
   - If the token is missing or empty while a tunnel is running, it stops `frpc`.
   - The next heartbeat reports the tunnel's state back to the server as `connection_status`.
 
+## Device naming
+
+The poller derives the FRP name from the registered device UUID by removing hyphens, lowercasing the
+hexadecimal digits and prefixing `atom-`. The default HTTP subdomain is `atom-<normalized-device-id>.<base-domain>`.
+The poller ignores `frp.name`. Route names inside a profile still identify individual proxies.
+
 ## Boundaries
 
 - **Process model:** root-managed installs run `frpc` as the `nixstasis-frpc` transient systemd unit. When the poll

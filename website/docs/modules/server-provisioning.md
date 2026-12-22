@@ -33,17 +33,33 @@ remote-access permission for the target device.
    defined on the device, not by the server.
 3. The server sends `HEAD /api/config` through the route until it gets a 2xx, or the 405 that endpoint normally
    returns. This gives the device time to pick up the lease, since heartbeats arrive every 30 seconds with the packaged config, or every 10 seconds when `poll.interval` is unset. Each
-   probe times out after 30 seconds, and the server gives up after 60 seconds in total.
+   probe has a 30-second budget including connection time, capped by the time remaining in the 60-second
+   readiness window. A reply at or after the deadline fails the attempt and withdraws the lease without an upload.
 4. It posts the artifact and then polls the provisioning job until it finishes, as described below.
 
 ## Boundaries
 
 ### Each delivery holds its own lease
 
-A delivery owns exactly one lease, recorded against its UUID in PostgreSQL. Withdrawing, resuming, polling, and
-finishing all use that same lease, even after a server restart. Resuming never opens a new lease or extends the old
-one; if the lease is gone or expired, the delivery stops. When a delivery finishes or is withdrawn, its credential
-stops working, even if another operator still has access to the device.
+Each delivery can acquire one lease, tied to its UUID in PostgreSQL. Resuming an attempt uses its original
+lease and deadline. A delivery in the `succeeded` or `failed` state loses its credential immediately, even
+if another operator still has access to the device. An `indeterminate` delivery can retain access until an
+operator withdraws it or the lease expires.
+
+If the provisioning worker stops after saving the attempt but before acquiring a lease, it marks that attempt
+`indeterminate` and withdrawn on restart. Recovery never opens a replacement lease. The operator can start
+a new attempt with a new UUID.
+
+The server records a terminal job result, completion time and withdrawal in one update. If cleanup stops
+after that update, repeating the withdrawal or restarting either worker closes the lease and restores the
+device's remaining access. Cleanup preserves the original withdrawal time and does not repeat the audit event.
+
+On startup the lease manager revokes expired leases. Both the manager and the provisioning worker check for
+missing withdrawal timestamps on revoked leases. Each worker reports that it has started before running
+recovery and finishes it before handling requests. An active delivery that lost its lease becomes
+`indeterminate`. Recovery preserves terminal outcomes. It never uploads the artifact or polls the device.
+If a pending upload or poll returns after recovery has recorded withdrawal, the caller gets the recorded
+outcome. The late response cannot change it or emit another expiry event.
 
 Provisioning leases outrank browser leases, so an operator opening the device page cannot interrupt an upload. The full
 precedence rules are in [Server Devices](server-devices.md).
@@ -80,18 +96,27 @@ and the older `result.forwarding_url` are kept for diagnosis only; the server ne
 
 The guiding rule is that the server never risks creating the same provisioning job twice.
 
-| Delivery state          | Meaning                                                                   | Route lease                              |
-|-------------------------|---------------------------------------------------------------------------|------------------------------------------|
-| `submitting`            | The attempt is recorded, and the upload is not yet accepted.              | active                                   |
-| `submitted` / `running` | The provisioning service accepted the job, and the server is polling it.  | active                                   |
-| `succeeded`             | The first boot finished and the result is recorded.                       | withdrawn                                |
-| `failed`                | The provisioning service reported failure, or the request was rejected.   | withdrawn                                |
-| `indeterminate`         | A network error, a 5xx, or the polling deadline left the outcome unknown. | kept until withdrawn or until it expires |
+| Delivery state          | Meaning                                                                  | Route lease                             |
+|-------------------------|--------------------------------------------------------------------------|-----------------------------------------|
+| `submitting`            | The attempt is recorded, and the upload is not yet accepted.             | active                                  |
+| `submitted` / `running` | The provisioning service accepted the job, and the server is polling it. | active                                  |
+| `succeeded`             | The first boot finished and the result is recorded.                      | withdrawn                               |
+| `failed`                | The provisioning service reported failure, or the request was rejected.  | withdrawn                               |
+| `indeterminate`         | The attempt was interrupted or the outcome is unknown.                   | if issued, ends on withdrawal or expiry |
 
-- **Only a `409` is retried**, at most twice, with a growing delay. A `202` is never sent again.
+- **Only a `409` is retried**, at most twice, with a growing delay. The server checks the original lease before
+  each attempt. After a `202`, it never repeats the upload. If the response includes a job URL, the server
+  verifies the outcome there, even when the upload response already reports a terminal state.
 - **An unclear upload becomes `indeterminate`.** That covers a network error, a 5xx, or an oversized `202` or 5xx
   response. A definite 4xx that is too large fails without the server reading the body.
-- **Polling never re-uploads.** It only reads, within the deadline. A `404` while polling counts as a failure.
+- **Readiness probes and job polls run in separate supervised tasks.** Each request has a deadline that
+  remains in effect if the provisioning worker stops. The worker treats unexpected request exits as transport
+  failures and retries within the remaining time budget.
+- **Polling never re-uploads.** Each wait and job request is capped at the remaining poll budget.
+  The request deadline covers the connection and the entire response, even if data keeps arriving.
+  The original route lease and the polling deadline must both be valid before and after each request.
+  If either expires during a request, the outcome stays indeterminate even if the job reports success.
+  A `404` received while both are valid counts as a failure.
 - **If the device never becomes reachable**, the delivery fails before anything is posted, and the lease is withdrawn.
 
 Deliveries are identified by device, artifact SHA-256, and attempt ID. Asking again for an attempt that is still
@@ -99,8 +124,8 @@ running resumes polling its job, and asking again for a finished one returns the
 `indeterminate` delivery, the operator has to check what happened on the device or start a new attempt with a new
 attempt UUID. The server never quietly sends the same artifact again.
 
-The server records the final result before withdrawing the lease. Withdrawing can safely be repeated, is audited, and
-does not touch the provisioning job.
+Withdrawal releases a retained lease without waiting for another device's poll. It can safely be repeated and leaves
+the provisioning job untouched. A request to withdraw an active delivery returns `409`.
 
 ### Auditing
 

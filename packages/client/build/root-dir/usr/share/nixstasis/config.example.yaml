@@ -14,7 +14,6 @@ scripts:
 
 frp:
   auth_token: ""
-  name: ""
   server_addr: "nixstasis.example.com"
   server_port: 7000
   web_server_addr: "127.0.0.1"

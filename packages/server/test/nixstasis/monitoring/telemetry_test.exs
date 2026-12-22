@@ -32,6 +32,28 @@ defmodule Nixstasis.Monitoring.TelemetryTest do
              |> Ash.update(domain: Domain)
   end
 
+  test "direct writes enforce limits after escaping NULs", %{device: device} do
+    limit = TelemetryLimits.limits().max_string_bytes
+    prefix = String.duplicate("a", limit - 3)
+
+    assert {:ok, event} =
+             Domain.create_telemetry_event(%{
+               device_id: device.id,
+               timestamp: DateTime.utc_now(),
+               payload: %{"sample" => prefix <> "\0"}
+             })
+
+    assert event.payload["sample"] == prefix <> "�"
+
+    assert {:error, error} =
+             event
+             |> Ash.Changeset.for_update(:update, %{payload: %{"sample" => prefix <> "x\0"}})
+             |> Ash.update()
+
+    assert Exception.message(error) =~ "telemetry string exceeds maximum size"
+    assert Ash.get!(Telemetry, event.id).payload == event.payload
+  end
+
   test "rejects non-map telemetry before creating an event", %{device: device} do
     assert {:error, %Ash.Error.Invalid{}} =
              Domain.create_telemetry_event(%{

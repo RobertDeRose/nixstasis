@@ -225,7 +225,7 @@ defmodule NixstasisWeb.DeviceRuntimeJSONAPITest do
 
     payload = %{
       "data" => %{
-        "telemetry" => %{"scripts" => %{"disk" => %{"usage_pct" => 73.2}}},
+        "telemetry" => %{"scripts" => %{"disk" => %{"usage_pct" => 73.2}, "sample" => "A\0B"}},
         "connection_status" => %{"connected" => true},
         "command_inventory" => %{
           "schema_version" => 1,
@@ -272,12 +272,37 @@ defmodule NixstasisWeb.DeviceRuntimeJSONAPITest do
 
     assert [%{payload: telemetry_payload}] = telemetry
     assert telemetry_payload["scripts"]["disk"]["usage_pct"] == 73.2
+    assert telemetry_payload["scripts"]["sample"] == "A�B"
     assert telemetry_payload["connection_status"]["connected"]
     refute Map.has_key?(telemetry_payload, "command_inventory")
 
     snapshots = Domain.list_device_command_inventory_snapshots() |> elem(1)
     assert [%{device_id: device_id}] = Enum.filter(snapshots, &(&1.device_id == approved.id))
     assert device_id == approved.id
+  end
+
+  test "generated heartbeat can pause command delivery without pausing remote access", %{
+    conn: conn,
+    approved: approved,
+    token: token
+  } do
+    {:ok, approved} = Devices.set_remote_access(approved, true)
+    {:ok, queued} = Devices.queue_command(approved, %{"type" => "list_scripts"})
+
+    heartbeat = fn paused ->
+      conn
+      |> put_req_header("accept", "application/vnd.api+json")
+      |> put_req_header("content-type", "application/vnd.api+json")
+      |> put_device_bearer(token)
+      |> post("/api/json/device_runtime/devices/#{approved.id}/heartbeat", %{"data" => %{"pause_commands" => paused}})
+      |> json_response(200)
+      |> Map.fetch!("data")
+    end
+
+    assert %{"commands" => [], "remote_access_token" => credential} = heartbeat.(true)
+    assert {:ok, _} = FrpsToken.verify(credential)
+    assert %{"commands" => [%{"command_id" => id}]} = heartbeat.(false)
+    assert id == queued.id
   end
 
   test "generated heartbeat rejects over-limit telemetry before persistence", %{
@@ -414,7 +439,7 @@ defmodule NixstasisWeb.DeviceRuntimeJSONAPITest do
         resolved_policy: %{"commands" => %{"df" => "/usr/bin/df"}}
       })
 
-    {:ok, command} = Devices.queue_command_policy_assignment(assignment)
+    {:ok, command} = Nixstasis.CommandAllowlists.retry_assignment(assignment.device_id, assignment.id)
 
     conn =
       conn

@@ -15,8 +15,9 @@ return into heartbeat telemetry. The script format, the execution limits, and th
   results.
 - `DiscoverScripts` and `SelectLatestScripts` find installed scripts and choose the newest version of each.
 - `NewRuntime` and `NewExecutor` run scripts; `ToReport` converts their results into telemetry fields.
-- The poll loop runs every installed script on each heartbeat; [Client Command Handler](client-command-handler.md) runs
-  server-delivered `run_script` content through the same runtime without installing it.
+- Before each heartbeat, the poller runs the newest version it discovers for each script name.
+  [Client Command Handler](client-command-handler.md) runs server-delivered `run_script` content through the same
+  runtime without installing it.
 - The `nixstasis script` commands in [Client CLI](client-cli.md) install, list, remove, test, and explore scripts.
 
 ## Boundaries
@@ -34,6 +35,23 @@ to 1 MiB before parsing, for files and server-delivered content alike.
 - The step budget limits interpreter work, not memory, so builtins and result conversion enforce their own size limits.
 - Converting results to Go rejects cycles and limits nesting to 64 levels, totals to 10,000 values and keys, strings and
   keys to 256 KiB, and the whole result to about 1 MiB.
+
+### Installation and heartbeat limits
+
+`nixstasis script install` writes to the invoking user's `$HOME/.config/nixstasis/scripts`. The polling service
+searches its own home directory, the packaged scripts in `/usr/libexec/nixstasis/scripts`, and the configured
+`scripts.dir`. Put scripts for service telemetry in `scripts.dir` and make them readable by the service account.
+Remote installations use that directory too.
+
+The server accepts at most 16,384 bytes per string and 65,536 bytes for the normalized telemetry document,
+including connection status. The client budgets for exponent notation and for the server's
+[handling of embedded NULs](../client-server-interface.md#heartbeat) in keys and string values.
+It considers reports in name order and replaces oversized results with a small error report when it fits.
+When a report must be omitted, the client reserves space for a notice in the poll metadata and retains
+the earlier reports that fit. If device metadata alone exceeds the limits, the client replaces it with
+an omission notice and uses the remaining space for script reports. The device can still check in and
+receive commands.
+See [Server Monitoring](server-monitoring.md#boundaries) for nesting and collection limits.
 
 ### Builtins
 

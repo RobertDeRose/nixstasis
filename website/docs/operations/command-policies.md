@@ -3,6 +3,10 @@
 By default, a device's Stary scripts cannot run any command with `exec_cmd`. Command policies are how you allow
 specific commands on specific devices.
 
+An entry and its category links are saved together. Each assignment or revocation stores its revision, source
+records and replacement command in one transaction per device. If queueing fails, that device keeps its previous
+queued command. Other devices in the same selection can still succeed.
+
 ## Manage entries and categories
 
 Open **Scripts → Command Policies**. There are two kinds of command:
@@ -20,12 +24,20 @@ different command names, but one command name cannot resolve to two different pa
 
 In the **Device Assignments** section:
 
-1. Select approved devices.
+1. Select at least one approved device.
 2. Select any mix of manual entries, manual categories, catalog commands, and catalog categories.
 3. Preview the result. The preview shows the commands each device would get, and whether each catalog command can be
    resolved on each device. Changing the selection afterwards discards the preview, so preview again before
    confirming.
 4. Confirm once the preview shows no conflicts and every catalog command works on every selected device.
+
+Confirmation rechecks the entire selection before queueing anything. A change to a command's version requires
+a new confirmation even if its path stays the same. The assignment records the confirmed versions of directly
+selected manual entries and catalog commands. A blocked preview leaves every device's existing policy in place.
+
+- If the preview changes, review the remaining targets, sources and resolved paths before confirming again.
+- If no approved targets remain, the preview clears. Select at least one available approved device and preview again.
+- If a selected source is unavailable, choose valid sources and preview again.
 
 The server sends the policy to each device as an `apply_command_policy` command on its next heartbeat. Even catalog
 commands arrive on the device as absolute paths: package names and inventory reports only help the server decide
@@ -36,8 +48,12 @@ refuses the selection rather than silently dropping part of a category; narrow i
 
 ## Revoke and retry
 
-- **Retry/resend** sends the same assignment again.
+- **Retry/resend** sends the latest revision again. If another operator has since queued a newer revision,
+  the server leaves that command in place. Refresh the page and check the current policy before retrying.
 - **Revoke all** sends the device a newer, empty policy. An empty policy allows nothing.
+
+Each resend has its own command ID. Repeating a result for the same command counts as acknowledged
+without adding another delivery record. A new command can record a new outcome for the same revision.
 
 Devices that failed, or whose client is too old, stay visible in the assignment status. A device keeps using the last
 policy it confirmed until a new one is applied successfully.

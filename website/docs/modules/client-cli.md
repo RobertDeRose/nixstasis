@@ -19,7 +19,7 @@ polling loop, and manages Stary scripts. Installing it is covered in
 |-----------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
 | `nixstasis register`              | Detects the device identity and registers it with the server (`register.go`).                                                                     |
 | `nixstasis poll`                  | Runs the heartbeat loop: sends telemetry, runs server commands, reports results, and starts or stops FRP tunnels (`poll.go`).                     |
-| `nixstasis script install <path>` | Installs a Stary script.                                                                                                                          |
+| `nixstasis script install <path>` | Installs a Stary script in the invoking user's `$HOME/.config/nixstasis/scripts`.                                                                 |
 | `nixstasis script list`           | Lists installed scripts.                                                                                                                          |
 | `nixstasis script remove <name>`  | Removes an installed script.                                                                                                                      |
 | `nixstasis script test <path>`    | Runs a script and prints its YAML output.                                                                                                         |

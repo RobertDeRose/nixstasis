@@ -4,6 +4,8 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   import Ecto.Query, only: [from: 2]
   require Ash.Query
 
+  alias Nixstasis.CommandAllowlists
+  alias Nixstasis.CommandAllowlists.AssignmentPreview
   alias Nixstasis.CommandAllowlists.Audit
   alias Nixstasis.CommandAllowlists.Category
   alias Nixstasis.CommandAllowlists.CommandEntry
@@ -14,7 +16,6 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   alias Nixstasis.CommandCatalog.CatalogCommand
   alias Nixstasis.CommandCatalog.Category, as: CatalogCategory
   alias Nixstasis.Devices.Device
-  alias Nixstasis.Devices
   alias Nixstasis.Domain
   alias Nixstasis.Repo
   alias NixstasisWeb.Permissions
@@ -158,14 +159,12 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   def handle_event("duplicate_entry", %{"id" => id}, socket) do
     if socket.assigns.can_manage do
       with %{entry: entry, categories: categories} <- Enum.find(socket.assigns.entries, &(&1.entry.id == id)),
-           name <- duplicate_name(entry.name),
+           attrs = %{name: duplicate_name(entry.name), description: entry.description, command_path: entry.command_path},
            {:ok, duplicate} <-
-             Domain.create_command_allowlist_entry(%{
-               name: name,
-               description: entry.description,
-               command_path: entry.command_path
-             }),
-           :ok <- attach_categories(duplicate.id, categories) do
+             CommandAllowlists.save_entry(
+               fn -> Domain.create_command_allowlist_entry(attrs) end,
+               Enum.map(categories, & &1.id)
+             ) do
         {:noreply,
          socket
          |> put_flash(:info, "Command entry duplicated")
@@ -195,17 +194,13 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   def handle_event("preview_assignment", %{"assignment" => attrs}, socket) do
     attrs = normalize_assignment_attrs(attrs)
 
-    case build_assignment_preview(socket, attrs) do
-      {:ok, scoped_attrs, preview} ->
-        {:noreply, assign(socket, assignment_form: scoped_attrs, assignment_preview: preview)}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, preview_error_message(reason))}
+    case AssignmentPreview.build(scope_assignment_attrs(attrs, socket)) do
+      {:ok, preview} -> {:noreply, show_preview(socket, preview)}
+      {:error, reason} -> {:noreply, preview_error(socket, reason)}
     end
   end
 
   def handle_event("confirm_assignment", _params, socket) do
-    form = socket.assigns.assignment_form
     preview = socket.assigns.assignment_preview
 
     cond do
@@ -216,24 +211,30 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
         {:noreply, put_flash(socket, :error, "Preview before confirming assignment")}
 
       true ->
-        case build_assignment_preview(socket, form) do
-          {:ok, scoped_form, current_preview}
-          when current_preview.conflicts == [] and current_preview.catalog_blockers == [] ->
-            {ok_count, error_count} = queue_assignments(socket, scoped_form, current_preview)
+        socket = assign(socket, :devices, approved_devices(socket.assigns.session))
+        selection = scope_assignment_attrs(preview.selection, socket)
 
+        case CommandAllowlists.confirm_assignment(preview, selection) do
+          {:ok, {ok_count, error_count}} ->
             {:noreply,
              socket
              |> put_flash(:info, "Queued #{ok_count} assignment(s), #{error_count} failed")
              |> push_patch(to: ~p"/scripts/command-policies?#{socket.assigns.current_params}")}
 
-          {:ok, scoped_form, current_preview} ->
+          {:changed, current} ->
             {:noreply,
              socket
-             |> assign(assignment_form: scoped_form, assignment_preview: current_preview)
-             |> put_flash(:error, "Preview must be conflict-free and catalog-compatible before assignment")}
+             |> show_preview(current)
+             |> put_flash(:error, "Policy changed. Review the updated preview and confirm again.")}
+
+          {:blocked, current} ->
+            {:noreply,
+             socket
+             |> show_preview(current)
+             |> put_flash(:error, "Resolve conflicts before confirming the updated preview.")}
 
           {:error, reason} ->
-            {:noreply, put_flash(socket, :error, preview_error_message(reason))}
+            {:noreply, preview_error(socket, reason)}
         end
     end
   end
@@ -241,15 +242,16 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   def handle_event("retry_assignment", %{"id" => id}, socket) do
     assignment = scoped_assignment(socket, id)
 
-    case assignment && Devices.queue_command_policy_assignment(assignment) do
+    case assignment && CommandAllowlists.retry_assignment(assignment.device_id, id) do
       {:ok, _} -> {:noreply, put_flash(socket, :info, "Assignment resent")}
+      {:error, :stale_assignment} -> {:noreply, put_flash(socket, :error, "Only the latest revision can be resent")}
       _ -> {:noreply, put_flash(socket, :error, "Failed to resend assignment")}
     end
   end
 
   def handle_event("revoke_all", %{"device-id" => device_id}, socket) do
     if Enum.any?(socket.assigns.devices, &(&1.id == device_id)) do
-      case queue_revoke_all(device_id) do
+      case CommandAllowlists.queue_revoke_all(device_id) do
         {:ok, _} -> {:noreply, put_flash(socket, :info, "Revoke-all policy queued")}
         _ -> {:noreply, put_flash(socket, :error, "Failed to queue revoke-all policy")}
       end
@@ -294,8 +296,6 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
         {:noreply, put_flash(socket, :error, "Category has active assignments")}
 
       true ->
-        remove_category_tags(category.id)
-
         case Domain.destroy_command_allowlist_category(category) do
           :ok ->
             Audit.emit(:category_deleted, %{category_id: category.id, slug: category.slug})
@@ -445,10 +445,14 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   defp device_label(device), do: device.mac_address
 
   # One row per device and catalog command in an assignment preview.
-  defp catalog_preview_rows(catalog) do
-    for {device_id, device_preview} <- catalog.devices,
-        {name, result} <- device_preview.commands,
-        do: %{device_id: device_id, name: name, result: result}
+  defp policy_payloads(preview) do
+    # Show shared manual commands only once, even for a fleet-wide selection.
+    catalog =
+      Map.new(preview.assignments, fn {id, policy} ->
+        {id, Map.take(policy.commands, Map.keys(policy.snapshot.catalog_resolution))}
+      end)
+
+    %{manual: %{commands: preview.commands}, catalog: catalog, catalog_blockers: preview.catalog_blockers}
   end
 
   defp list_command_policy_categories do
@@ -586,57 +590,15 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
     Map.update!(attrs, "device_ids", &Enum.filter(&1, fn id -> MapSet.member?(allowed_device_ids, id) end))
   end
 
-  defp build_assignment_preview(socket, attrs) do
-    requested_attrs = attrs
-    attrs = scope_assignment_attrs(attrs, socket)
-
-    with {:ok, bounds} <- Domain.preflight_command_policy(attrs),
-         scoped_attrs =
-           attrs
-           |> Map.put("entry_ids", bounds.manual.active_entry_ids)
-           |> Map.put("category_ids", bounds.manual.valid_category_ids)
-           |> Map.put("catalog_command_ids", bounds.catalog.direct_command_ids)
-           |> Map.put("catalog_category_ids", bounds.catalog.valid_category_ids),
-         {:ok, manual_preview} <-
-           Domain.preview_command_policy(%{
-             entry_ids: scoped_attrs["entry_ids"],
-             category_ids: scoped_attrs["category_ids"]
-           }),
-         {:ok, catalog_preview} <-
-           Domain.preview_catalog_command_compatibility(%{
-             device_ids: scoped_attrs["device_ids"],
-             catalog_command_ids: scoped_attrs["catalog_command_ids"],
-             catalog_category_ids: scoped_attrs["catalog_category_ids"]
-           }) do
-      preview =
-        manual_preview
-        |> Map.put(:device_ids, scoped_attrs["device_ids"])
-        |> Map.put(:catalog, catalog_preview)
-        |> Map.put(
-          :catalog_blockers,
-          catalog_blockers(catalog_preview, manual_preview.commands) ++
-            dropped_catalog_blockers(requested_attrs, catalog_preview)
-        )
-        |> Map.put(:catalog_commands, catalog_commands_for_devices(catalog_preview))
-
-      {:ok, scoped_attrs, preview}
-    end
+  defp show_preview(socket, preview) do
+    assign(socket, assignment_form: preview.selection, assignment_preview: preview)
   end
 
-  defp dropped_catalog_blockers(requested_attrs, catalog_preview) do
-    requested_command_ids = MapSet.new(requested_attrs["catalog_command_ids"])
-    selected_command_ids = MapSet.new(catalog_preview.selected_catalog_command_ids)
-
-    requested_command_ids
-    |> MapSet.difference(selected_command_ids)
-    |> Enum.map(fn id ->
-      %{
-        status: :catalog_command_unavailable,
-        catalog_command_id: id,
-        name: id
-      }
-    end)
+  defp preview_error(socket, reason) do
+    socket |> assign(:assignment_preview, nil) |> put_flash(:error, preview_error_message(reason))
   end
+
+  defp preview_error_message(:invalid_device_selection), do: "Select at least one available approved device"
 
   defp preview_error_message({:command_policy_limit_exceeded, %{kind: :commands, limit: limit}}) do
     "Selection resolves to more than #{limit} commands; narrow the selected entries, categories, or catalog commands"
@@ -655,186 +617,6 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
   end
 
   defp preview_error_message(_reason), do: "Failed to preview assignment"
-
-  defp catalog_blockers(catalog_preview, manual_commands) do
-    catalog_preview.devices
-    |> Enum.flat_map(fn {device_id, device_preview} ->
-      status_blockers =
-        device_preview.commands
-        |> Enum.reject(fn {_name, result} -> result.status == :command_path_resolved end)
-        |> Enum.map(fn {name, result} -> Map.put(result, :device_id, device_id) |> Map.put(:name, name) end)
-
-      path_blockers =
-        device_preview.commands
-        |> Enum.filter(fn {_name, result} -> result.status == :command_path_resolved end)
-        |> Enum.filter(fn {name, result} -> Map.get(manual_commands, name) not in [nil, result.command_path] end)
-        |> Enum.map(fn {name, result} ->
-          result
-          |> Map.put(:status, :conflict)
-          |> Map.put(:device_id, device_id)
-          |> Map.put(:name, name)
-          |> Map.put(:manual_path, Map.get(manual_commands, name))
-        end)
-
-      status_blockers ++ path_blockers
-    end)
-  end
-
-  defp catalog_commands_for_devices(catalog_preview) do
-    Map.new(catalog_preview.devices, fn {device_id, device_preview} ->
-      commands =
-        device_preview.commands
-        |> Enum.filter(fn {_name, result} -> result.status == :command_path_resolved end)
-        |> Map.new(fn {name, result} -> {name, result.command_path} end)
-
-      {device_id, commands}
-    end)
-  end
-
-  defp queue_assignments(socket, form, preview) do
-    allowed_device_ids = MapSet.new(Enum.map(socket.assigns.devices, & &1.id))
-
-    form["device_ids"]
-    |> Enum.filter(&MapSet.member?(allowed_device_ids, &1))
-    |> Enum.reduce({0, 0}, fn device_id, {ok_count, error_count} ->
-      case queue_assignment(device_id, form, preview) do
-        {:ok, _} -> {ok_count + 1, error_count}
-        _ -> {ok_count, error_count + 1}
-      end
-    end)
-  end
-
-  defp queue_assignment(device_id, form, preview) do
-    revision = next_revision(device_id)
-
-    with {:ok, assignment} <-
-           Domain.create_command_policy_assignment(%{
-             device_id: device_id,
-             revision: revision,
-             version: "policy-#{revision}",
-             status: :queued,
-             resolved_policy: %{"commands" => resolved_commands_for_device(preview, device_id)},
-             source_snapshot: %{
-               entries: form["entry_ids"],
-               categories: form["category_ids"],
-               catalog_commands: selected_catalog_source_ids(preview, device_id),
-               catalog_categories: form["catalog_category_ids"],
-               catalog_version: preview.catalog.catalog_version,
-               catalog_resolution: catalog_resolution_snapshot(preview, device_id)
-             },
-             queued_at: DateTime.utc_now() |> DateTime.truncate(:second)
-           }),
-         :ok <- create_assignment_sources(assignment, form, preview, device_id),
-         {:ok, _command} <- Devices.queue_command_policy_assignment(assignment) do
-      Audit.emit(:assignment_queued, %{assignment_id: assignment.id, device_id: device_id})
-      {:ok, assignment}
-    end
-  end
-
-  defp queue_revoke_all(device_id) do
-    revision = next_revision(device_id)
-
-    with {:ok, assignment} <-
-           Domain.create_command_policy_assignment(%{
-             device_id: device_id,
-             revision: revision,
-             version: "policy-#{revision}",
-             status: :queued,
-             resolved_policy: %{"commands" => %{}},
-             source_snapshot: %{entries: [], categories: []},
-             queued_at: DateTime.utc_now() |> DateTime.truncate(:second)
-           }),
-         {:ok, _command} <- Devices.queue_command_policy_assignment(assignment) do
-      Audit.emit(:assignment_revoked, %{assignment_id: assignment.id, device_id: device_id})
-      {:ok, assignment}
-    end
-  end
-
-  defp resolved_commands_for_device(preview, device_id) do
-    Map.merge(preview.commands, Map.get(preview.catalog_commands, device_id, %{}))
-  end
-
-  defp selected_catalog_source_ids(preview, device_id) do
-    preview.catalog.devices
-    |> Map.get(device_id, %{commands: %{}})
-    |> Map.get(:commands)
-    |> Enum.filter(fn {_name, result} -> result.status == :command_path_resolved end)
-    |> Enum.map(fn {_name, result} -> result.catalog_command_id end)
-  end
-
-  defp create_assignment_sources(assignment, form, preview, device_id) do
-    entry_sources = Enum.map(form["entry_ids"], &{:command_entry, &1})
-    category_sources = Enum.map(form["category_ids"], &{:category, &1})
-    catalog_command_sources = Enum.map(form["catalog_command_ids"], &{:catalog_command, &1})
-    catalog_category_sources = Enum.map(form["catalog_category_ids"], &{:catalog_category, &1})
-
-    Enum.reduce_while(
-      entry_sources ++ category_sources ++ catalog_command_sources ++ catalog_category_sources,
-      :ok,
-      fn {kind, source_id}, :ok ->
-        case Domain.create_command_policy_assignment_source(%{
-               assignment_id: assignment.id,
-               source_kind: Atom.to_string(kind),
-               source_id: source_id,
-               source_version: 1,
-               source_snapshot: source_snapshot(kind, source_id, preview, device_id)
-             }) do
-          {:ok, _} -> {:cont, :ok}
-          _ -> {:halt, {:error, :source_failed}}
-        end
-      end
-    )
-  end
-
-  defp source_snapshot(kind, source_id, preview, device_id) when kind in [:catalog_command, :catalog_category] do
-    snapshot = %{
-      catalog_version: preview.catalog.catalog_version,
-      device_id: device_id,
-      resolved_commands: catalog_resolution_snapshot(preview, device_id)
-    }
-
-    case kind do
-      :catalog_command -> Map.put(snapshot, :catalog_command_id, source_id)
-      :catalog_category -> Map.put(snapshot, :catalog_category_id, source_id)
-    end
-  end
-
-  defp source_snapshot(_kind, _source_id, _preview, _device_id), do: %{}
-
-  defp catalog_resolution_snapshot(preview, device_id) do
-    preview.catalog.devices
-    |> Map.get(device_id, %{commands: %{}})
-    |> Map.get(:commands)
-    |> Enum.filter(fn {_name, result} -> result.status == :command_path_resolved end)
-    |> Map.new(fn {name, result} ->
-      {name,
-       %{
-         status: Atom.to_string(result.status),
-         catalog_command_id: result.catalog_command_id,
-         os_family: result.os_family,
-         package_manager: result.package_manager,
-         package_name: result.package_name,
-         command_path: result.command_path
-       }}
-    end)
-  end
-
-  defp next_revision(device_id) do
-    revision =
-      DevicePolicyAssignment
-      |> Ash.Query.filter(device_id == ^device_id)
-      |> Ash.Query.sort(revision: :desc)
-      |> Ash.Query.limit(1)
-      |> Ash.Query.select([:revision])
-      |> Ash.read!(domain: Domain)
-      |> List.first()
-      |> case do
-        nil -> 0
-        assignment -> assignment.revision
-      end
-
-    revision + 1
-  end
 
   defp latest_result(delivery_results, assignment_id), do: Map.get(delivery_results, assignment_id)
 
@@ -961,21 +743,5 @@ defmodule NixstasisWeb.CommandPolicyLive.Index do
     DevicePolicyAssignmentSource
     |> Ash.Query.filter(source_kind == "category" and source_id == ^category_id)
     |> Ash.count!(domain: Domain)
-  end
-
-  defp remove_category_tags(category_id) do
-    Domain.list_command_allowlist_entry_categories()
-    |> elem(1)
-    |> Enum.filter(&(&1.category_id == category_id))
-    |> Enum.each(&Domain.destroy_command_allowlist_entry_category/1)
-  end
-
-  defp attach_categories(entry_id, categories) do
-    Enum.reduce_while(categories, :ok, fn category, :ok ->
-      case Domain.create_command_allowlist_entry_category(%{command_entry_id: entry_id, category_id: category.id}) do
-        {:ok, _} -> {:cont, :ok}
-        {:error, _} -> {:halt, {:error, :category_attach_failed}}
-      end
-    end)
   end
 end

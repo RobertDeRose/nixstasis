@@ -12,8 +12,12 @@ of commands a device understands.
 
 ## Entry points
 
-- `ExecuteBatch` runs one heartbeat's commands and returns their results. The poll loop sends them with
-  [Client Transport](client-transport.md).
+- The poll loop and runtime journeys each keep a `commands.BatchProcessor`. Its `ProcessBatch` method takes the first
+  50 commands, fetches deferred payloads with up to eight concurrent requests and a five-second timeout per request,
+  then calls `ExecuteBatch`. Results and fetch failures share one [Client Transport](client-transport.md) submission.
+- `HasPendingResults` tells the poller to pause new command claims while a submission is pending. Each successful
+  heartbeat lets `ProcessBatch` retry that one saved batch without fetching payloads or executing commands again.
+  See [Command results](../client-server-interface.md#command-results) for the retry conditions and lifetime of the saved results.
 - `NewHandler` and the `NewHandlerWith…` constructors add SSH authorization, runtime configuration, and the policy
   store.
 
@@ -35,7 +39,8 @@ Unknown command types return a failed result.
   `ssh_authorize`, `ssh_revoke`, and `apply_command_policy`) run one at a time; other commands run up to eight at once.
   Each command has a five-second timeout.
 - **Batches:** results are matched to commands by ID. A repeated command ID in one batch is ignored after its first
-  occurrence and reported as failed with `duplicate_command_id`.
+  occurrence and reported as failed with `duplicate_command_id`. The first occurrence owns the ID even if
+  fetching its payload fails.
 - **Deferred payloads:** the poll loop fetches payloads sent by reference before calling the handler. A missing or
   invalid payload becomes a failed result, and the handler never runs partial content.
 - **Command policy:** the local `runtime.exec_commands` applies only until the server delivers a policy. From then on,

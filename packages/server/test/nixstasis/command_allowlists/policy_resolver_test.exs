@@ -1,8 +1,21 @@
 defmodule Nixstasis.CommandAllowlists.PolicyResolverTest do
   use Nixstasis.DataCase
 
+  alias Nixstasis.CommandAllowlists.AssignmentPreview
   alias Nixstasis.Domain
   alias Nixstasis.Repo
+
+  test "an assignment preview rejects missing or malformed targets without dropping part of a selection" do
+    {:ok, device} = Nixstasis.Devices.create_device(%{mac_address: "02:00:00:99:00:A1", approval_status: :approved})
+    assert {:error, :invalid_device_selection} = AssignmentPreview.build(%{})
+
+    for ids <- [nil, [], device.id, [nil], [device.id, "invalid"]] do
+      assert {:error, :invalid_device_selection} = AssignmentPreview.build(%{"device_ids" => ids})
+    end
+
+    assert {:error, :invalid_device_selection} =
+             Domain.preview_catalog_command_compatibility(%{device_ids: [device.id, "invalid"]})
+  end
 
   test "preview resolves selected entries and category tags with provenance and diff" do
     {:ok, df} = Domain.create_command_allowlist_entry(%{name: "df", command_path: "/usr/bin/df"})

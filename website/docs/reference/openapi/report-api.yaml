@@ -35,7 +35,16 @@ paths:
                       fields:
                         type: array
                         items:
-                          type: string
+                          type: object
+                          required: [path]
+                          properties:
+                            path:
+                              type: string
+                              description: Selected field path in the report source.
+                            alias:
+                              type: string
+                              nullable: true
+                              description: Configured column name. Rows use the field path when the alias is missing, null, or empty.
                       rows:
                         type: array
                         items:

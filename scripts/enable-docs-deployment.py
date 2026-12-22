@@ -24,7 +24,19 @@ def run_gh(executable: str, args: Sequence[str]) -> subprocess.CompletedProcess[
 
 
 def gh(executable: str, args: Sequence[str], operation: str) -> subprocess.CompletedProcess[str]:
-    """Run gh and retain output for explicit error handling."""
+    """Run a GitHub CLI operation and capture its output.
+
+    Args:
+        executable: Path to the GitHub CLI.
+        args: Arguments passed directly to the executable.
+        operation: Description to include when the command fails.
+
+    Returns:
+        The completed command with decoded stdout and stderr.
+
+    Raises:
+        EnablementError: The command exits with a nonzero status.
+    """
     result = run_gh(executable, args)
     if result.returncode:
         detail = result.stderr.strip() or result.stdout.strip() or f"gh exited {result.returncode}"
@@ -34,7 +46,17 @@ def gh(executable: str, args: Sequence[str], operation: str) -> subprocess.Compl
 
 
 def enable() -> str:
-    """Configure workflow-built Pages, enable the workflow gate, and return its URL."""
+    """Configure GitHub Pages and enable the deployment workflow.
+
+    Pages settings may change even if the later variable update fails.
+
+    Returns:
+        The repository's Pages URL.
+
+    Raises:
+        MissingGhError: The GitHub CLI is unavailable.
+        EnablementError: A GitHub operation fails or returns no usable URL.
+    """
     executable = shutil.which("gh")
     if executable is None:
         message = "GitHub CLI (gh) is not installed or is not on PATH"
@@ -74,6 +96,7 @@ def enable() -> str:
 
 
 def main() -> int:
+    """Enable Pages or print recovery instructions and return a failure status."""
     try:
         url = enable()
     except EnablementError as error:

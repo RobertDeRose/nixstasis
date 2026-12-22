@@ -112,11 +112,6 @@ Operators need a controlled server-side workflow to grant Stary `exec_cmd` capab
 - Show policy status in both Command Policies and device detail; full resolved policy is operator/admin-only, viewers see status only.
 - Include activity/events with actor, timestamp, target devices, source entries/categories, and result. CSV export is out of scope for v1.
 
-## Future considerations
-
-- Script workbench/test orchestration should later account for effective command policy when a script uses `exec_cmd`; this feature does not block tests on policy assignment in v1.
-- Typed confirmation, device-group assignment, argument allowlisting, nested categories, real-time PubSub refresh, policy/audit CSV export, and heartbeat drift remediation are deferred until concrete need appears.
-
 ## Risks
 
 - Client runtime drift between deliver methods and installed policy format.
@@ -124,19 +119,17 @@ Operators need a controlled server-side workflow to grant Stary `exec_cmd` capab
 - Conflict ambiguity causing silent shadowing if composition rules are unclear.
 - Deliverability regressions to offline or legacy clients.
 
-## Validation and close-out
+## Validation
 
 - Server tests for auth scope, policy conflict handling, assignment, command queueing, result acknowledgement, and revoke/narrow behavior.
 - Client tests for policy ingestion, persistence, idempotency, and execution rejection/allowance behavior.
 - End-to-end test for add/assign/update/revoke of policy and resulting `exec_cmd` behavior.
-- Documentation reconciliation in close-out via `T999`, including `website/docs/planned-features.md` status if the implementation completes.
 
-## User-facing docs sections to update during implementation
+## Documentation impact
 
-- Operations: update `website/docs/operations/index.md` or a new operations page with assignment workflow, conflict handling, rollback/revoke, and stale/failed policy troubleshooting.
-- Architecture: update `website/docs/client-server-interface.md`, `website/docs/data-flow.md`, `website/docs/modules/client-command-handler.md`, `website/docs/modules/client-starlark-runtime.md`, and `website/docs/modules/server-devices.md` with the policy-delivery contract and deny-by-default enforcement model.
-- Development: update `website/docs/development.md` and relevant module docs with Ash resources/domain APIs, migrations, and test commands for this feature.
-- Reference: update `website/docs/reference/contracts.md` with `apply_command_policy` payload schema and allowlist field semantics.
+- `website/docs/operations/command-policies.md` covers assignment, retries and revocation.
+- `website/docs/modules/server-devices.md` and `website/docs/client-server-interface.md` describe delivery and results.
+- `website/docs/modules/client-command-handler.md` explains how a device applies a revision.
 
 ## Dependencies
 
@@ -145,4 +138,3 @@ Operators need a controlled server-side workflow to grant Stary `exec_cmd` capab
 - `packages/server/lib/nixstasis/devices.*`
 - Stary runtime execution path in `packages/client` for policy consumption.
 - `website/docs/features/server-stary-script-workbench/design.md` (integration point for `exec_cmd` behavior)
-- `website/docs/planned-features.md` (status tracking)

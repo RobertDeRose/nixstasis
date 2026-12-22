@@ -41,12 +41,14 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
     payload = %{"scripts" => %{"disk" => %{"data" => %{"usage_pct" => 73.2}}}}
     conn = post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/heartbeat", payload)
 
-    assert %{"commands" => commands} = data = json_response(conn, 200)["data"]
+    assert %{"commands" => [command]} = data = json_response(conn, 200)["data"]
     refute Map.has_key?(data, "remote_access_token")
     refute Map.has_key?(data, "remote_access_requested")
-    assert length(commands) == 1
-    assert hd(commands)["payload"] == %{"cmd" => "update"}
-    assert hd(commands)["command_id"]
+    assert command["payload"] == %{"cmd" => "update"}
+    assert command["command_id"]
+    assert command["type"] == "unknown"
+    assert {:ok, _} = validate_command(command)
+    assert {:error, _} = validate_command(Map.put(command, "type", "typo"))
 
     # Verify last_seen updated
     updated = Devices.get_device!(device.id)
@@ -59,6 +61,27 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
 
     assert length(telemetry) == 1
     assert hd(telemetry).payload["scripts"]["disk"]["data"]["usage_pct"] == 73.2
+  end
+
+  test "NULs in script output preserve distinct keys, neighboring reports and command delivery", %{
+    conn: conn,
+    device: device,
+    token: token
+  } do
+    {:ok, queued} = Devices.queue_command(device, %{"type" => "list_scripts"})
+    output = %{"a\0b" => ["A\0B"], "a\\u0000b" => "literal", "a�b" => "replacement"}
+    payload = %{"telemetry" => %{"scripts" => %{"sample" => output, "healthy" => 42}}}
+
+    conn =
+      conn
+      |> put_device_bearer(token)
+      |> put_req_header("content-type", "application/json")
+      |> post(~p"/api/v1/devices/#{device.id}/heartbeat", Jason.encode!(payload))
+
+    assert [%{"command_id" => id}] = json_response(conn, 200)["data"]["commands"]
+    assert id == queued.id
+    assert [%{payload: %{"scripts" => %{"healthy" => 42, "sample" => stored}}}] = Domain.list_telemetry_events!()
+    assert stored == %{"a\\u0000b" => ["A�B"], "a\\\\u0000b" => "literal", "a�b" => "replacement"}
   end
 
   test "oversized telemetry is rejected before heartbeat side effects", %{
@@ -120,6 +143,50 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
     assert command["payload"] == %{"public_key" => "ssh-ed25519 test", "type" => "ssh_authorize"}
   end
 
+  test "a paused heartbeat records telemetry and leaves commands queued", %{conn: conn, device: device, token: token} do
+    {:ok, queued} = Devices.queue_command(device, %{"type" => "list_scripts"})
+
+    heartbeat = fn payload ->
+      conn
+      |> put_device_bearer(token)
+      |> post(~p"/api/v1/devices/#{device.id}/heartbeat", payload)
+      |> json_response(200)
+      |> get_in(["data", "commands"])
+    end
+
+    assert heartbeat.(%{"pause_commands" => true, "sample" => 42}) == []
+    assert Devices.get_device!(device.id).last_seen_at
+    events = Telemetry |> Ash.Query.filter(device_id == ^device.id) |> Ash.read!(domain: Domain)
+    assert Enum.map(events, & &1.payload) == [%{"sample" => 42}]
+    assert [%{"command_id" => id}] = heartbeat.(%{})
+    assert id == queued.id
+    assert heartbeat.(%{}) == []
+  end
+
+  defp validate_command(command) do
+    spec =
+      Path.expand("../../../../../website/docs/reference/openapi/device-api.yaml", __DIR__)
+      |> YamlElixir.read_from_file!()
+      |> OpenApiSpex.OpenApi.Decode.decode()
+
+    OpenApiSpex.cast_value(command, spec.components.schemas["CommandRequest"])
+  end
+
+  test "heartbeat schema distinguishes inline policy and SSH payloads", %{conn: conn, device: device, token: token} do
+    {:ok, _} = Nixstasis.CommandAllowlists.queue_revoke_all(device.id)
+    :ok = Devices.queue_terminal_revoke(device, Ecto.UUID.generate())
+    conn = post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/heartbeat", %{})
+    commands = Map.new(json_response(conn, 200)["data"]["commands"], &{&1["type"], &1})
+    policy = Map.fetch!(commands, "apply_command_policy")
+    revoke = Map.fetch!(commands, "ssh_revoke")
+    assert policy["payload"]["name"] == "policy-1"
+    assert {:ok, _} = validate_command(policy)
+    assert {:ok, _} = validate_command(revoke)
+    assert {:error, _} = validate_command(Map.put(revoke, "payload", policy["payload"]))
+    assert {:error, _} = validate_command(Map.put(policy, "payload", revoke["payload"]))
+    assert {:error, _} = validate_command(put_in(revoke, ["payload", "name"], "policy-1"))
+  end
+
   test "heartbeat keeps inline payload when payload_ref is present", %{
     conn: conn,
     device: device,
@@ -139,6 +206,7 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
     conn = post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/heartbeat", %{})
 
     assert %{"commands" => [command]} = json_response(conn, 200)["data"]
+    assert {:ok, _} = validate_command(command)
     assert command["payload_ref"] == "test-run-id"
     assert command["payload"]["content_type"] == "text/x-stary"
     assert command["payload"]["data"] =~ "def main"
@@ -161,11 +229,12 @@ defmodule NixstasisWeb.HeartbeatControllerTest do
         resolved_policy: %{"commands" => commands}
       })
 
-    assert {:ok, _} = Devices.queue_command_policy_assignment(assignment)
+    assert {:ok, _} = Nixstasis.CommandAllowlists.retry_assignment(assignment.device_id, assignment.id)
 
     conn = post(put_device_bearer(conn, token), ~p"/api/v1/devices/#{device.id}/heartbeat", %{})
 
     assert %{"commands" => [command]} = json_response(conn, 200)["data"]
+    assert {:ok, _} = validate_command(command)
     assert command["type"] == "apply_command_policy"
     assert command["payload_ref"] == assignment.id
     refute Map.has_key?(command, "payload")

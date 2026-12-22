@@ -179,7 +179,7 @@
         <div>
           <h3 class="font-semibold">Preview</h3>
           <p class="text-sm text-base-content/70">
-            {length(@assignment_preview.device_ids)} {if length(@assignment_preview.device_ids) == 1,
+            {map_size(@assignment_preview.assignments)} {if map_size(@assignment_preview.assignments) == 1,
               do: "device",
               else: "devices"} · {map_size(@assignment_preview.commands)} manual {if map_size(
                                                                                        @assignment_preview.commands
@@ -212,9 +212,9 @@
           </div>
         </div>
 
-        <div :if={catalog_preview_rows(@assignment_preview.catalog) != []}>
+        <div :if={@assignment_preview.catalog_rows != []}>
           <h4 class="text-sm font-semibold">Catalog commands on each device</h4>
-          <.table id="catalog-preview" rows={catalog_preview_rows(@assignment_preview.catalog)} class="table-sm">
+          <.table id="catalog-preview" rows={@assignment_preview.catalog_rows} class="table-sm">
             <:col :let={row} label="Device">{device_name(@devices, row.device_id)}</:col>
             <:col :let={row} label="Command">{row.name}</:col>
             <:col :let={row} label="Status">
@@ -234,7 +234,7 @@
           </.table>
         </div>
 
-        <%= if @assignment_preview.conflicts == [] and @assignment_preview.catalog_blockers == [] do %>
+        <%= if AssignmentPreview.ready?(@assignment_preview) do %>
           <button class="btn btn-sm btn-primary" phx-click="confirm_assignment">Confirm and queue</button>
         <% else %>
           <div class="alert alert-error">
@@ -244,7 +244,7 @@
 
         <details>
           <summary class="cursor-pointer text-sm text-base-content/70">Raw policy payload</summary>
-          <pre class="mt-2 max-h-48 overflow-auto rounded bg-base-200 p-3 text-xs">{Jason.encode!(%{manual: @assignment_preview.payload, catalog: @assignment_preview.catalog_commands, catalog_blockers: @assignment_preview.catalog_blockers}, pretty: true)}</pre>
+          <pre class="mt-2 max-h-48 overflow-auto rounded bg-base-200 p-3 text-xs">{Jason.encode!(policy_payloads(@assignment_preview), pretty: true)}</pre>
         </details>
       </div>
     <% end %>

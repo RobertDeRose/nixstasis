@@ -7,11 +7,6 @@ runbooks document backup and restore, secret rotation, operational health checks
 incident response, upgrade and rollback validation, and explicit availability
 boundaries for Nixstasis production operators.
 
-## Source Of Intent
-
-This feature is planned in `website/docs/planned-features.md` as
-`production-operations-runbooks`.
-
 ## Goals
 
 - Document PostgreSQL backup and restore workflows for bundled and external
@@ -52,9 +47,9 @@ This feature is planned in `website/docs/planned-features.md` as
 ## Affected Documentation
 
 - `deploy/compose/README.md`
-- `website/docs/modules/deployment-compose.md`
+- `website/docs/operations/deployment.md`
 - `website/docs/runtime-boundaries.md`
-- `website/docs/SUMMARY.md`
+- `website/sidebars.ts`
 - New operations runbook page or pages under `website/docs/operations/`
 
 ## Design
@@ -63,7 +58,7 @@ This feature is planned in `website/docs/planned-features.md` as
 
 Add production operations documentation as a dedicated Operations runbook section
 under `website/docs/operations/` rather than extending local development docs. The
-section should be reachable from the mdBook summary and should link back to
+section should be reachable from the Docusaurus sidebar and should link back to
 `deploy/compose/README.md` for deployment commands and Compose file details.
 
 Candidate structure:
@@ -77,7 +72,7 @@ Candidate structure:
 - `website/docs/operations/ha-scaling.md`: HA and scaling expectations.
 
 If implementation reveals that a single page is more maintainable, the runbooks
-may be consolidated, but the final mdBook navigation must still expose the same
+may be consolidated, but the final Docusaurus navigation must still expose the same
 operator workflows clearly.
 
 ### Backup And Restore
@@ -161,7 +156,7 @@ PostgreSQL support unless those capabilities are implemented separately.
 - The docs identify observable symptoms, immediate mitigations, and validation
   checks for common incidents.
 - HA and scaling expectations are explicit rather than implied.
-- `mdbook build docs` succeeds and navigation exposes the runbooks clearly.
+- `mise run docs:build` succeeds and navigation exposes the runbooks clearly.
 
 ## Risks And Tradeoffs
 
@@ -180,13 +175,13 @@ PostgreSQL support unless those capabilities are implemented separately.
 - `deploy/compose/scripts/check_proxy_claims.py`
 - `deploy/compose/scripts/check_frps_config.sh`
 - `deploy/compose/README.md`
-- `website/docs/SUMMARY.md`
-- `website/docs/modules/deployment-compose.md`
+- `website/sidebars.ts`
+- `website/docs/operations/deployment.md`
 - `website/docs/runtime-boundaries.md`
 
 ## Validation
 
-- Build the docs with `mdbook build docs`.
+- Build the docs with `mise run docs:build`.
 - Validate links and navigation for the new operations content.
 - Where practical, exercise backup/restore against a disposable Compose stack.
 - Run runtime contract checks before and after documented secret rotation steps.

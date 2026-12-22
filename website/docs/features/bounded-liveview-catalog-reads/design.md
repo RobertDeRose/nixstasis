@@ -10,11 +10,7 @@
 
 Bound every large LiveView/browser catalog read that can currently materialize an entire device, alert-rule, report, or command-policy catalog. Replace full-table loads with authorization-aware SQL filtering, bounded result pages or search results, narrow field selection, explicit selection/resolution limits, and a single canonical alert-rule workflow.
 
-## User Intent
-
-The original review found browser and LiveView memory risks caused by unbounded collection reads. The user wants the remaining findings addressed through the planning workflow, with the best UI/UX rather than a silent hard cap. The user explicitly rejected treating any route or implementation as "legacy" because Nixstasis is unreleased: the duplicate `/alerts/rules` surface must become the canonical rules route, and the duplicate implementation should be removed.
-
-The user accepted these UX decisions:
+## Interaction requirements
 
 - Script target devices use search-first, server-bounded results; selected devices remain selected across searches and pages.
 - Alert rules and report definitions use server-side pagination with preserved filters and sorting.
@@ -182,18 +178,12 @@ Operators will see bounded, searchable pages rather than an entire catalog. Larg
 
 ## Documentation Impact
 
-| Documentation concern      | Exact page                                                      | Create or update        | Planned change                                                                                           | Owning Beads task                             |
-|----------------------------|-----------------------------------------------------------------|-------------------------|----------------------------------------------------------------------------------------------------------|-----------------------------------------------|
-| Architecture               | `website/docs/modules/server-devices.md`                        | Update                  | Document compact authorized script-target reads and selected-target reload ownership.                    | `nixstasis-mol-594.1`                         |
-| Architecture               | `website/docs/modules/server-web.md`                            | Update                  | Document canonical `/alerts/rules` routes and bounded LiveView collection behavior.                      | `nixstasis-mol-594.2` / `nixstasis-mol-594.4` |
-| Architecture               | `website/docs/README.md`                                        | Update                  | Update route/module inventory for canonical `/alerts/rules` and removed duplicate module.                | `nixstasis-mol-594.2`                         |
-| Architecture               | `website/docs/modules/server-monitoring.md`                     | Update                  | Document the single rule-management surface and SQL-backed rule paging.                                  | `nixstasis-mol-594.2`                         |
-| Architecture               | `website/docs/modules/server-scripts.md`                        | Update                  | Document search-first target selection, selection cap, and bounded retry/queue reads.                    | `nixstasis-mol-594.1`                         |
-| Usage / Operations         | `website/docs/operations/script-workbench.md`                   | Update                  | Document search-first target selection, selected-device persistence, 250-device cap, and retry behavior. | `nixstasis-mol-594.1`                         |
-| Architecture               | `website/docs/modules/server-reporting.md`                      | Update                  | Document report-index pagination, URL state, and bounded config materialization.                         | `nixstasis-mol-594.3`                         |
-| Usage / Operations         | `website/docs/operations/command-policies.md`                   | Update                  | Document over-limit policy previews and operator narrowing guidance.                                     | `nixstasis-mol-594.4`                         |
-| Navigation                 | `website/docs/SUMMARY.md`                                       | Update                  | Register the implemented feature record alongside the existing design record.                            | `nixstasis-mol-8bs`                           |
-| Implemented Feature Record | `website/docs/features/bounded-liveview-catalog-reads/index.md` | Create during close-out | Preserve delivery and audit history.                                                                     | `nixstasis-mol-8bs`                           |
+The bounded query contracts are documented in [Server Devices](../../modules/server-devices.md),
+[Server Web](../../modules/server-web.md), [Server Monitoring](../../modules/server-monitoring.md),
+[Server Scripts](../../modules/server-scripts.md) and [Server Reporting](../../modules/server-reporting.md).
+Operator procedures live in the [workbench](../../operations/script-workbench.md) and
+[command policies](../../operations/command-policies.md) guides. The [feature record](index.md)
+describes the resulting behavior.
 
 ## Validation Strategy
 
@@ -204,33 +194,9 @@ Operators will see bounded, searchable pages rather than an entire catalog. Larg
 - `mix compile --no-optional-deps --warnings-as-errors`.
 - `mix ash.codegen --check`.
 - `MIX_ENV=test mix ecto.migrate` and migration/index checks.
-- `mdbook build docs` and `git diff --check`.
+- `mise run docs:build` and `git diff --check`.
 - Browser smoke checks for search, selection persistence, pagination, canonical alert routes, empty states, and over-limit errors.
 - Verify no full-catalog assigns or template loops remain via targeted source searches and query logs.
-
-## Implementation Decomposition
-
-The implementation coordinator `nixstasis-mol-594` owned five parallel-first bounded tasks:
-
-1. `nixstasis-mol-594.1` — search-first script target picker and selected-target reloads.
-2. `nixstasis-mol-594.2` — canonical `/alerts/rules` consolidation and paged rules.
-3. `nixstasis-mol-594.3` — paged report index.
-4. `nixstasis-mol-594.4` — SQL-scoped manual/catalog command-policy resolution, compatibility preview, category expansion, and over-limit guards.
-5. `nixstasis-mol-594.5` — final query indexes and measurement after query shapes stabilize.
-
-Tasks 1–4 proceed independently after specification reconciliation. Task 5
-follows tasks 1–4 and their final query shapes.
-
-## Dependencies and Parallelism
-
-- The four surface tasks are independent and can be reviewed separately.
-- Query-index work follows the surface query shapes and should not introduce speculative indexes.
-- Close-out documentation and validation follow all implementation tasks.
-- No external service or schema migration is required unless justified by final query plans.
-
-## Rollout and Migration
-
-This is unreleased software. Replace duplicate alert routes/modules directly; no backwards-compatibility redirect is required. Deploy code and any named indexes together through the normal migration path. Existing report preferences, script run records, and command-policy assignments remain readable.
 
 ## Risks and Tradeoffs
 
@@ -248,52 +214,4 @@ This is unreleased software. Replace duplicate alert routes/modules directly; no
 - Keeping `/alerts/rules` as a separate "legacy" implementation: rejected because the project is unreleased and duplicate behavior increases drift.
 - Building a generic pagination abstraction first: rejected as unnecessary scope; each surface has distinct authorization and state requirements.
 
-## Open Questions
-
-No implementation or product-policy question remains open. Query-plan details
-and exact index definitions are recorded in [Bounded catalog query evidence](query-evidence.md).
-
-## Deferred Decisions
-
-- Group/bulk targeting beyond 250 explicit script devices is a separate future feature.
-- Runtime-configurable page sizes are not needed initially; fixed bounded defaults remain part of the feature contract.
-
-## Planning Record
-
-### Questions Asked and Answers
-
-- User requested `/skill:plan-features` planning for the remaining unbounded LiveView and resolver reads.
-- Recommended UX was search-first device selection, paginated rule/report tables, SQL-scoped command resolution, and explicit over-limit errors; user accepted.
-- User rejected retaining anything categorized as legacy because the software is unreleased.
-- User selected `/alerts/rules` as the canonical rules route in place of `/alerts?tab=rules`.
-- User accepted the recommended 250-device selection cap after context about socket, authorization, and queue bounds.
-
-### Assumptions
-
-- Existing permissions and route authorization remain authoritative.
-- The current 250 collection convention is an acceptable initial explicit-device selection limit.
-- Existing report preference keys can carry page/filter state without a compatibility migration.
-- A 2,500 resolved-command bound is acceptable as the initial safe policy-preview boundary because the user accepted explicit failure rather than truncation; adjust only through a reviewed design change.
-
-### Design Changes During Planning
-
-- Initial scope included a separate legacy `/alerts/rules` surface; user directed that no legacy surface be retained.
-- Canonical rule URL changed from tab query state to explicit `/alerts/rules` routes.
-- Device picker design gained a 250 selected-device cap after discussing why search limits alone do not bound socket/queue state.
-
-### Source Material
-
-- `packages/server/lib/nixstasis_web/live/script_live/show.ex`
-- `packages/server/lib/nixstasis_web/live/alerts/index_live.ex`
-- `packages/server/lib/nixstasis_web/live/alerts/rules_live.ex`
-- `packages/server/lib/nixstasis/reporting.ex`
-- `packages/server/lib/nixstasis_web/live/reports/index_live.ex`
-- `packages/server/lib/nixstasis/command_allowlists/policy_resolver.ex`
-- `packages/server/lib/nixstasis_web/live/command_policy_live/index.ex`
-- `packages/server/lib/nixstasis/command_catalog/resolver.ex`
-- `website/docs/modules/server-web.md`
-- `website/docs/modules/server-devices.md`
-- `website/docs/modules/server-scripts.md`
-- `website/docs/modules/server-reporting.md`
-- `website/docs/modules/server-monitoring.md`
-- `website/docs/operations/command-policies.md`
+See [Bounded catalog query evidence](query-evidence.md) for index choices and query plans.

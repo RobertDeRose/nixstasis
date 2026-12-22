@@ -12,10 +12,8 @@ defmodule Nixstasis.Devices.Device do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
-  alias Nixstasis.CommandAllowlists
   alias Nixstasis.Devices
   alias Nixstasis.Monitoring
-  alias Nixstasis.Scripts
 
   @runtime_device_fields [
     id: [type: :uuid, allow_nil?: false],
@@ -282,6 +280,7 @@ defmodule Nixstasis.Devices.Device do
       argument :device_id, :uuid, allow_nil?: false
       argument :telemetry, :map, default: %{}
       argument :connection_status, :map, default: %{}
+      argument :pause_commands, :boolean, default: false
       argument :command_inventory, :map
       argument :ssh_host_key, :string
 
@@ -321,12 +320,10 @@ defmodule Nixstasis.Devices.Device do
         case Devices.get_device(input.arguments.device_id) do
           {:ok, device} when is_map(device) ->
             results = input.arguments.results
-            Scripts.ingest_command_results(device, results)
-            CommandAllowlists.ingest_command_results(device, results)
 
             case Devices.acknowledge_command_results(device, results) do
               {:ok, count} -> {:ok, %{data: %{acknowledged_count: count}}}
-              {:error, reason} -> {:error, reason}
+              {:error, :acknowledgement_failed} -> {:error, "could not record command results"}
             end
 
           {:ok, nil} ->
@@ -390,7 +387,7 @@ defmodule Nixstasis.Devices.Device do
   end
 
   defp heartbeat_payload(arguments) do
-    Map.take(arguments, [:telemetry, :connection_status, :command_inventory, :ssh_host_key])
+    Map.take(arguments, [:telemetry, :connection_status, :pause_commands, :command_inventory, :ssh_host_key])
   end
 
   attributes do

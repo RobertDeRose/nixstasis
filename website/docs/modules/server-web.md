@@ -48,3 +48,11 @@ Request and response shapes are in the [OpenAPI Contracts](../reference/openapi/
 - Business rules belong to the contexts: the `/scripts` LiveViews call `Nixstasis.Scripts`, which enforces target
   authorization itself ([Server Scripts](server-scripts.md)), and the alert LiveViews call `Nixstasis.Monitoring`
   ([Server Monitoring](server-monitoring.md)).
+
+## LiveDashboard hooks
+
+The dashboard loads `assets/js/dashboard.js` synchronously so LiveDashboard registers hooks before mounting.
+The entry point registers the hooks exported by `assets/js/hooks/dashboard.js`. They share the checkbox hook
+with the main application and the UTF-8 log viewer with static reports.
+`ThemeHook` includes the shared viewer styles and `assets/css/dashboard.css` with the dashboard nonce.
+Run `node --test assets/js/dashboard.test.mjs` from `packages/server` to compare log rendering.

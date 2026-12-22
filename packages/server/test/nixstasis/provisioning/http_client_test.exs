@@ -25,6 +25,35 @@ defmodule Nixstasis.Provisioning.HTTPClientTest do
              )
   end
 
+  @tag capture_log: true
+  test "a job request that exits returns its reason without taking down the caller" do
+    assert {:error, {:transport, :connection_lost}} =
+             HTTPClient.get_job("http://atom.test/api/jobs/job-1", plug: fn _ -> exit(:connection_lost) end)
+  end
+
+  test "an unfinished request still expires if the caller stops" do
+    parent = self()
+
+    plug = fn conn ->
+      send(parent, {:request, self()})
+
+      receive do
+        :release -> Plug.Conn.send_resp(conn, 200, "{}")
+      end
+    end
+
+    caller = spawn(fn -> HTTPClient.get_job("http://atom.test/job", plug: plug, request_timeout_ms: 500) end)
+    assert_receive {:request, worker}, 2_000
+    monitor = Process.monitor(worker)
+
+    try do
+      Process.exit(caller, :kill)
+      assert_receive {:DOWN, ^monitor, :process, ^worker, _}, 2_000
+    after
+      send(worker, :release)
+    end
+  end
+
   test "get_job aborts an oversized polling response before JSON decoding" do
     body = Jason.encode!(%{"id" => "job-1", "state" => "running", "padding" => String.duplicate("x", 256)})
 
@@ -33,6 +62,45 @@ defmodule Nixstasis.Provisioning.HTTPClientTest do
                max_response_bytes: @small_limit,
                plug: response_plug(200, body)
              )
+  end
+
+  test "a slow stream cannot extend a job request beyond its total budget" do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, port} = :inet.port(listener)
+    url = "http://127.0.0.1:#{port}/job"
+
+    # Warm the HTTP stack before measuring a deadline on a cold test VM.
+    warmup = Task.async(fn -> HTTPClient.get_job(url) end)
+    {:ok, socket} = :gen_tcp.accept(listener, 5_000)
+    {:ok, _} = :gen_tcp.recv(socket, 0, 5_000)
+    :ok = :gen_tcp.send(socket, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+    :gen_tcp.close(socket)
+    assert {:ok, %{}} = Task.await(warmup)
+
+    server =
+      Task.async(fn ->
+        {:ok, stream} = :gen_tcp.accept(listener, 3_000)
+        {:ok, _} = :gen_tcp.recv(stream, 0, 3_000)
+        :ok = :gen_tcp.send(stream, "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n")
+
+        Enum.reduce_while(1..40, 0, fn _, n ->
+          Process.sleep(100)
+
+          case :gen_tcp.send(stream, " ") do
+            :ok -> {:cont, n + 1}
+            {:error, _} -> {:halt, n}
+          end
+        end)
+      end)
+
+    started = System.monotonic_time(:millisecond)
+
+    assert {:error, {:transport, :timeout}} =
+             HTTPClient.get_job(url, request_timeout_ms: 1_000)
+
+    assert System.monotonic_time(:millisecond) - started < 2_000
+    assert Task.await(server, 2_000) in 1..39
+    :gen_tcp.close(listener)
   end
 
   test "bounded responses are assembled and decoded normally" do

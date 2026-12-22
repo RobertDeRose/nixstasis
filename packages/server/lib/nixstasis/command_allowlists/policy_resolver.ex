@@ -43,8 +43,12 @@ defmodule Nixstasis.CommandAllowlists.PolicyResolver do
   def preview(attrs) when is_map(attrs) do
     current_commands = Map.get(attrs, :current_commands, Map.get(attrs, "current_commands", %{})) || %{}
 
-    with {:ok, bounds} <- preflight(attrs),
-         {:ok, selected_entries} <- selected_entries(bounds.entry_ids),
+    with {:ok, bounds} <- preflight(attrs), do: preview_from_bounds(bounds, current_commands)
+  end
+
+  @doc "Resolves a selection already checked by the combined policy preflight."
+  def preview_from_bounds(bounds, current_commands) do
+    with {:ok, selected_entries} <- selected_entries(bounds.entry_ids),
          {:ok, category_entries} <- category_entries(bounds.category_ids) do
       sources = selected_entries ++ category_entries
       grouped = Enum.group_by(sources, & &1.name)
@@ -59,6 +63,7 @@ defmodule Nixstasis.CommandAllowlists.PolicyResolver do
        %{
          commands: commands,
          provenance: provenance(grouped),
+         entry_versions: Map.new(selected_entries, &{&1.id, &1.version}),
          conflicts: conflicts,
          diff: diff(current_commands, commands),
          payload: %{"commands" => commands},

@@ -116,20 +116,27 @@ def signed_token(scoped, role="nixstasis/viewer"):
 def local_config(caddy, filename, backend_port, listen_port):
     """Adapt a deployment Caddyfile into a loopback-only integration-test config.
 
-    Keep only the Nixstasis, FRPS dashboard, and wildcard device host routes, in
-    their adapted order, with their handlers and authorization policies intact.
-    Serve them on listen_port, point every reverse proxy at backend_port, and
-    drop the admin API, TLS automation, and OIDC portal services. Return the
-    JSON-compatible config; failed adaptation or host selection raises.
+    Preserve host order and authorization policies while replacing upstreams.
+
+    Args:
+        caddy: Path to the Caddy executable.
+        filename: Deployment Caddyfile to adapt.
+        backend_port: Port of the local echo server.
+        listen_port: Port for the test proxy.
+
+    Returns:
+        Adapted configuration as a JSON-compatible dictionary.
+
+    Raises:
+        subprocess.CalledProcessError: Caddy rejects the configuration.
+        AssertionError: The expected set of host routes is missing.
     """
     adapted = subprocess.run(
         [caddy, "adapt", "--adapter", "caddyfile", "--config", str(filename)],
         env={**os.environ, **ENV}, capture_output=True, text=True, check=True,
     )
     config = json.loads(adapted.stdout)
-    # Keep the adapted Nixstasis handlers and policy intact. Only replace external
-    # listeners/upstreams and remove unused TLS/OIDC services for this local test.
-    # Keep the adapted route order: named hosts must win over the wildcard.
+    # Named hosts must still match before the wildcard.
     routes = [route for server in config["apps"]["http"]["servers"].values()
               for route in server["routes"]
               if any(host in match.get("host", [])
@@ -248,15 +255,20 @@ class ProxyClaimsTest(unittest.TestCase):
 
     def request(self, port, method, path, authenticated=False, extra_headers=(),
                 scoped=False, host="nixstasis.proxy.test", role="nixstasis/viewer"):
-        """Send forged claim headers and return the proxy's status and body bytes.
+        """Send a local proxy test request and close its connection.
 
-        authenticated adds a genuine signed token for role alongside the forged
-        headers so tests can distinguish trusted claims from client input;
-        scoped selects whether that token carries a device_ids claim. host sets
-        the Host header and defaults to the Nixstasis application host.
-        extra_headers accepts ordered name/value pairs, including repeated fields
-        needed to test Connection nominations. Use the fixed runtime body and
-        always close the local HTTP connection.
+        Args:
+            port: Listening port of the local proxy.
+            method: HTTP request method.
+            path: Request path.
+            authenticated: Include the test identity.
+            extra_headers: Ordered name-value pairs, allowing duplicate names.
+            scoped: Include the test device scope.
+            host: Virtual host under test.
+            role: Role assigned to the test identity.
+
+        Returns:
+            A pair containing the HTTP status and response body bytes.
         """
         headers = dict(FORGED_HEADERS)
         headers["Host"] = host

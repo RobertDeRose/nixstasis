@@ -13,7 +13,6 @@ import (
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/commands"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
@@ -454,7 +453,9 @@ func (e *journeyExecutor) runtimePollWithScripts(ctx context.Context, state *jou
 		},
 	}
 
-	pollResp, err := apiClient.Poll(ctx, state.DeviceID, payload, frp.ConnectionStatus{})
+	pollResp, err := apiClient.Poll(ctx, state.DeviceID, transport.PollRequest{
+		Telemetry: payload, PauseCommands: state.batch.HasPendingResults(state.DeviceID),
+	})
 	if err != nil {
 		return stepOutcome{}, &stepError{
 			Code:            errCodeHTTPRequestFailed,
@@ -463,8 +464,8 @@ func (e *journeyExecutor) runtimePollWithScripts(ctx context.Context, state *jou
 		}
 	}
 
-	if err := executeAndSubmitCommandResults(ctx, apiClient, scriptDir, state.DeviceID, pollResp.Commands); err != nil {
-		return stepOutcome{}, err
+	if err := state.batch.ProcessBatch(ctx, apiClient, commands.NewHandler(scriptDir), state.DeviceID, pollResp.Commands); err != nil {
+		return stepOutcome{}, fmt.Errorf("submit command results: %w", err)
 	}
 
 	if count, err := e.telemetryEventCount(ctx); err == nil {
@@ -912,61 +913,6 @@ func executeScriptsForRuntime(
 	}
 
 	return reports, scriptErrors, nil
-}
-
-func executeAndSubmitCommandResults(
-	ctx context.Context,
-	client *transport.Client,
-	scriptsDir string,
-	deviceID string,
-	commandsFromServer []transport.CommandRequest,
-) error {
-	readyCommands, failures := hydrateCommandPayloadsRuntime(ctx, client, deviceID, commandsFromServer)
-
-	handler := commands.NewHandler(scriptsDir)
-	results := handler.ExecuteBatch(ctx, readyCommands)
-	results = append(results, failures...)
-
-	if len(results) == 0 {
-		return nil
-	}
-
-	if err := client.SendCommandResults(ctx, deviceID, results); err != nil {
-		return fmt.Errorf("submit command results: %w", err)
-	}
-	return nil
-}
-
-func hydrateCommandPayloadsRuntime(
-	ctx context.Context,
-	client *transport.Client,
-	deviceID string,
-	commandsFromServer []transport.CommandRequest,
-) ([]transport.CommandRequest, []transport.CommandResult) {
-	ready := make([]transport.CommandRequest, 0, len(commandsFromServer))
-	failures := make([]transport.CommandResult, 0)
-
-	for _, command := range commandsFromServer {
-		if command.PayloadRef == "" || command.Payload != nil {
-			ready = append(ready, command)
-			continue
-		}
-
-		payload, err := client.FetchCommandPayload(ctx, deviceID, command.PayloadRef)
-		if err != nil {
-			failures = append(failures, transport.CommandResult{
-				CommandID: command.CommandID,
-				Status:    transport.CommandStatusFailed,
-				Error:     "payload_fetch_failed: " + err.Error(),
-			})
-			continue
-		}
-
-		command.Payload = payload
-		ready = append(ready, command)
-	}
-
-	return ready, failures
 }
 
 func shouldEnforceRuntimeBudget() bool {

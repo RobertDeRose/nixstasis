@@ -27,15 +27,16 @@ The context offers workbench actions rather than raw create, update, and delete:
 - `create_draft/2` and `update_draft/3`
 - `render_draft/1` and `validate_draft/2`
 - `queue_test_run/4` and `queue_deployment/4`
-- `ingest_command_results/2`
+- `ingest_command_result/3`
 - `ingest_test_results/3` and `ingest_deployment_results/3`
 - `retry_test_devices/2` and `retry_deployment_devices/2`
 - `cancel_test_run/2` and `cancel_deployment_run/2`
 - `archive_draft/2`
 
 A test run sends `run_script`, which runs the script once without installing it. A deployment sends `install_script`
-with the fixed version. Either one accepts at most 250 devices, and reloads the chosen devices from the database,
-within the operator's scope, before it creates anything.
+with the fixed version. Both accept up to 250 distinct devices. The server canonicalizes UUIDs before counting
+targets, so repeated IDs and case variants count once. It checks the operator's scope and reloads all targets
+before creating the run. An invalid, missing or unauthorized target rejects the entire request.
 
 The device picker searches and sorts in the database, within the operator's scope, and shows at most 50 devices at a
 time. Devices already chosen stay chosen when the search changes, and a 251st device is refused. When the run is
@@ -84,13 +85,20 @@ cannot widen argument permissions or `runtime.read_files`.
 ### Command delivery and results
 
 Commands are queued through `Nixstasis.Devices` and delivered with heartbeats like any other command. Scripts up to
-4,096 bytes travel inside the command. A larger `run_script` payload is stored on the server, and the client fetches it
+4,096 bytes travel inside the command. A larger test or installation payload is stored on the server, and the client fetches it
 from the authenticated `/api/v1` payload endpoint before running it. If the payload is missing, that device's action
 fails and nothing partial runs.
 
-`DeviceCommandController` authenticates each device before passing its results to
-`Nixstasis.Scripts.ingest_command_results/2`. That stamps each result with the device's ID, updates its action, works
-out the overall run status, and tells the LiveView to refresh, without sending any result data in the notification.
+Both result endpoints call `Devices.acknowledge_command_results/2` after authentication. Each known command
+is locked for its device before applying a result. Workbench commands carry an internal marker so a standalone
+script can use any payload reference, including a UUID. The marker stays on the server.
+`Scripts.ingest_command_result/3` locks the workbench run, updates the action and computes the overall status
+from that run's actions. History display limits never affect completion. Acknowledgement commits with the
+action and run. Audits and workbench refreshes follow the commit.
+
+Queueing creates the run, commands and actions in one transaction. Cancellation locks the same run as result
+processing, removes unclaimed commands and fails unfinished actions. Completed actions retain their results.
+The workbench receives a refresh notification after commit. A late result leaves the closed run unchanged.
 
 ### Audit
 

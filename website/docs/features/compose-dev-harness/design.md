@@ -16,13 +16,6 @@ Optional public-fidelity validation may use DuckDNS or a real operator-owned
 domain to test DNS-based ACME behavior, but that path must not be required for
 normal development.
 
-## Source Of Intent
-
-- `website/docs/planned-features.md`, feature `compose-dev-harness`
-- `website/docs/runtime-boundaries.md`
-- `website/docs/modules/deployment-compose.md`
-- `website/docs/modules/server-web.md`
-
 ## Users
 
 - Developers validating remote-access behavior from a laptop.
@@ -198,10 +191,9 @@ there is a concrete implementation need beyond documenting validation steps.
 - `packages/client/cmd/nixstasis/register.go`
 - `packages/client/cmd/nixstasis/poll.go`
 
-## Likely Affected Docs
+## Documentation Impact
 
-- `website/docs/planned-features.md`
-- `website/docs/modules/deployment-compose.md`
+- `website/docs/operations/deployment.md`
 - `website/docs/runtime-boundaries.md`
 - `website/docs/modules/server-web.md`
 - `deploy/compose/README.md`

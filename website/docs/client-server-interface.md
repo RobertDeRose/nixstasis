@@ -120,8 +120,8 @@ generated JSON:API route under `/api/json/device_runtime/devices`, for tools tha
   local-development fallback still works.
 - **Register:** `POST /api/json/device_runtime/devices/register`. Registration is public and uses no device token.
 - **Heartbeat:** `POST /api/json/device_runtime/devices/:device_id/heartbeat` accepts `telemetry`, `connection_status`,
-  `ssh_host_key`, and an optional `command_inventory`. It answers `200` with `data.commands` and, when they apply, a
-  remote-access token and profile and an inventory probe. It does exactly what the `/api/v1` heartbeat does.
+  `ssh_host_key`, `command_inventory`, and `pause_commands`. It answers `200` with `data.commands` and, when applicable,
+  a remote-access token and profile and an inventory probe. It follows the same rules as the `/api/v1` heartbeat.
 - **Command results:** `POST /api/json/device_runtime/devices/:device_id/command_results` accepts `results` and answers
   `202` with `data.acknowledged_count`. Duplicate results are counted the same way as on `/api/v1`.
 - **Command payload:** `GET /api/json/device_runtime/devices/:device_id/command_payloads/:ref` answers `200` with the
@@ -244,6 +244,17 @@ Validation error response when the schema payload is missing or invalid:
 
 A heartbeat authenticates with the device's runtime token. It marks the device as seen (`last_seen_at`), delivers its
 telemetry, and collects any commands or remote-access instructions. A device over its limit gets HTTP `429`.
+
+A heartbeat claims up to 50 commands in queue order. The mock API uses the same batch limit.
+The optional boolean `pause_commands` defaults to `false`. When set to `true`, the server returns an empty
+`data.commands` list and leaves queued commands available for a later heartbeat. Telemetry, inventory, host keys
+and remote access continue normally. The flag applies only to the current request.
+
+Telemetry and command results share the same PostgreSQL storage rules. The server replaces embedded NUL
+characters in string values with U+FFFD. If any key in an object contains NUL, the server escapes NULs as
+`\u0000` and doubles literal backslashes in all keys of that object so distinct fields stay distinct.
+The [telemetry limits](modules/server-monitoring.md#boundaries) apply both before and after normalization.
+An over-limit `/api/v1` heartbeat returns HTTP `413` before any state changes.
 
 Request:
 
@@ -372,6 +383,9 @@ profile version. The server only ever sends a name and a version, never route de
 targets. For example, the `Host: localhost` rewrite used by the `device-bootstrap` route comes from the client's own
 profile, not from the heartbeat.
 
+If a queued command lacks a type, the server sends `type: "unknown"` with the original payload. The client reports
+`FAILED` for that command ID because it cannot execute the command.
+
 Command delivery response:
 
 ```json
@@ -433,8 +447,24 @@ A device that is not approved gets its own error:
 
 ### Command Results
 
-Results are matched to commands by `command_id`. The server acknowledges results for commands it sent to this device,
-and ignores any other IDs.
+Results are matched to the device's commands by `command_id`. Malformed and unknown IDs are ignored. Each
+acknowledgement commits together with its script or policy changes. Repeating a committed result counts
+toward `acknowledged_count` without changing the original outcome or repeating its side effects.
+
+Command results use the same [NUL handling as heartbeat telemetry](#heartbeat).
+
+If a write fails, the server still processes the other results. The `/api/v1` endpoint returns HTTP `503`
+with code `acknowledgement_failed` if any write failed. All successful acknowledgements remain committed.
+
+If the result request fails without an HTTP response, the client keeps the completed batch in memory. This
+includes a timeout or an HTTP/2 connection closing before the reply. HTTP `408`, `429`, `500`, `502`, `503` and
+`504` also trigger a retry. The client sends `pause_commands: true` on subsequent heartbeats and retries the same
+results after each successful heartbeat without executing the commands again.
+
+The same rule applies to the first submission and every retry. After acceptance or a terminal error such as
+HTTP `413`, the next heartbeat can claim new commands. The client logs a rejected submission and releases the
+batch. Rejected results may remain unacknowledged on the server. A restart or a device ID change also clears
+the saved batch.
 
 Request:
 
@@ -644,7 +674,11 @@ device restriction sees the whole fleet.
 ```json
 {
   "data": {
-    "fields": ["device_id", "temperature_c", "created_at"],
+    "fields": [
+      {"path": "device.identity.uuid", "alias": "device_id"},
+      {"path": "scripts.sensor.data.output.temperature", "alias": "temperature_c"},
+      {"path": "meta.timestamp", "alias": "created_at"}
+    ],
     "rows": [
       {
         "device_id": "550e8400-e29b-41d4-a716-446655440000",

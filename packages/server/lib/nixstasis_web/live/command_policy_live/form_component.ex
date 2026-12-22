@@ -1,6 +1,7 @@
 defmodule NixstasisWeb.CommandPolicyLive.FormComponent do
   use NixstasisWeb, :live_component
 
+  alias Nixstasis.CommandAllowlists
   alias Nixstasis.CommandAllowlists.Audit
   alias Nixstasis.CommandAllowlists.CommandEntry
   alias Nixstasis.Domain
@@ -94,75 +95,31 @@ defmodule NixstasisWeb.CommandPolicyLive.FormComponent do
     if socket.assigns.can_manage do
       entry_params = params["command_entry"] || params["form"] || %{}
 
-      case AshPhoenix.Form.submit(socket.assigns.form, params: Map.delete(entry_params, "category_ids")) do
-        {:ok, entry} -> handle_saved_entry(socket, entry, entry_params["category_ids"] || [])
-        {:error, form} -> {:noreply, assign_form(socket, form)}
+      save = fn -> AshPhoenix.Form.submit(socket.assigns.form, params: Map.delete(entry_params, "category_ids")) end
+
+      case CommandAllowlists.save_entry(save, entry_params["category_ids"] || []) do
+        {:ok, entry} ->
+          Audit.emit(audit_action(socket.assigns.action), %{command_entry_id: entry.id, name: entry.name})
+          notify_parent({:saved, entry})
+          {:noreply, push_patch(socket, to: socket.assigns.patch)}
+
+        {:error, %AshPhoenix.Form{} = form} ->
+          {:noreply, assign_form(socket, form)}
+
+        {:error, _} ->
+          {:noreply, put_flash(socket, :error, "Failed to update categories")}
       end
     else
       {:noreply, socket |> put_flash(:error, "Not authorized") |> push_patch(to: socket.assigns.patch)}
     end
   end
 
-  defp handle_saved_entry(socket, entry, category_ids) do
-    case replace_categories(entry.id, category_ids) do
-      :ok ->
-        Audit.emit(audit_action(socket.assigns.action), %{command_entry_id: entry.id, name: entry.name})
-        notify_parent({:saved, entry})
-        {:noreply, push_patch(socket, to: socket.assigns.patch)}
-
-      _ ->
-        {:noreply, put_flash(socket, :error, "Failed to update categories")}
-    end
-  end
-
   defp audit_action(:edit), do: :command_entry_updated
   defp audit_action(_), do: :command_entry_created
 
-  defp replace_categories(entry_id, category_ids) do
-    existing =
-      Domain.list_command_allowlist_entry_categories()
-      |> elem(1)
-      |> Enum.filter(&(&1.command_entry_id == entry_id))
-
-    existing_ids = MapSet.new(Enum.map(existing, & &1.category_id))
-    wanted_ids = MapSet.new(Enum.filter(category_ids, &is_binary/1))
-
-    removals = Enum.filter(existing, &(not MapSet.member?(wanted_ids, &1.category_id)))
-    additions = MapSet.difference(wanted_ids, existing_ids) |> Enum.to_list()
-
-    with :ok <- remove_categories(removals) do
-      add_categories(entry_id, additions)
-    end
-  end
-
-  # Destroy each entry-category join; the destroy action returns bare `:ok`.
-  # Stops at the first failure without restoring joins already destroyed.
-  defp remove_categories(removals) do
-    Enum.reduce_while(removals, :ok, fn join, :ok ->
-      case Domain.destroy_command_allowlist_entry_category(join) do
-        :ok -> {:cont, :ok}
-        _ -> {:halt, {:error, :destroy_failed}}
-      end
-    end)
-  end
-
-  defp add_categories(entry_id, additions) do
-    Enum.reduce_while(additions, :ok, fn category_id, :ok ->
-      case Domain.create_command_allowlist_entry_category(%{
-             command_entry_id: entry_id,
-             category_id: category_id
-           }) do
-        {:ok, _} -> {:cont, :ok}
-        _ -> {:halt, {:error, :create_failed}}
-      end
-    end)
-  end
-
   defp form_params(entry) do
     category_ids =
-      Domain.list_command_allowlist_entry_categories()
-      |> elem(1)
-      |> Enum.filter(&(&1.command_entry_id == entry.id))
+      CommandAllowlists.entry_categories(entry.id)
       |> Enum.map(& &1.category_id)
 
     %{

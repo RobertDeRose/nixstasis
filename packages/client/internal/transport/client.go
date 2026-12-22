@@ -26,6 +26,17 @@ import (
 // ErrDevicePendingApproval indicates registration succeeded but no runtime token has been issued yet.
 var ErrDevicePendingApproval = errors.New("device pending approval")
 
+// A failed Do call leaves the server's decision unknown even when the
+// underlying error has no exported type, as with an HTTP/2 GOAWAY.
+var errNoResponse = errors.New("request failed")
+
+// HTTPStatusError identifies an unexpected response without exposing its body or URL.
+type HTTPStatusError int
+
+func (status HTTPStatusError) Error() string {
+	return fmt.Sprintf("API returned non-success status: %d", status)
+}
+
 const maxAPIResponseBytes = 1 << 20
 
 // Client handles API requests.
@@ -143,21 +154,19 @@ func (c *Client) doJSONWithBearer(ctx context.Context, method, endpoint, bearerT
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		// url.Error includes the URL, which may contain the runtime API key.
+		// Keep the request URL out of errors returned to callers.
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return fmt.Errorf("request failed: %w", err)
+		return fmt.Errorf("%w: %w", errNoResponse, err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
 
-	// Check expected statuses
-	ok := slices.Contains(expectedStatuses, resp.StatusCode)
-	if !ok {
-		return fmt.Errorf("API returned non-success status: %d", resp.StatusCode)
+	if !slices.Contains(expectedStatuses, resp.StatusCode) {
+		return HTTPStatusError(resp.StatusCode)
 	}
 
 	if respBody == nil {
@@ -252,11 +261,11 @@ func (c *Client) RegisterDeviceCredentials(
 
 // PollRequest represents the body of the poll request.
 type PollRequest struct {
+	PauseCommands    bool                      `json:"pause_commands,omitzero"`
 	Telemetry        telemetry.Payload         `json:"telemetry"`
 	ConnectionStatus frp.ConnectionStatus      `json:"connection_status"`
 	CommandInventory *CommandInventoryEvidence `json:"command_inventory,omitempty"`
 	SSHHostKey       string                    `json:"ssh_host_key,omitempty"`
-	// SchemaURLs to be added in Refinement
 }
 
 // CommandStatus represents the outcome of a server-issued command.
@@ -341,26 +350,10 @@ type CommandEvidence struct {
 	Path string `json:"path"`
 }
 
-// Poll sends the collected telemetry payload to the Nixstasis API.
-func (c *Client) Poll(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus) (*PollResponse, error) {
-	return c.PollWithInventoryAndHostKey(ctx, uuid, payload, frpStatus, nil, "")
-}
-
-// PollWithInventory sends telemetry and optional untrusted command inventory evidence to the heartbeat endpoint.
-func (c *Client) PollWithInventory(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *CommandInventoryEvidence) (*PollResponse, error) {
-	return c.PollWithInventoryAndHostKey(ctx, uuid, payload, frpStatus, inventory, "")
-}
-
-// PollWithInventoryAndHostKey sends telemetry, inventory evidence, and the local sshd host public key.
-func (c *Client) PollWithInventoryAndHostKey(ctx context.Context, uuid string, payload telemetry.Payload, frpStatus frp.ConnectionStatus, inventory *CommandInventoryEvidence, sshHostKey string) (*PollResponse, error) {
+// Poll sends a bounded heartbeat with optional inventory and SSH host key evidence.
+func (c *Client) Poll(ctx context.Context, uuid string, reqBody PollRequest) (*PollResponse, error) {
 	endpoint := c.baseURL + fmt.Sprintf("/api/v1/devices/%s/heartbeat", uuid)
-
-	reqBody := PollRequest{
-		Telemetry:        payload,
-		ConnectionStatus: frpStatus,
-		CommandInventory: inventory,
-		SSHHostKey:       sshHostKey,
-	}
+	reqBody.boundTelemetry()
 
 	var response struct {
 		Data PollResponse `json:"data"`
@@ -375,6 +368,22 @@ func (c *Client) PollWithInventoryAndHostKey(ctx context.Context, uuid string, p
 // CommandResultsRequest represents the body sent when returning command results.
 type CommandResultsRequest struct {
 	Results []CommandResult `json:"results"`
+}
+
+// RetryableResultError reports whether an unchanged batch can be resubmitted
+// after an interrupted request or a temporary HTTP failure.
+func RetryableResultError(err error) bool {
+	if status, ok := errors.AsType[HTTPStatusError](err); ok {
+		switch status {
+		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
+			http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		}
+		return false
+	}
+	var networkError net.Error
+	return errors.Is(err, errNoResponse) || errors.As(err, &networkError) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // SendCommandResults posts aggregated command results to the API.

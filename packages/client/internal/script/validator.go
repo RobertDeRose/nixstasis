@@ -66,6 +66,7 @@ type ValidationDetailsError struct {
 	Verbose string
 }
 
+// Error summarizes the validation failures without repeating field details.
 func (v *ValidationDetailsError) Error() string {
 	if v == nil {
 		return ""

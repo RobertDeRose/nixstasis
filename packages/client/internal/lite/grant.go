@@ -38,6 +38,9 @@ func validUUID(s string) bool {
 }
 
 func validateLocal(cfg config.LiteConfig) error {
+	if cfg.NameHandler != "" && !filepath.IsAbs(cfg.NameHandler) {
+		return errors.New("lite.name_handler must be absolute")
+	}
 	if !filepath.IsAbs(cfg.CloudflaredPath) {
 		return errors.New("lite.cloudflared_path must be absolute")
 	}
@@ -50,8 +53,12 @@ func validateLocal(cfg config.LiteConfig) error {
 	if !validOrigin(cfg.Origin) {
 		return errors.New("lite.origin must be an HTTP(S) loopback IP and port")
 	}
+	return validateWebRoutes(cfg.WebRoutes)
+}
+
+func validateWebRoutes(routes []config.LiteWebRoute) error {
 	seen := make(map[string]bool)
-	for _, route := range cfg.WebRoutes {
+	for _, route := range routes {
 		if !webPath.MatchString(route.Path) || path.Clean(route.Path) != route.Path || seen[route.Path] {
 			return errors.New("lite.web_routes requires distinct, exact non-root paths")
 		}

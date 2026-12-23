@@ -59,6 +59,8 @@ const device: Device = {
 	name: "unit",
 	label: "AP-0427",
 	displayName: null,
+	nameSync: null,
+	nameRevision: null,
 	iconHash: null,
 	darkIconHash: null,
 	mac: "AA:BB:CC:DD:EE:FF",

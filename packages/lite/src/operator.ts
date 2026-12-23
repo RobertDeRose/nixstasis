@@ -216,6 +216,10 @@ export function validDisplayName(value: unknown): value is string {
 	return validLabel(value, 64);
 }
 
+/** A missing handler leaves the display name local to the dashboard. */
+export const NAME_SYNC_STATES = ["ready", "pending", "applied", "failed"] as const;
+export type NameSync = (typeof NAME_SYNC_STATES)[number] | null;
+
 /** Dashboard device projection. Times are server epoch milliseconds. */
 export type Device = {
 	id: string;
@@ -223,6 +227,8 @@ export type Device = {
 	mac: string;
 	label: string | null;
 	displayName: string | null;
+	nameSync: NameSync;
+	nameRevision: string | null;
 	iconHash: string | null;
 	darkIconHash: string | null;
 	host: string | null;

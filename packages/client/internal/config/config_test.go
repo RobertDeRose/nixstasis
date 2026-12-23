@@ -201,7 +201,7 @@ func TestLoadReadsLocalScriptArgumentAndFileCapabilities(t *testing.T) {
 
 func TestLiteOptIn(t *testing.T) {
 	cfg, err := GetDefaultConfig()
-	if err != nil || cfg.Lite.Enabled || cfg.Lite.SSHEnabled || len(cfg.Lite.Actions) != 0 || cfg.Lite.Label != "" || cfg.Lite.Host != "" || cfg.Identity.IconPath != "" || cfg.Identity.DarkIconPath != "" {
+	if err != nil || cfg.Lite.Enabled || cfg.Lite.SSHEnabled || len(cfg.Lite.Actions) != 0 || cfg.Lite.NameHandler != "" || cfg.Lite.Label != "" || cfg.Lite.Host != "" || cfg.Identity.IconPath != "" || cfg.Identity.DarkIconPath != "" {
 		t.Fatalf("Lite must default off: %v", err)
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
@@ -214,6 +214,7 @@ lite:
   actions:
     - {id: test, label: Run test, script: /opt/test.stary, async: {status: /var/lib/nixstasis/test.json, timeout: 1h}}
     - {id: flash-leds, label: Flash LEDs, type: quick, script: /opt/flash.stary}
+  name_handler: /opt/name
   label: Front panel
   host: box.local
   team_name: example
@@ -238,8 +239,9 @@ lite:
 		t.Errorf("identity.dark_icon_path = %q", cfg.Identity.DarkIconPath)
 	}
 	want := LiteConfig{
-		Actions: []LiteAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary", Async: &actionjob.Config{Status: "/var/lib/nixstasis/test.json", Timeout: time.Hour}}, {ID: "flash-leds", Label: "Flash LEDs", Type: "quick", Script: "/opt/flash.stary"}},
-		Enabled: true, SSHEnabled: true, TeamName: "example", Zone: "example.test", Origin: "http://127.0.0.1:80",
+		NameHandler: "/opt/name",
+		Actions:     []LiteAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary", Async: &actionjob.Config{Status: "/var/lib/nixstasis/test.json", Timeout: time.Hour}}, {ID: "flash-leds", Label: "Flash LEDs", Type: "quick", Script: "/opt/flash.stary"}},
+		Enabled:     true, SSHEnabled: true, TeamName: "example", Zone: "example.test", Origin: "http://127.0.0.1:80",
 		WebRoutes:       []LiteWebRoute{{Path: "/events", Origin: "https://127.0.0.1:443", ServerName: "unit.example.test"}},
 		CloudflaredPath: "/opt/cloudflared", Label: "Front panel", Host: "box.local",
 	}

@@ -9,6 +9,7 @@ import {
 	validDisplayName,
 	validCatalog,
 	validPercent,
+	NAME_SYNC_STATES,
 	RUN_STATES,
 	SESSION_KINDS,
 	SESSION_STATES,
@@ -52,6 +53,11 @@ function validDevice(d) {
 		typeof d.name !== "string" ||
 		typeof d.mac !== "string" ||
 		!nullableText(d.host) ||
+		(d.nameSync == null
+			? d.nameRevision != null
+			: !NAME_SYNC_STATES.includes(d.nameSync) ||
+				typeof d.nameRevision !== "string" ||
+				!uuid.test(d.nameRevision)) ||
 		(d.uplink !== null && (!d.online || d.pending || !parseUplink(d.uplink))) ||
 		!nullableText(d.label) ||
 		(d.displayName !== null && !validDisplayName(d.displayName)) ||

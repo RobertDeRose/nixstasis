@@ -96,6 +96,18 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 
 	const terminal =
 		sshHost && features.includes("browser-ssh-v1") ? publicKey(data.terminal_key) : null;
+	const supportsName = features.includes("display-name-v1");
+	const result = data.name_result;
+	const ack =
+		result &&
+		typeof result === "object" &&
+		"revision" in result &&
+		typeof result.revision === "string" &&
+		uuid.test(result.revision) &&
+		"success" in result &&
+		typeof result.success === "boolean"
+			? result
+			: null;
 	const supportsActions = features.includes("actions-v1");
 	const catalog = supportsActions ? catalogJSON(data.actions) : null;
 	const label =
@@ -121,11 +133,16 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
     active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
       AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
     fault=?6,label=?7,host=?8,network=?9,action_catalog=?12,
+    name_revision=CASE WHEN ?15 THEN coalesce(name_revision,?18) END,
+    name_sync=CASE WHEN ?15 THEN
+      CASE WHEN name_sync='pending' AND name_revision=?16 THEN ?17
+           ELSE coalesce(name_sync,'ready') END
+    END,
     terminal_key=CASE WHEN ?14 IS NULL OR EXISTS (
       SELECT 1 FROM leases WHERE id=?14 AND device_id=devices.id AND kind='ssh'
         AND hostname LIKE 'term-%' AND phase='waiting'
     ) THEN ?13 ELSE terminal_key END
-    WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope,active_id`).bind(
+    WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope,active_id,name_sync,name_revision,display_name`).bind(
 		seen,
 		Number(web),
 		sshHost,
@@ -141,9 +158,19 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 		catalog,
 		terminal === sshHost ? null : terminal,
 		typeof lease === "string" && lease ? lease : null,
+		Number(supportsName),
+		ack?.revision ?? null,
+		ack?.success ? "applied" : "failed",
+		supportsName ? crypto.randomUUID() : null,
 	);
 	const icon = await iconChange(env.DB, id, data.icon_png, data.dark_icon_png);
-	type HeartbeatRow = { scope: string; active_id: string | null };
+	type HeartbeatRow = {
+		scope: string;
+		active_id: string | null;
+		name_sync: string | null;
+		name_revision: string | null;
+		display_name: string | null;
+	};
 	// Keep these statements adjacent. The icon mutation checks changes() from the authenticated update.
 	const device = icon
 		? (await env.DB.batch<HeartbeatRow>([report, icon]))[0].results[0]
@@ -155,7 +182,12 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 	const selected = supportsActions
 		? await actionGrant(env, id, device.scope, catalog, data.action_result, data.action_progress)
 		: undefined;
-	return json({ commands: [], ...grant, action: selected });
+	// Legacy clients strictly reject unexpected fields. An empty name is an explicit reset.
+	const rename =
+		supportsName && device.name_sync === "pending" && device.name_revision
+			? { revision: device.name_revision, name: device.display_name ?? "" }
+			: undefined;
+	return json({ commands: [], ...grant, action: selected, rename });
 }
 
 /**
@@ -222,6 +254,7 @@ export async function decide(
 
 /**
  * Set a scoped display name, or clear the override with an empty string.
+ * @param nameRevision Opt-in revision at edit time. A missing value permits only a Lite-only edit.
  * @param previous Override shown when editing began, empty if the device supplied the name.
  * @throws Problem for unauthorized requests, invalid input or a conflicting change.
  */
@@ -231,16 +264,24 @@ export async function rename(
 	id: string,
 	name: unknown,
 	previous: unknown,
+	nameRevision: unknown,
 ) {
 	check(user.admin, 403, "Administrator required");
 	check(name === "" || validDisplayName(name), 400, "Enter a display name of up to 64 characters.");
 	check(previous === "" || validDisplayName(previous), 400, "Missing or invalid previous name.");
+	check(
+		nameRevision == null || (typeof nameRevision === "string" && uuid.test(nameRevision)),
+		400,
+		"Invalid name revision.",
+	);
 	const db = env.DB;
 	const [result] = await db.batch([
 		db
-			.prepare(`UPDATE devices SET display_name = NULLIF(?, '')
-			WHERE id = ? AND scope = ? AND status = 'approved' AND display_name IS NULLIF(?, '')`)
-			.bind(name.trim(), id, user.scope, previous),
+			.prepare(`UPDATE devices SET display_name = NULLIF(?, ''),
+    name_revision=CASE WHEN name_sync IS NOT NULL THEN ? END,
+    name_sync=CASE WHEN name_sync IS NOT NULL THEN 'pending' END
+			WHERE id = ? AND scope = ? AND status = 'approved' AND display_name IS NULLIF(?, '') AND name_revision IS ?`)
+			.bind(name.trim(), crypto.randomUUID(), id, user.scope, previous, nameRevision ?? null),
 		audit(db, id, user.subject, "renamed"),
 	]);
 	check(result.meta.changes === 1, 409, "The device changed. Cancel and check the current name.");
@@ -267,7 +308,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 	const pendingMac = user.admin && macAddress.test(mac) ? mac.toLowerCase() : "";
 
 	const [{ results }, review] = await Promise.all([
-		env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
+		env.DB.prepare(`SELECT d.id,d.mac,d.name,d.status,d.scope,d.last_seen,d.web,d.fault,d.active_id,d.label,d.display_name,d.name_sync,d.name_revision,d.host,d.network,d.ssh_host,d.ssh_pin,d.terminal_key,
     d.action_catalog,i.digest AS icon_digest,i.dark_digest,${runColumns},r.percent AS run_percent,
     (SELECT MAX(at) FROM presses WHERE device_id=d.id AND at>?) AS pressed_at,
     l.id AS lease,${ownerMatch} AS owned,l.phase,l.hostname,l.expires,l.kind,l.ssh_key,
@@ -308,6 +349,8 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 					name: d.name,
 					label: d.label,
 					displayName: d.display_name,
+					nameSync: d.name_sync,
+					nameRevision: d.name_revision,
 					iconHash: d.icon_digest,
 					darkIconHash: d.dark_digest,
 					host: d.host,

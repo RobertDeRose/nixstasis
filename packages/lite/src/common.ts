@@ -1,4 +1,4 @@
-import type { Session } from "./operator.ts";
+import type { NameSync, Session } from "./operator.ts";
 
 /** An HTTP failure with a message safe for the caller. */
 export class Problem extends Error {
@@ -31,6 +31,8 @@ export type Device = {
 	action_catalog: string | null;
 	label: string | null;
 	display_name: string | null;
+	name_sync: NameSync;
+	name_revision: string | null;
 	host: string | null;
 	/** Daily egress digest and optional encrypted uplink, cleared after expiry. */
 	network: string | null;

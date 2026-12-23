@@ -79,6 +79,8 @@ type LiteWebRoute struct {
 
 // LiteConfig pins local web, SSH and action policy and optional display metadata.
 type LiteConfig struct {
+	// NameHandler optionally names a local executable that reads a display name update on stdin.
+	NameHandler string `mapstructure:"name_handler"`
 	// Actions are advertised only by the Lite heartbeat. Empty disables custom actions.
 	Actions []LiteAction `mapstructure:"actions"`
 	// Enabled selects the Lite polling loop.
@@ -156,6 +158,7 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("poll.interval", 10*time.Second)
 	v.SetDefault("lite.enabled", false)
 	v.SetDefault("lite.ssh_enabled", false)
+	v.SetDefault("lite.name_handler", "")
 	v.SetDefault("lite.label", "")
 	v.SetDefault("lite.host", "")
 	v.SetDefault("lite.team_name", "")

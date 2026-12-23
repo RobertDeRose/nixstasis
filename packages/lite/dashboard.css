@@ -813,6 +813,9 @@ summary .icon {
 #rename-form .flex {
 	flex-wrap: wrap;
 }
+#rename-note {
+	margin: 0 0 0.75rem;
+}
 #rename-error {
 	color: var(--color-error);
 	margin-bottom: 0.5rem;

@@ -39,6 +39,15 @@ Lite enters a dedicated poll loop before periodic script discovery or the genera
 advertises typed local capabilities. A new capability needs a fixed request and acknowledgment contract,
 bounded lifetime, local opt-in and a safe stop path. The Worker cannot supply a script, executable or origin.
 
+### Device names
+
+Treat the administrator's display name as a separate override. Keep the reported label, enrollment
+identity and connection hostname independent of it. Only an explicit save while the device advertises
+`display-name-v1` queues a change. Compare the name and opt-in revision at save time so a dashboard-only
+edit cannot silently become a device update. Use a revision to associate results with the latest edit.
+A device administrator chooses the local handler. It must be safe to repeat after a lost response
+or restart. Removing the capability cancels pending delivery.
+
 ### Local actions
 
 The same client runs in Full or Lite mode. A device administrator selects local Stary files for the

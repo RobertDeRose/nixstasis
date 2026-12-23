@@ -9,7 +9,8 @@ The original plan is in the [design record](design.md).
 - An administrator checks the MAC and the device's pairing code before admitting it to their scope.
 - A device can supply a [custom icon](../../operations/lite.md#set-a-device-icon) and an optional
   dark theme version. Administrators can set a shared display name or restore the reported name
-  without changing the device hostname.
+  from the dashboard. An optional local handler can apply these edits on the device and report the
+  result at check-in. Enrollment and routing still use the original identity.
 - **Devices**, **Review** and device details show the outbound interface and IP of online approved devices.
   Technicians can search by address. A shared address is a hint and grants no access.
 - A button press prioritizes a device in the list. Technicians can choose **Add for review**

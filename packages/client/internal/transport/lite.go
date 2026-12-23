@@ -83,6 +83,8 @@ type LiteIcons struct {
 
 // LiteReport contains only Lite device metadata and runtime status.
 type LiteReport struct {
+	AcceptName       bool
+	NameResult       *NameResult
 	Icons            LiteIcons
 	Actions          *ActionCatalog
 	Progress         *actionjob.Report
@@ -124,8 +126,21 @@ type ActionResult struct {
 	Success bool   `json:"success"`
 }
 
-// LiteResponse contains independent route and local action decisions.
+// NameChange requests a display name override. An empty name clears the override.
+type NameChange struct {
+	Revision string `json:"revision"`
+	Name     string `json:"name"`
+}
+
+// NameResult acknowledges one revision without sending the handler output.
+type NameResult struct {
+	Revision string `json:"revision"`
+	Success  bool   `json:"success"`
+}
+
+// LiteResponse contains independent route, name and local action decisions.
 type LiteResponse struct {
+	Rename *NameChange
 	LiteGrant
 	Action *ActionRequest
 }
@@ -187,9 +202,10 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 		TerminalKey      string `json:"terminal_key,omitempty"`
 		SSHAuthorizedKey string `json:"ssh_authorized_key,omitempty"`
 		LiteIcons
-		Label  string      `json:"label,omitempty"`
-		Host   string      `json:"host,omitempty"`
-		Uplink *liteUplink `json:"uplink,omitempty"`
+		Label      string      `json:"label,omitempty"`
+		Host       string      `json:"host,omitempty"`
+		Uplink     *liteUplink `json:"uplink,omitempty"`
+		NameResult *NameResult `json:"name_result,omitempty"`
 	}{
 		Capabilities: []string{"cloudflare-web-v1"}, LeaseID: report.LeaseID,
 		Label: report.Label, Host: report.Host, LiteIcons: report.Icons, Uplink: c.liteSource.Swap(nil),
@@ -207,6 +223,10 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 			body.SSHAuthorizedKey = report.SSHAuthorizedKey
 		}
 	}
+	if report.AcceptName {
+		body.Capabilities = append(body.Capabilities, "display-name-v1")
+		body.NameResult = report.NameResult
+	}
 	if report.Actions != nil || report.Progress != nil || report.Result != nil {
 		body.Capabilities = append(body.Capabilities, "actions-v1")
 		body.Actions, body.Result, body.Progress = report.Actions, report.Result, report.Progress
@@ -217,25 +237,31 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 	endpoint := c.baseURL + "/api/v1/devices/" + id + "/heartbeat"
 	if err := c.doDeviceJSON(ctx, http.MethodPost, endpoint, body, &raw, http.StatusOK, http.StatusAccepted); err != nil {
 		c.liteSource.Store(nil)
-		if failure, ok := errors.AsType[*transportIOError](err); ok {
-			// Expose timeouts separately so SSH can withdraw immediately even when
-			// the transport times out before the polling context.
-			if timeout, ok := errors.AsType[net.Error](failure); ok && timeout.Timeout() {
-				return LiteResponse{}, errors.Join(ErrLiteUnavailable, context.DeadlineExceeded)
-			}
-			return LiteResponse{}, ErrLiteUnavailable
-		}
-		return LiteResponse{}, liteRequestError("failed Lite heartbeat", err)
+		return LiteResponse{}, heartbeatError(err)
 	}
 	return decodeLiteHeartbeat(raw, report)
 }
 
-// decodeLiteHeartbeat keeps optional actions independent of route validation.
+// heartbeatError preserves transport failures for the local loss watchdog.
+func heartbeatError(err error) error {
+	if failure, ok := errors.AsType[*transportIOError](err); ok {
+		// Expose timeouts separately so SSH can withdraw immediately even when
+		// the transport times out before the polling context.
+		if timeout, ok := errors.AsType[net.Error](failure); ok && timeout.Timeout() {
+			return errors.Join(ErrLiteUnavailable, context.DeadlineExceeded)
+		}
+		return ErrLiteUnavailable
+	}
+	return liteRequestError("failed Lite heartbeat", err)
+}
+
+// decodeLiteHeartbeat keeps optional actions and renames independent of route validation.
 func decodeLiteHeartbeat(raw jsontext.Value, report LiteReport) (LiteResponse, error) {
 	var response struct {
 		Data struct {
 			LiteGrant
 			Action   jsontext.Value   `json:"action"`
+			Rename   jsontext.Value   `json:"rename"`
 			Commands []jsontext.Value `json:"commands"`
 		} `json:"data"`
 	}
@@ -244,6 +270,16 @@ func decodeLiteHeartbeat(raw jsontext.Value, report LiteReport) (LiteResponse, e
 		return LiteResponse{}, errors.New("invalid Lite heartbeat response")
 	}
 	result := LiteResponse{LiteGrant: response.Data.LiteGrant}
+	if report.AcceptName && len(response.Data.Rename) > 0 {
+		// A missing or null name must never be interpreted as a reset.
+		var change struct {
+			Revision string  `json:"revision"`
+			Name     *string `json:"name"`
+		}
+		if err := json.Unmarshal(response.Data.Rename, &change, json.RejectUnknownMembers(true)); err == nil && change.Name != nil {
+			result.Rename = &NameChange{Revision: change.Revision, Name: *change.Name}
+		}
+	}
 	if report.Actions != nil && len(response.Data.Action) > 0 {
 		var req ActionRequest
 		if err := json.Unmarshal(response.Data.Action, &req, json.RejectUnknownMembers(true)); err == nil && req.Revision == report.Actions.Revision {

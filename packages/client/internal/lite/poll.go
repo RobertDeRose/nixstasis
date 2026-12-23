@@ -48,6 +48,7 @@ type lease struct {
 func (l lease) ssh() bool { return l.authorization.SessionRef != "" }
 
 type session struct {
+	names   nameHandler
 	actions actionRunner
 	icons   transport.LiteIcons // Offered until the first successful heartbeat.
 
@@ -163,6 +164,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		s.fail("SSH host key changed or unavailable")
 	}
 	report := transport.LiteReport{
+		AcceptName: s.cfg.NameHandler != "", NameResult: s.names.report(),
 		Actions: s.actions.available(), Result: s.actions.result, Progress: s.actions.observe(), Icons: s.icons,
 		Status: s.status(ctx), LeaseID: s.active.leaseID, Label: s.cfg.Label, Host: s.cfg.Host,
 		SSHHostKey:       s.access.hostKey,
@@ -196,6 +198,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 	s.icons = transport.LiteIcons{}
 	s.apply(ctx, response.LiteGrant, requested)
 	s.actions.receive(ctx, response.Action)
+	s.names.receive(ctx, s.cfg.NameHandler, response.Rename)
 }
 
 // apply renews a live connector only for the same lease and route. A replacement

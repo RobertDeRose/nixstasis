@@ -282,15 +282,25 @@ If the interface is unknown, only the IP appears. Older clients and offline devi
 Use **Open device** for access.
 
 **Device name** uses the reported hostname without the trailing `.local`. If no host is configured,
-it uses the enrollment name. Renaming a device changes its display title only.
+it uses the enrollment name. The display title has a separate override.
 
 **Shared public IP** means the device and your browser appear to use the same public address.
 They can still be at different sites. Press the physical button to move a device to the top of the list.
 If the device offers **Flash LEDs**, press it once and look for the pattern.
 
 Administrators can rename an approved device for everyone in their scope. Open the device, tap the
-pencil beside its name, enter a display name and choose **Save**. To undo a rename, tap the pencil and
-choose **Use reported name**. The device keeps its hostname and active connections.
+pencil beside its name, enter a display name and choose **Save**. The editor tells you whether the
+change also goes to the device. If the device supports renaming, the title changes immediately and
+the device receives the latest edit when it checks in. Watch the status under the title. If the
+handler fails, correct the local problem, reopen the editor and choose **Save and retry**.
+
+Choose **Use reported name** to remove an override. When there is no Lite override, **Clear device
+override** asks a supporting device to clear its local override. Connecting a handler leaves existing
+names alone. To apply an existing Lite name, open the editor and save it again.
+
+To opt a client in, set `lite.name_handler` to the absolute path of a local executable and restart
+the poller when idle. The [handler contract](../reference/lite.md#device-name-handler) describes
+how to receive changes and report success. Leave the setting empty for dashboard-only names.
 
 Choose **Add for review** on the same device row as soon as you identify it. The control changes to
 **In review** and the review count updates without leaving the list. Tap **In review** to undo the selection.

@@ -341,3 +341,32 @@ func TestLiteHeartbeatSnapshotsSocketAddress(t *testing.T) {
 		t.Fatal("unexpected interface label format")
 	}
 }
+
+func TestLiteNameExchange(t *testing.T) {
+	const id = "8c353d65-c351-4e6a-9a6f-16ac9dd89d9c"
+	for _, enabled := range []bool{false, true} {
+		client := liteTestClient(func(req *http.Request) string {
+			var body struct {
+				Features []string    `json:"capabilities"`
+				Ack      *NameResult `json:"name_result"`
+			}
+			if err := json.UnmarshalRead(req.Body, &body); err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(body.Features, "display-name-v1") != enabled || (body.Ack != nil) != enabled || enabled && (body.Ack.Success || body.Ack.Revision != id) {
+				t.Fatalf("bad capability or acknowledgement %+v", body)
+			}
+			return `{"data":{"commands":[],"rename":{"revision":"` + id + `","name":""}}}`
+		})
+		reply, err := client.LiteHeartbeat(t.Context(), "board", LiteReport{AcceptName: enabled, NameResult: &NameResult{Revision: id}})
+		if err != nil || (reply.Rename != nil) != enabled || enabled && (reply.Rename.Name != "" || reply.Rename.Revision != id) {
+			t.Fatalf("reset = %+v, %v", reply.Rename, err)
+		}
+	}
+	for _, payload := range []string{`{}`, `{"revision":"r"}`, `{"revision":"r","name":null}`, `{"name":"ok","executable":"tool"}`, `42`} {
+		response, err := decodeLiteHeartbeat([]byte(`{"data":{"commands":[],"rename":`+payload+`}}`), LiteReport{AcceptName: true})
+		if err != nil || response.Rename != nil {
+			t.Fatalf("malformed optional rename affected heartbeat: %+v, %v", response.Rename, err)
+		}
+	}
+}

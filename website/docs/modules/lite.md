@@ -65,7 +65,11 @@ The Worker decides who can connect. The agent controls which local service the t
   transaction. Revoking or reassigning a device removes obsolete selections.
   `views.js`, `ssh.js` and `dialog.js` render the
   device views, SSH controls and dialogs using `dom.js`. `rename.js` keeps display name edits tied to
-  the selected device and operator through dashboard refreshes.
+  the selected device and operator through dashboard refreshes. It retains the initial name and
+  opt-in revision for the conditional write in `src/devices.ts`.
+- `internal/lite/name.go` runs the configured name handler independently of actions and access.
+  It reports the result of one revision on the next heartbeat. The Worker returns the latest
+  pending edit until the matching result arrives or the device withdraws support.
 - The dashboard bundles Full's logo and Noto Sans font. `public/appearance.js` applies the saved theme
   before the first paint on the dashboard and connection page. `dashboard/theme.js` handles changes
   and keeps tabs in sync. `dashboard.css` follows Full's default Coherent Current colors in both modes.

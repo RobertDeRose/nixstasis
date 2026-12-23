@@ -87,6 +87,8 @@ also apply to explicitly configured intervals.
 - `lite.label` and `lite.host` are optional display values. The Go client accepts them and the Worker ignores
   malformed values. Both start with an ASCII letter or digit. Labels allow up to 48 characters including
   letters, digits, spaces, underscores, dots and hyphens. Hosts allow up to 127 letters, digits, dots and hyphens.
+- `lite.name_handler` defaults to an empty string. An absolute executable path enables the
+  [device name handler](#device-name-handler).
 - `lite.actions` defaults to an empty list. Register up to 12 local files with an absolute `.stary`
   path in `script`, a unique `id` matching `^[a-z][a-z0-9-]{0,31}$` and a unique `label` following
   the same rules as `lite.label`. Invalid or duplicate entries, unreadable scripts, invalid front
@@ -124,7 +126,7 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
 
 `{id}/heartbeat` accepts the following fields.
 
-- `capabilities` lists `cloudflare-web-v1` and optionally `cloudflare-ssh-v1`, `browser-ssh-v1` and `actions-v1`.
+- `capabilities` lists `cloudflare-web-v1` and optionally `cloudflare-ssh-v1`, `browser-ssh-v1`, `display-name-v1` and `actions-v1`.
 - `connection_status` contains boolean `active`, optional boolean `in_use` and optional string `error`.
   Report the current `remote_access_lease_id` with connector status. Set `in_use` only for traffic
   observed on that active connector. Omit it for readiness alone.
@@ -142,6 +144,11 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
   The client sends the images until its first successful heartbeat after startup. Omitting `icon_png`
   retains both images. Sending it alone replaces the default and removes any dark override. An empty
   `icon_png` clears both.
+
+With `display-name-v1`, the Worker returns `data.rename` only for a pending edit. The object holds
+`revision` (UUID) and `name` (string). Send `name_result` with that `revision` and a boolean `success`
+on a later authenticated heartbeat. Only the current pending revision accepts a result. Omitting
+the capability drops the pending edit and its revision. Restoring support never replays old edits.
 
 With `actions-v1`, `actions` carries a `revision` (26 uppercase base32 characters) and `items`, each
 containing `id`, `label`, `type` (`quick` or `menu`) and, for background jobs, `timeout` in seconds.
@@ -263,6 +270,9 @@ public IP. An address match grants no access. The following fields can be null.
   Revoking the device removes both images.
 - `displayName` holds the administrator's override or null. Heartbeats update the reported `label`
   independently. The dashboard searches both values.
+- `nameSync` and `nameRevision` are both null for dashboard-only names. A supporting device has a
+  revision UUID and a state of `ready` (no request), `pending`, `applied` or `failed`. The revision
+  changes with each new opt-in and each save, including retries.
 - `actions` contains the public registration or null. `run` contains the last request's `id`, `label`,
   `type` (`quick` or `menu` at submission) and `state` or is null. The states are `queued`, `sent`, `running`, `succeeded`, `failed`, `cancelled`,
   `expired` and `unconfirmed`. Optional fields include `tracked`, `busy`, `message` and `exitCode`.
@@ -290,17 +300,17 @@ deadline. An expired reservation or invalid destination ends setup.
 For pending decisions, send the `scope` from the displayed snapshot. The Worker returns HTTP 409 if the
 scope or enrollment state has changed. A rejection with pairing fields cannot revoke an approved device.
 
-| Action     | Body field                 | Preconditions and effect                                                                                                                |
-|------------|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
-| `approve`  | `code`, `scope`            | Administrator matches the pending device's pairing code and assigns the displayed scope.                                                |
-| `reject`   | `code`, `scope` if pending | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
-| `rename`   | `name`, `previous`         | Administrator changes or clears the display name of an approved device in scope.                                                        |
-| `run`      | Six fields below           | Request one advertised action on an online device in scope. Only one request can be pending per device.                                 |
-| `open`     | None                       | Reserve web access on an online device advertising web support.                                                                         |
-| `pin-ssh`  | `fingerprint`              | Administrator supplies the reported key's `SHA256:…` fingerprint. Requires an online device, a new pin and no lease, including cleanup. |
-| `ssh`      | `publicKey`                | SSH operator supplies a temporary Ed25519 key distinct from the online device's verified, pinned key.                                   |
-| `terminal` | None                       | SSH operator reserves the device's advertised temporary key for the browser terminal on a pinned device.                                |
-| `close`    | `lease`                    | Owner or scoped administrator stops the matching lease by UUID.                                                                         |
+| Action     | Body field                         | Preconditions and effect                                                                                                                |
+|------------|------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `approve`  | `code`, `scope`                    | Administrator matches the pending device's pairing code and assigns the displayed scope.                                                |
+| `reject`   | `code`, `scope` if pending         | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
+| `rename`   | `name`, `previous`, `nameRevision` | Administrator changes or clears the display name of an approved device in scope.                                                        |
+| `run`      | Six fields below                   | Request one advertised action on an online device in scope. Only one request can be pending per device.                                 |
+| `open`     | None                               | Reserve web access on an online device advertising web support.                                                                         |
+| `pin-ssh`  | `fingerprint`                      | Administrator supplies the reported key's `SHA256:…` fingerprint. Requires an online device, a new pin and no lease, including cleanup. |
+| `ssh`      | `publicKey`                        | SSH operator supplies a temporary Ed25519 key distinct from the online device's verified, pinned key.                                   |
+| `terminal` | None                               | SSH operator reserves the device's advertised temporary key for the browser terminal on a pinned device.                                |
+| `close`    | `lease`                            | Owner or scoped administrator stops the matching lease by UUID.                                                                         |
 
 For `run`, send exactly six strings from the reviewed snapshot.
 
@@ -312,9 +322,10 @@ For `run`, send exactly six strings from the reviewed snapshot.
 A changed operator, device identity or revision, a busy slot or lost eligibility returns HTTP 409.
 Refresh and review the target again. A routine heartbeat with the same details preserves the selection.
 
-For `rename`, send the previous `displayName` in `previous`, using an empty string for null. Send a
-single line of up to 64 characters in `name` or an empty string to restore the reported name. HTTP 409
-means the previous value, scope or enrollment state no longer matches. Refresh before editing again.
+For `rename`, send the initial `displayName` in `previous`, using an empty string for null. Include
+the `nameRevision` from that same snapshot. Omitting it permits dashboard-only edits. Send a single
+line of up to 64 UTF-16 code units in `name` or an empty string to restore the reported name. HTTP 409
+means the previous value, revision, scope or enrollment state changed. Refresh before editing again.
 
 `GET /api/operator/activity` returns the operator's `email`, `scope` and up to 250 `entries` ordered
 by descending queue time and request ID. Each entry contains the same history fields as the
@@ -428,3 +439,18 @@ custom action, or null for enrollment, renaming and pinning.
   `action-failed` or `action-unconfirmed`.
 - Access records `requested`, `ssh-requested` or `terminal-requested`, `provisioned`, `failed`, `stopped`, `withdrawn` and `closed`.
   `stopped` records an operator's request. `closed` records completed cleanup.
+
+## Device name handler
+
+Set `lite.name_handler` to an absolute path. The client runs that executable as the poller user
+with no arguments, a five-second timeout and only `PATH=/usr/bin:/bin` and `LANG=C.UTF-8` in the
+environment. Read one JSON object from standard input through EOF.
+
+```json
+{"revision":"cff9fa52-3413-45c0-af3b-e53b536c8445","name":"West entrance"}
+```
+
+Apply the name as data. Only an explicit empty string clears the local override. Return zero for
+success. A timeout or nonzero exit reports failure and leaves the dashboard title in place. Handler
+output is discarded. The poller runs at most one handler at a time and retains results across failed
+heartbeats. Make the operation idempotent because a restart before acknowledgment can repeat it.

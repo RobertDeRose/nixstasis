@@ -57,7 +57,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	const input = await body(req);
 	switch (op) {
 		case "rename":
-			await rename(env, user, id, input.name, input.previous);
+			await rename(env, user, id, input.name, input.previous, input.nameRevision);
 			break;
 		case "approve":
 		case "reject":

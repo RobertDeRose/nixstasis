@@ -256,6 +256,7 @@
 							<form id="rename-form" hidden>
 								<label for="display-name">Display name</label>
 								<input id="display-name" autocomplete="off" maxlength="64" required />
+								<p id="rename-note" class="hint" hidden></p>
 								<p id="rename-error" role="alert" hidden></p>
 								<div class="flex">
 									<button type="submit" id="rename-save" class="primary">Save</button>
@@ -265,7 +266,8 @@
 									</button>
 								</div>
 							</form>
-							<p class="hint"></p>
+							<p id="name-status" class="hint" role="status" hidden></p>
+							<p id="device-hint" class="hint"></p>
 							<div class="actions flex"></div>
 						</div>
 					</div>

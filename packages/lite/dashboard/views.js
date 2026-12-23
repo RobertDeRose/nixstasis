@@ -188,7 +188,7 @@ function showDetail(d, view) {
 	text(el("detail-title"), ssh || d.ssh ? "Device access" : "Device web UI");
 	text(el("access-label"), ssh ? "SSH access" : "Web access");
 	text(child(detail, "h1"), name(d));
-	text(child(detail, ".hint"), deviceHint(d, now, found.has(d.id)));
+	text(child(detail, "#device-hint"), deviceHint(d, now, found.has(d.id)));
 	text(child(detail, ".status"), deviceStatus(d));
 	text(child(detail, ".seen"), age(d.lastSeen, now));
 	text(child(detail, ".mac"), d.mac);
@@ -445,7 +445,7 @@ export function updateTimes({ model, now }) {
 		if (!root) continue;
 
 		if (pressed(d, now)) {
-			if (root === detail) text(child(root, ".hint"), deviceHint(d, now));
+			if (root === detail) text(child(root, "#device-hint"), deviceHint(d, now));
 			else text(child(root, ".matches small"), age(d.pressedAt, now));
 		}
 	}

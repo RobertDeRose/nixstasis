@@ -63,7 +63,7 @@ function updateAccess(root, d, view) {
 			: undefined;
 	const link = child(web, "a", HTMLAnchorElement);
 	const open = child(web, '[data-action="open"]', HTMLButtonElement);
-	const close = child(web, '[data-action="close"]', HTMLButtonElement);
+	const close = child(root, '[data-action="close"]', HTMLButtonElement);
 	const busy = !!action;
 	const ssh = accessKind(d, action) === "ssh";
 	const status = accessStatus(d, view.now, action, url, view.fresh);
@@ -83,11 +83,11 @@ function updateAccess(root, d, view) {
 	close.hidden = !canClose(d.session) || (ssh && compact && !url);
 	close.disabled = busy;
 	web.setAttribute("aria-busy", String(busy));
-	const connection = child(web, ".connection");
+	const connection = child(root, ".connection");
 	text(connection, ssh && compact ? "SSH · " + status : status);
 	const showProgress = !!d.session || busy || (d.failed && !!choice);
 	connection.hidden = !status || (compact && (!!url || !showProgress));
-	web.hidden = compact && open.hidden && link.hidden && connection.hidden && close.hidden;
+	web.hidden = compact && open.hidden && link.hidden;
 }
 
 /**
@@ -171,8 +171,16 @@ function setupUnit(root) {
 	image.onerror = () => image.classList.remove("loaded");
 	child(root, ".actions").prepend(el("controls", HTMLTemplateElement).content.cloneNode(true));
 	const web = el("web-controls", HTMLTemplateElement).content.cloneNode(true);
-	if (root === detail) child(root, ".access").append(web);
-	else child(root, ".quick").after(web, child(root, ".more-actions"));
+	const status = el("connection-status", HTMLTemplateElement).content.cloneNode(true);
+	const stop = el("stop-access", HTMLTemplateElement).content.cloneNode(true);
+	if (root === detail) {
+		child(root, ".access").append(web);
+		child(root, ".web").append(status, stop);
+	} else {
+		child(root, ".quick").after(web, child(root, ".more-actions"));
+		child(root, ".uplink").after(status);
+		child(root, ".text-actions").prepend(stop);
+	}
 }
 
 setupUnit(detail);

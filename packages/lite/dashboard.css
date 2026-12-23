@@ -504,7 +504,15 @@ li {
 	padding: 1rem;
 }
 li .actions {
+	flex-direction: column;
+	align-items: stretch;
+}
+li .action-buttons,
+li .text-actions {
 	justify-content: flex-end;
+}
+li .action-buttons:not(:has(> :not([hidden]))) {
+	display: none;
 }
 li:where(:nth-child(even)) {
 	background: color-mix(in oklab, var(--color-base-200) 45%, transparent);
@@ -647,9 +655,6 @@ li.pressed {
 	background: var(--color-warning);
 	color: var(--color-warning-content);
 }
-.actions {
-	flex-wrap: wrap;
-}
 li .more-actions {
 	gap: 0;
 }
@@ -660,11 +665,6 @@ li .more-actions {
 	display: block;
 	width: 100%;
 	margin-top: 0.5rem;
-}
-li .review-row {
-	display: flex;
-	flex-basis: 100%;
-	justify-content: flex-end;
 }
 li .confirm {
 	min-width: 7rem;
@@ -695,15 +695,7 @@ li .confirm:not([aria-pressed])::before {
 	height: 1rem;
 }
 li .web {
-	gap: 0.5rem;
-	text-align: center;
-	font-size: 0.875rem;
-}
-li .connection {
-	max-width: 11rem;
-}
-li .web .link {
-	white-space: nowrap;
+	display: contents;
 }
 .lamp svg {
 	display: block;
@@ -825,6 +817,9 @@ summary .icon {
 	color: var(--color-error);
 	margin-bottom: 0.5rem;
 	font-size: 0.875rem;
+}
+.hero .action-buttons {
+	display: contents;
 }
 .hero .actions {
 	margin-top: 20px;
@@ -1051,6 +1046,8 @@ dialog input {
 	}
 	li .actions {
 		grid-column: 1/-1;
+	}
+	li .action-buttons {
 		justify-content: flex-start;
 	}
 }
@@ -1115,42 +1112,23 @@ dialog input {
 		font-size: 0.75rem;
 		padding: 0.1875rem 0.4375rem;
 	}
-	li .actions {
+	li .action-buttons {
 		align-items: stretch;
 	}
-	/* Let the quick action and web controls share one row, including during a session. */
-	li .web {
-		display: contents;
-	}
-	li .actions :is(button, .button, .connection) {
-		flex: 1 1 0;
+	li .actions :is(button, .button) {
 		min-height: 2.75rem;
 		padding: 0.5rem 0.25rem;
 		gap: 0.25rem;
 		font-size: 0.8125rem;
 	}
-	li .connection {
-		align-content: center;
-		max-width: none;
+	li .action-buttons :is(button, .button) {
+		flex: 1 1 0;
 	}
-	li .actions .quick,
-	li .actions .web :is(button:not(.link), .button, .connection) {
-		flex-basis: 40%;
-	}
-	li .web .link {
+	li .action-buttons .more-actions {
 		flex: none;
-		order: 2;
+		padding-inline: 0.5rem;
 	}
-	li .actions .more-actions {
-		flex: 0 0 auto;
-		padding-inline: 0.75rem;
-	}
-	/* Keep review below the 40% primary controls, alongside Actions when present. */
-	li .review-row {
-		flex: 1 0 60%;
-	}
-	li .actions .confirm {
-		flex: 0 1 auto;
+	li .text-actions .link {
 		padding-inline: 0.5rem;
 	}
 	.back {
@@ -1200,9 +1178,6 @@ dialog input {
 	}
 	li .identity .lamp {
 		width: 1.625rem;
-	}
-	li .web .link {
-		flex-basis: 100%;
 	}
 	.actions .icon {
 		width: 0.875rem;

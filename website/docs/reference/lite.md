@@ -18,7 +18,8 @@ apply to Lite. The [Full device API](openapi/index.md) runs on Phoenix.
   no effect on permissions, group membership or enrollment.
 - `ENTRA_PHOTOS` contains the public `tenantId` and `clientId` UUIDs for
   [automatic photos](../operations/lite.md#refresh-photos-at-sign-in). Both default to empty strings.
-  Filling either field disables imported profiles. Both must be valid to enable Graph requests.
+  Both must be valid to enable Graph requests alongside saved photos. An incomplete or invalid
+  configuration disables both Graph requests and imported profiles.
 - `WEB_PATHS` is a JSON object keyed by enrollment UUID. The default `{}` opens every web UI at `/`.
   A configured path starts with `/` and contains at most 1,024 characters. Segments use ASCII letters,
   digits, underscores, hyphens and dots. Segments cannot start with a dot or be empty. A single trailing
@@ -220,14 +221,16 @@ connection details. The owner and scoped administrators can close the lease.
 ### Account labels
 
 `GET /api/operator/profile` returns the verified `email` and `scope` plus nullable `fullName` and
-`scopeName`. With automatic photos, `entraPhotos` contains the configured tenant and client IDs.
+`scopeName`. If the verified email has a saved photo, `avatarJpeg` contains a base64 JPEG limited to
+16 KiB of text. With automatic photos, `entraPhotos` also contains the tenant and client IDs.
 The browser fetches the current account's name and 48 × 48 JPEG directly from Graph. Only a
-matching tenant and email can supply display fields. The Worker receives no Graph token or image.
-With manual imports, the response can include `avatarJpeg`, a base64 JPEG limited to 16 KiB of text.
+matching tenant and email can supply display fields. The browser keeps the saved photo if sign-in
+fails or Graph has no usable image. Graph tokens and new photos stay in browser memory.
 
-The verified Access name takes precedence. Manual imports can supply a missing name before the
-Access identity lookup. Automatic mode fills any remaining gap from Graph. Missing names fall back
-to the email prefix, missing photos to initials and missing group labels to the scope ID.
+The verified Access name takes precedence. With both directory identifiers empty, the imported
+name can fill a gap before the Access identity lookup. Automatic mode fills any remaining gap
+from Graph. Missing names fall back to the email prefix, missing photos to initials and missing
+group labels to the scope ID.
 
 The Worker checks the email returned by [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/#user-identity)
 against the verified operator. It reads the profile name or OIDC `name` and looks for a group whose

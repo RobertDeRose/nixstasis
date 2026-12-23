@@ -267,7 +267,7 @@ export type Profile = {
 	scopeName: string | null;
 	/** Optional base64 JPEG, served only to the account owner. */
 	avatarJpeg?: string;
-	/** When configured, fetch from this directory instead of the imported profile. */
+	/** Refresh the saved photo from this directory for the current page only. */
 	entraPhotos?: EntraPhotos;
 };
 

@@ -57,20 +57,19 @@ export async function operatorProfile(req: Request, env: Env, user: Operator): P
 		scopeName: label(env.SCOPE_NAMES?.[scope]),
 	};
 	const directory = env.ENTRA_PHOTOS;
-	if (directory?.tenantId || directory?.clientId) {
-		// Never fall back to an imported photo from a different directory.
-		if (uuid.test(directory.tenantId) && uuid.test(directory.clientId))
-			profile.entraPhotos = { tenantId: directory.tenantId, clientId: directory.clientId };
-	} else {
-		// The caller cannot select another email. A missing sync or unavailable
-		// database must never suppress a verified name or affect authorization.
+	const automatic = directory?.tenantId || directory?.clientId;
+	if (automatic && uuid.test(directory.tenantId) && uuid.test(directory.clientId)) {
+		profile.entraPhotos = { tenantId: directory.tenantId, clientId: directory.clientId };
+	}
+	// Look up only the verified operator. A partial directory configuration stays disabled.
+	if (!automatic || profile.entraPhotos) {
 		try {
 			const saved = await env.DB.prepare(
 				"SELECT display_name, avatar_jpeg FROM operator_profiles WHERE email = ?",
 			)
 				.bind(email)
 				.first<{ display_name: string; avatar_jpeg: string | null }>();
-			profile.fullName ??= displayName(saved?.display_name);
+			if (!automatic) profile.fullName ??= displayName(saved?.display_name);
 			if (validAvatar(saved?.avatar_jpeg)) profile.avatarJpeg = saved.avatar_jpeg;
 		} catch {
 			// An operator can use Lite even before the optional photo is available.

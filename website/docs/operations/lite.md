@@ -74,15 +74,18 @@ To use the directory that signs operators in, configure the existing single-tena
    Both identifiers are public. Keep secrets out of the dashboard.
 
 Lite tries [silent sign-in](https://learn.microsoft.com/en-us/entra/msal/javascript/browser/login-user#silent-login-with-ssosilent)
-when the dashboard loads or detects a new Access session. If the browser blocks it, select
-**Load Microsoft photo** to sign in through a popup. The dashboard shows initials if a photo is
-unavailable. A guest may have a photo only in their home directory. Lite stays in the configured
-tenant and ignores any imported profile while automatic lookup is enabled.
+when the dashboard loads or detects a new Access session. If you have a saved photo, Lite shows
+it immediately. A matching Microsoft photo replaces it for the current page only. If silent sign-in
+fails or Microsoft has no photo, the saved image stays visible.
+
+Without a saved photo, Lite shows initials while it checks Microsoft. If silent sign-in fails,
+select **Load Microsoft photo** to try again through a popup.
 
 ### Sync a Microsoft Graph profile
 
-For manual imports, leave both `ENTRA_PHOTOS` identifiers empty. To show a photo and provide a
-fallback name, sync your own Microsoft profile after applying D1 migrations.
+After applying D1 migrations, you can import a photo to use on its own or as a fallback for
+automatic lookup. This helps guests whose photo exists only in their home directory. Leave both
+`ENTRA_PHOTOS` identifiers empty to also use the imported name when Access supplies no name.
 Run this from `packages/lite` on a trusted workstation with the Azure CLI signed in to your
 home tenant and the project `cf` CLI authorized to write the Lite database. A guest account
 may have no photo in the directory used for sign-in.
@@ -96,8 +99,9 @@ node scripts/sync-profile.mjs "$D1_ID" "$LITE_EMAIL" "$HOME_TENANT_ID"
 
 The command checks the signed-in account's Graph mail against the operator address, ignoring
 case. It copies the display name and [48 × 48 photo](https://learn.microsoft.com/en-us/graph/api/profilephoto-get)
-to D1. The Microsoft token stays on the workstation. The Access app needs no Graph permissions.
-Repeat the command to refresh the copy and reload the dashboard. A missing photo restores initials.
+to D1. The Microsoft token stays on the workstation. The import itself requires no
+Graph permissions on the Access app. Repeat the command to refresh the copy and reload the
+dashboard. A successful sync that finds no photo clears the saved image.
 A failed request or mismatched account leaves stored data unchanged.
 
 The copy persists until replaced or deleted. Remove it when offboarding an operator or before

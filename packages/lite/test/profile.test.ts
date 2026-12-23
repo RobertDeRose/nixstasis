@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import { fetchProfile } from "../dashboard/api.js";
 import { admin, call, config, other, signed } from "./fixtures.ts";
 
 const path = "/api/operator/profile";
@@ -172,7 +173,7 @@ it("exposes only the signed Access issue time as a profile refresh signal", asyn
 	}
 });
 
-it("prefers the signed-in directory and never leaks an imported avatar into that profile", async () => {
+it("returns only the verified operator photo alongside automatic lookup settings", async () => {
 	const directory = {
 		tenantId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
 		clientId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
@@ -180,7 +181,7 @@ it("prefers the signed-in directory and never leaks an imported avatar into that
 	config.ENTRA_PHOTOS = directory;
 	config.SCOPE_NAMES = { lab: "Lab" };
 	await config.DB.prepare("INSERT INTO operator_profiles VALUES (?, ?, ?)")
-		.bind(admin, "Wrong Directory", "/9j/AAAA")
+		.bind(admin, "Imported name", "/9j/AAAA")
 		.run();
 	const assertion = await signed(admin, undefined, undefined, { custom: { name: "Ada Lovelace" } });
 	const profile = () =>
@@ -188,7 +189,45 @@ it("prefers the signed-in directory and never leaks an imported avatar into that
 			r.json(),
 		);
 	const fields = { email: admin, scope: "lab", scopeName: "Lab", fullName: "Ada Lovelace" };
+	const expected = { ...fields, entraPhotos: directory, avatarJpeg: "/9j/AAAA" };
+	expect(await profile()).toEqual({ data: expected });
+	vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+	const stranger = await call(path + "?email=" + admin, undefined, other);
+	expect(await stranger.json()).toEqual({
+		data: { email: other, scope: "store", fullName: null, scopeName: null, entraPhotos: directory },
+	});
+	const own = await call(path, undefined, admin);
+	expect(own.headers.get("cache-control")).toContain("no-store");
+	expect(await own.json()).toEqual({ data: { ...expected, fullName: null } });
+	await config.DB.prepare("UPDATE operator_profiles SET avatar_jpeg='invalid'").run();
 	expect(await profile()).toEqual({ data: { ...fields, entraPhotos: directory } });
+	await config.DB.prepare("UPDATE operator_profiles SET avatar_jpeg='/9j/AAAA'").run();
 	config.ENTRA_PHOTOS = { ...directory, tenantId: "not-a-tenant" };
 	expect(await profile()).toEqual({ data: fields });
+});
+
+it("validates the saved avatar and Graph settings independently", async () => {
+	const entraPhotos = {
+		tenantId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+		clientId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+	};
+	const data = {
+		email: admin,
+		scope: "lab",
+		fullName: null,
+		scopeName: null,
+		avatarJpeg: "/9j/AAAA",
+		entraPhotos,
+	};
+	const get = vi
+		.fn()
+		.mockResolvedValueOnce(Response.json({ data }))
+		.mockResolvedValueOnce(Response.json({ data: { ...data, avatarJpeg: "invalid" } }))
+		.mockResolvedValueOnce(
+			Response.json({ data: { ...data, entraPhotos: { ...entraPhotos, clientId: "invalid" } } }),
+		);
+	vi.stubGlobal("fetch", get);
+	expect(await fetchProfile()).toEqual(data);
+	expect(await fetchProfile()).toBeNull();
+	expect(await fetchProfile()).toBeNull();
 });

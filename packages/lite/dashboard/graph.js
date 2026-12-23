@@ -2,7 +2,7 @@
 
 import { validAvatar, validLabel } from "../src/operator.ts";
 
-/** @import {EntraPhotos} from "../src/operator.ts" */
+/** @import {Profile} from "../src/operator.ts" */
 /** @import {AuthenticationResult} from "@azure/msal-browser" */
 /** @typedef {{name: string|null, jpeg?: string}} DirectoryProfile */
 
@@ -46,14 +46,16 @@ export async function readPhoto(tenantId, email, result) {
 /**
  * Tries SSO without interrupting the dashboard. Only a direct user gesture
  * can open a popup when Microsoft cannot complete silent sign-in.
- * @param {EntraPhotos} directory Tenant-specific public app IDs.
- * @param {string} email Current verified Lite account.
+ * Keeps the saved photo unless Graph supplies a valid replacement for the same account.
+ * @param {Profile} profile Current verified Lite profile, updated in memory only.
  * @param {HTMLButtonElement} button Optional interactive retry.
  * @param {() => boolean} current Whether this profile is still active.
- * @param {(photo: DirectoryProfile) => void} display Update the signed-in profile.
+ * @param {() => void} display Redraw after applying a matching Graph result.
  * @return {Promise<void>} Resolves after silent sign-in or setup of the interactive retry.
  */
-export async function loadPhoto(directory, email, button, current, display) {
+export async function loadPhoto(profile, button, current, display) {
+	const { entraPhotos: directory, email } = profile;
+	if (!directory) return;
 	try {
 		const { PublicClientApplication, ProtocolMode } = await import("@azure/msal-browser");
 		if (!current()) return;
@@ -78,7 +80,7 @@ export async function loadPhoto(directory, email, button, current, display) {
 			try {
 				result = await (interactive ? app.acquireTokenPopup(request) : app.ssoSilent(request));
 			} catch {
-				if (current()) {
+				if (current() && !profile.avatarJpeg) {
 					button.hidden = false;
 					button.onclick = () => void attempt(true);
 				}
@@ -88,11 +90,15 @@ export async function loadPhoto(directory, email, button, current, display) {
 			const photo = await readPhoto(directory.tenantId, email, result).catch(() => null);
 			if (current()) {
 				button.onclick = null;
-				if (photo) display(photo);
+				if (photo) {
+					profile.fullName ??= photo.name;
+					if (photo.jpeg) profile.avatarJpeg = photo.jpeg;
+					display();
+				}
 			}
 		};
 		await attempt();
 	} catch {
-		// If the browser cannot initialize Microsoft sign-in, keep the initials.
+		// Keep the saved photo or initials if Microsoft sign-in cannot initialize.
 	}
 }

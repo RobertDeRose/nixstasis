@@ -22,8 +22,9 @@ The Worker decides who can connect. The agent controls which local service the t
   With [automatic photos](../operations/lite.md#refresh-photos-at-sign-in), `dashboard/graph.js`
   uses MSAL and the isolated `photo/` callback to request the operator's own Graph profile.
   The browser checks the tenant and verified email before displaying the result. Graph credentials
-  stay in browser memory. With both directory settings empty, `scripts/sync-profile.mjs` can
-  [import a profile](../operations/lite.md#sync-a-microsoft-graph-profile) into D1 instead.
+  stay in browser memory. The Worker also returns the operator's saved photo, if available, from
+  [a profile imported into D1](../operations/lite.md#sync-a-microsoft-graph-profile).
+  The browser keeps that image until Graph returns a matching photo.
   The dashboard refreshes on account, scope or Access session changes. Profile fields never grant access.
 - `src/icons.ts` prepares the optional change to the default and dark icons in `device_icons` and
   checks the approved scope when serving either image. `src/devices.ts` executes the mutation immediately

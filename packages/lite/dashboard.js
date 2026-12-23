@@ -223,20 +223,14 @@ async function refresh() {
 					return;
 				profile = result;
 				showOperator(model, profile);
-				if (result.entraPhotos) {
-					void loadPhoto(
-						result.entraPhotos,
-						result.email,
-						connectPhoto,
-						() => profile === result,
-						(photo) => {
-							if (profile !== result || !model) return;
-							result.fullName ??= photo.name;
-							result.avatarJpeg = photo.jpeg;
-							showOperator(model, result);
-						},
-					);
-				}
+				void loadPhoto(
+					result,
+					connectPhoto,
+					() => profile === result,
+					() => {
+						if (model) showOperator(model, result);
+					},
+				);
 			});
 		}
 		visit = nextVisit;

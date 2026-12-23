@@ -661,6 +661,11 @@ li .more-actions {
 	width: 100%;
 	margin-top: 0.5rem;
 }
+li .review-row {
+	display: flex;
+	flex-basis: 100%;
+	justify-content: flex-end;
+}
 li .confirm {
 	min-width: 7rem;
 }
@@ -1048,9 +1053,6 @@ dialog input {
 		grid-column: 1/-1;
 		justify-content: flex-start;
 	}
-	li .confirm {
-		margin-left: auto;
-	}
 }
 @container (max-width:35rem) {
 	#bulk-label {
@@ -1143,14 +1145,13 @@ dialog input {
 		flex: 0 0 auto;
 		padding-inline: 0.75rem;
 	}
-	li .actions .confirm {
-		flex: 1 0 52%;
-		justify-content: flex-start;
-		padding-inline: 0.5rem;
+	/* Keep review below the 40% primary controls, alongside Actions when present. */
+	li .review-row {
+		flex: 1 0 60%;
 	}
-	li .actions:has(.more-actions:not([hidden])) .confirm {
-		flex-basis: 8rem;
-		justify-content: flex-end;
+	li .actions .confirm {
+		flex: 0 1 auto;
+		padding-inline: 0.5rem;
 	}
 	.back {
 		margin-bottom: 0.5rem;

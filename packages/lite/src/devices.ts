@@ -253,7 +253,7 @@ export async function decide(
 }
 
 /**
- * Set a scoped display name, or clear the override with an empty string.
+ * Let any operator set or clear the name of an approved device in their scope.
  * @param nameRevision Opt-in revision at edit time. A missing value permits only a Lite-only edit.
  * @param previous Override shown when editing began, empty if the device supplied the name.
  * @throws Problem for unauthorized requests, invalid input or a conflicting change.
@@ -266,7 +266,6 @@ export async function rename(
 	previous: unknown,
 	nameRevision: unknown,
 ) {
-	check(user.admin, 403, "Administrator required");
 	check(name === "" || validDisplayName(name), 400, "Enter a display name of up to 64 characters.");
 	check(previous === "" || validDisplayName(previous), 400, "Missing or invalid previous name.");
 	check(

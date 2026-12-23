@@ -71,11 +71,32 @@ it("rejects missing, unrelated, partial, ambiguous, unverified and disabled grou
 	expect((await call(api, undefined, undefined, valid)).status).toBe(503);
 });
 
-it("keeps enrollment, renames and SSH unavailable to group operators", async () => {
+it("lets group operators rename approved devices only in their current scope", async () => {
+	config.OPERATOR_GROUPS = { [group]: "lab" };
+	const { path, beat } = await enroll();
+	const h = await headers({ groups: [group] });
+	const heartbeat = { ...present, capabilities: [...present.capabilities, "display-name-v1"] };
+	await call(beat, heartbeat, runtime);
+	const { data } = await (await call(api, undefined, undefined, h)).json<{ data: Snapshot }>();
+	const { nameRevision } = data.devices[0];
+	expect(nameRevision).toBeTruthy();
+	const submit = () =>
+		call(path + "/rename", { name: "East door", previous: "", nameRevision }, undefined, h);
+	config.OPERATOR_GROUPS = { [group]: "store" };
+	expect((await submit()).status).toBe(409);
+	expect(await (await call(beat, heartbeat, runtime)).json()).not.toHaveProperty("data.rename");
+	config.OPERATOR_GROUPS = { [group]: "lab" };
+	expect((await submit()).status).toBe(200);
+	expect(await (await call(beat, heartbeat, runtime)).json()).toMatchObject({
+		data: { rename: { name: "East door" } },
+	});
+});
+
+it("keeps enrollment, key pinning and SSH unavailable to group operators", async () => {
 	config.OPERATOR_GROUPS = { [group]: "lab" };
 	const { path } = await enroll();
 	const h = await headers({ groups: [group] });
-	for (const action of ["reject", "rename", "terminal"]) {
+	for (const action of ["approve", "reject", "pin-ssh", "terminal", "ssh"]) {
 		expect((await call(path + "/" + action, {}, undefined, h)).status, action).toBe(403);
 	}
 });

@@ -57,13 +57,13 @@ The following example shows the decoded value of `OPERATORS`.
   A valid individual entry takes precedence over all group memberships.
 - Without an individual entry, the signed Access assertion must match exactly one configured group
   in `custom.groups` or `custom.oidc_fields.groups`. The claim may be a single ID or an array of IDs.
-  Zero or multiple matching groups return HTTP 403. Group members can open web access and run all
-  registered actions in their assigned scope. Group membership never grants SSH or administrator rights.
+  Zero or multiple matching groups return HTTP 403. Group membership never grants SSH or administrator rights.
 - Group web leases and queued action pickup expire no later than the authorizing assertion.
   Lite rechecks the group mapping at grant time. Already running actions follow their device timeout.
-- Every member can identify devices and open web access in their scope. Only literal JSON `true` grants
-  `admin` or `ssh`. Administrators see pending devices across the installation, decide enrollment, revoke
-  devices, pin keys and stop any lease in their scope. Even administrators need `ssh` to request SSH.
+- All operators can identify and rename approved devices, open web access and run registered actions
+  in their scope. Only literal JSON `true` grants `admin` or `ssh`. Administrators see pending devices
+  across the installation, decide enrollment, revoke devices, pin keys and stop any lease in their scope.
+  Even administrators need `ssh` to request SSH.
 - Invalid JSON or a top-level value other than an object makes authenticated operator requests fail with
   HTTP 503. The Worker treats all owners as unauthorized. A device heartbeat immediately withdraws its
   waiting lease. Each scheduled sweep handles **at most two** eligible leases, including cleanup retries.
@@ -279,7 +279,7 @@ public IP. An address match grants no access. The following fields can be null.
   Each is null when absent. Use either current digest with `GET /api/operator/devices/{id}/icon/{digest}`.
   Only operators in the approved device's scope can read the images. A stale digest returns HTTP 404.
   Revoking the device removes both images.
-- `displayName` holds the administrator's override or null. Heartbeats update the reported `label`
+- `displayName` holds the shared name override or null. Heartbeats update the reported `label`
   independently. The dashboard searches both values.
 - `nameSync` and `nameRevision` are both null for dashboard-only names. A supporting device has a
   revision UUID and a state of `ready` (no request), `pending`, `applied` or `failed`. The revision
@@ -315,7 +315,7 @@ scope or enrollment state has changed. A rejection with pairing fields cannot re
 |------------|------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
 | `approve`  | `code`, `scope`                    | Administrator matches the pending device's pairing code and assigns the displayed scope.                                                |
 | `reject`   | `code`, `scope` if pending         | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
-| `rename`   | `name`, `previous`, `nameRevision` | Administrator changes or clears the display name of an approved device in scope.                                                        |
+| `rename`   | `name`, `previous`, `nameRevision` | Any operator can change or clear the name of an approved device in their scope.                                                         |
 | `run`      | Six fields below                   | Request one advertised action on an online device in scope. Only one request can be pending per device.                                 |
 | `open`     | None                               | Reserve web access on an online device advertising web support.                                                                         |
 | `pin-ssh`  | `fingerprint`                      | Administrator supplies the reported key's `SHA256:…` fingerprint. Requires an online device, a new pin and no lease, including cleanup. |

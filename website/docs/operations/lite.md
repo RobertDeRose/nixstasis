@@ -24,9 +24,10 @@ verified email before `@`.
 
 ### Grant a group standard access
 
-A group grants web access and every registered device action in a scope, including package upgrades
-when configured. Review direct members and guests before adding the group. Keep administrator and
-SSH permissions in the [individual operator map](../reference/lite.md#operator-map).
+Group members can rename approved devices, open web access and run every registered device action
+in their scope, including package upgrades when configured. Review direct members and guests before
+adding the group. Grant administrator and SSH permissions separately in the
+[individual operator map](../reference/lite.md#operator-map).
 
 1. Assign the group to the Entra enterprise application. Set `groupMembershipClaims` to
    `ApplicationGroup` so Entra sends the object IDs of assigned groups for direct members.
@@ -39,8 +40,8 @@ SSH permissions in the [individual operator map](../reference/lite.md#operator-m
 4. Require the same Entra login method in the dashboard Allow policy. Add an Include rule matching
    the provider's `groups` OIDC claim to the exact group object ID. Preserve existing individual
    rules. Leave the device API and per-lease Access policies unchanged.
-5. Sign in again as a member without an individual role. Verify the scope, web controls and device
-   actions. Confirm SSH and administrator controls are unavailable.
+5. Sign in again as a member without an individual role. Verify the scope, rename pencil, web
+   controls and device actions. Confirm SSH and administrator controls are unavailable.
 
 ## Deploy the Worker
 
@@ -312,7 +313,7 @@ it uses the enrollment name. The display title has a separate override.
 They can still be at different sites. Press the physical button to move a device to the top of the list.
 If the device offers **Flash LEDs**, press it once and look for the pattern.
 
-Administrators can rename an approved device for everyone in their scope. Open the device, tap the
+All operators can rename an approved device for everyone in their scope. Open the device, tap the
 pencil beside its name, enter a display name and choose **Save**. The editor tells you whether the
 change also goes to the device. If the device supports renaming, the title changes immediately and
 the device receives the latest edit when it checks in. Watch the status under the title. If the

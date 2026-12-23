@@ -42,10 +42,9 @@ it("never backfills existing aliases or sends extra fields to strict legacy clie
 it("sends only the newest authorized change and binds acknowledgements to that revision", async () => {
 	const { rename, poll, status, beat } = await setup();
 	await poll();
-	for (const actor of [support, other])
-		expect((await rename("Denied", "", actor)).status).toBe(403);
+	expect((await rename("Denied", "", other)).status).toBe(409);
 	expect(await poll()).not.toHaveProperty("rename");
-	await rename("West");
+	expect((await rename("West", "", support)).status).toBe(200);
 	expect(await status()).toBe("pending");
 	const first = (await poll()).rename!;
 	expect(first.name).toBe("West");

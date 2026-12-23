@@ -30,7 +30,7 @@ function finish() {
  */
 export function updateRename(view) {
 	const d = view?.selected;
-	edit.hidden = !d || d.pending || !view.model.admin;
+	edit.hidden = !d || d.pending;
 	if (draft && (edit.hidden || draft.id !== d?.id || draft.visitKey !== view?.visitKey)) finish();
 	const state = d?.nameSync;
 	message(
@@ -61,14 +61,14 @@ export function updateRename(view) {
 }
 
 /**
- * @param {GetView} getView Current device and administrator permissions.
- * @param {Change} change Submit a scoped rename and refreshes the list.
+ * @param {GetView} getView Current device and operator session.
+ * @param {Change} change Submit a scoped rename and refresh the list.
  */
 export function bindRename(getView, change) {
 	edit.onclick = () => {
 		const view = getView(),
 			d = view?.selected;
-		if (!view?.fresh || !d || d.pending || !view.model.admin || document.hidden) return;
+		if (!view?.fresh || !d || d.pending || document.hidden) return;
 		draft = {
 			id: d.id,
 			visitKey: view.visitKey,
@@ -104,7 +104,6 @@ export function bindRename(getView, change) {
 			!target ||
 			target.id !== d.id ||
 			target.visitKey !== view.visitKey ||
-			!view.model.admin ||
 			d.pending ||
 			document.hidden ||
 			view.pending.has(adminLock(d.id))

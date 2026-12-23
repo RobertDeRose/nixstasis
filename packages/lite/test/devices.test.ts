@@ -191,7 +191,7 @@ it("persists a scoped name across check-ins and resets to the latest reported la
 	const { path, beat, id } = await enroll();
 	const rename = path + "/rename";
 	const name = "R&D – West entrance";
-	expect((await call(rename, { name: "  " + name + " ", previous: "" }, admin)).status).toBe(200);
+	expect((await call(rename, { name: "  " + name + " ", previous: "" }, support)).status).toBe(200);
 	await call(beat, { ...present, label: "AP-1234", host: "board.local" }, runtime);
 	expect((await devices(support))[0]).toMatchObject({
 		displayName: name,
@@ -208,23 +208,24 @@ it("persists a scoped name across check-ins and resets to the latest reported la
 		)
 			.bind(id)
 			.all(),
-	).toMatchObject({ results: [{ actor: "sub-" + admin, action: "renamed" }] });
-	expect((await call(rename, { name: "", previous: name }, admin)).status).toBe(200);
+	).toMatchObject({ results: [{ actor: "sub-" + support, action: "renamed" }] });
+	expect((await call(rename, { name: "", previous: name }, support)).status).toBe(200);
 	expect((await devices(support))[0]).toMatchObject({ displayName: null, label: "AP-1234" });
 });
 
-it("requires a scoped administrator and an approved enrollment to rename", async () => {
+it("allows renames only for approved devices in the operator scope", async () => {
 	const request = { name: "Checkout", previous: "" };
 	await call(registration, payload);
 	const id = (await devices(admin))[0].id;
 	const path = api + "/" + id;
-	expect((await call(path + "/rename", request, admin)).status).toBe(409);
+	for (const actor of [admin, support])
+		expect((await call(path + "/rename", request, actor)).status).toBe(409);
 	await call(path + "/approve", { scope: "lab", code: "66d34fba71f8" }, admin);
 	config.OPERATORS = JSON.stringify({
 		...JSON.parse(config.OPERATORS),
 		[other]: { scope: "store", admin: true },
 	});
-	expect((await call(path + "/rename", request, support)).status).toBe(403);
+	expect((await call(path + "/rename", request, "unknown@example.com")).status).toBe(403);
 	expect((await call(path + "/rename", request, other)).status).toBe(409);
 	expect(
 		(await call(path + "/rename", request, admin, { origin: "https://other.example.test" })).status,

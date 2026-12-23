@@ -41,10 +41,11 @@ bounded lifetime, local opt-in and a safe stop path. The Worker cannot supply a 
 
 ### Device names
 
-Treat the administrator's display name as a separate override. Keep the reported label, enrollment
-identity and connection hostname independent of it. Only an explicit save while the device advertises
-`display-name-v1` queues a change. Compare the name and opt-in revision at save time so a dashboard-only
-edit cannot silently become a device update. Use a revision to associate results with the latest edit.
+Allow operators to set or clear a shared display name for approved devices in their scope.
+Keep the override separate from the reported label, enrollment identity and connection hostname.
+Only an explicit save while the device advertises `display-name-v1` queues a change. Compare the name
+and opt-in revision at save time so a dashboard-only edit cannot silently become a device update.
+Use a revision to associate results with the latest edit.
 A device administrator chooses the local handler. It must be safe to repeat after a lost response
 or restart. Removing the capability cancels pending delivery.
 

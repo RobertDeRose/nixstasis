@@ -13,6 +13,8 @@ apply to Lite. The [Full device API](openapi/index.md) runs on Phoenix.
   exclusively for this limiter in the account, or choose an unused namespace. Registration uses the client IP
   (fallback `unknown`), pairing attempts use `pair:<Access subject>` and button events use
   `press:<runtime token hash>`. Exceeding the limit returns HTTP 429.
+- `OPERATOR_GROUPS` maps lowercase Entra group object IDs to Lite scope IDs. The default is `{}`.
+  See [group setup](../operations/lite.md#grant-a-group-standard-access).
 - `SCOPE_NAMES` is an optional JSON map from Lite scope IDs to display names. The default is `{}`.
   A configured label takes precedence over a matching directory group's display name. Labels have
   no effect on permissions, group membership or enrollment.
@@ -52,7 +54,13 @@ The following example shows the decoded value of `OPERATORS`.
 ```
 
 - `scope` must match `^[a-z0-9_-]{1,48}$`. The Worker silently skips entries with missing or invalid scopes.
-  A signed-in operator without a matching entry receives HTTP 403.
+  A valid individual entry takes precedence over all group memberships.
+- Without an individual entry, the signed Access assertion must match exactly one configured group
+  in `custom.groups` or `custom.oidc_fields.groups`. The claim may be a single ID or an array of IDs.
+  Zero or multiple matching groups return HTTP 403. Group members can open web access and run all
+  registered actions in their assigned scope. Group membership never grants SSH or administrator rights.
+- Group web leases and queued action pickup expire no later than the authorizing assertion.
+  Lite rechecks the group mapping at grant time. Already running actions follow their device timeout.
 - Every member can identify devices and open web access in their scope. Only literal JSON `true` grants
   `admin` or `ssh`. Administrators see pending devices across the installation, decide enrollment, revoke
   devices, pin keys and stop any lease in their scope. Even administrators need `ssh` to request SSH.

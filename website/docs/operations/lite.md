@@ -22,6 +22,26 @@ request the `profile` scope and add `name` to the provider's OIDC claims in Acce
 to refresh the profile. Until the full name is available, the dashboard shows the part of the
 verified email before `@`.
 
+### Grant a group standard access
+
+A group grants web access and every registered device action in a scope, including package upgrades
+when configured. Review direct members and guests before adding the group. Keep administrator and
+SSH permissions in the [individual operator map](../reference/lite.md#operator-map).
+
+1. Assign the group to the Entra enterprise application. Set `groupMembershipClaims` to
+   `ApplicationGroup` so Entra sends the object IDs of assigned groups for direct members.
+   Check that members can supply the email required by Access.
+2. Add `groups` to the existing Cloudflare Access OIDC provider's custom claims.
+3. Map the group object ID to a scope in the Worker's `env`. For example,
+   `OPERATOR_GROUPS: bindings.json<Record<string, string>>({ "11111111-1111-4111-8111-111111111111": "lab" })`
+   grants access to approved lab devices. Apply D1 migrations and deploy the Worker before opening
+   the dashboard policy.
+4. Require the same Entra login method in the dashboard Allow policy. Add an Include rule matching
+   the provider's `groups` OIDC claim to the exact group object ID. Preserve existing individual
+   rules. Leave the device API and per-lease Access policies unchanged.
+5. Sign in again as a member without an individual role. Verify the scope, web controls and device
+   actions. Confirm SSH and administrator controls are unavailable.
+
 ## Deploy the Worker
 
 From the repository root run `mise run lite:install`. Run the remaining commands in `packages/lite`.
@@ -604,9 +624,11 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
 - **Native SSH failed.** Check `ssh -V` and `cloudflared --version`. Use the same terminal where
   you generated the key. If the session expired or you lost the key, stop access and start again.
   If host verification fails, verify the device fingerprint independently before reconnecting.
-- **Operator access changes.** Have a scoped administrator stop outstanding leases, remove the operator
-  from the map and revoke their Access session. If a bad map disabled access, correct and republish the
-  secrets. Request fresh leases for withdrawn sessions. Rotate `TUNNEL_SEED` only after closing all leases.
+- **Operator access changes.** To remove access, remove both individual and group eligibility.
+  Revoke the user's Access sessions and have a scoped administrator stop outstanding leases.
+  Directory changes alone do not update claims already issued. Removing an individual entry alone
+  can leave standard access through a group. If a bad map disabled access, correct and republish it.
+  Request fresh leases for withdrawn sessions. Rotate `TUNNEL_SEED` only after closing all leases.
 - **A device stays reserved.** Use the following read-only queries in the bound D1 database. Correlate
   the device and lease IDs with [audit events](../reference/lite.md#audit-events).
 

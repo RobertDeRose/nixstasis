@@ -42,13 +42,13 @@ export async function queueAction(
 	const id = crypto.randomUUID();
 	const now = Date.now();
 	const [queued] = await env.DB.batch([
-		env.DB.prepare(`INSERT INTO action_runs(device_id,id,scope,email,revision,action,label,state,expires,queued_at,timeout,choice_type)
- SELECT d.id,?1,d.scope,?2,?3,?4,json_extract(choice.value,'$.label'),'queued',?5,?9,json_extract(choice.value,'$.timeout'),json_extract(choice.value,'$.type')
+		env.DB.prepare(`INSERT INTO action_runs(device_id,id,scope,email,revision,action,label,state,expires,queued_at,timeout,choice_type,access_group)
+ SELECT d.id,?1,d.scope,?2,?3,?4,json_extract(choice.value,'$.label'),'queued',?5,?9,json_extract(choice.value,'$.timeout'),json_extract(choice.value,'$.type'),?13
  FROM devices d,json_each(d.action_catalog,'$.items') AS choice
  WHERE d.id=?6 AND d.status='approved' AND d.scope=?7 AND d.last_seen>=?8
  AND d.mac=?10 AND coalesce(d.host,'')=?11 AND ${deviceName}=?12
  AND json_extract(d.action_catalog,'$.revision')=?3 AND json_extract(choice.value,'$.id')=?4
- ON CONFLICT(device_id) DO UPDATE SET id=excluded.id,scope=excluded.scope,email=excluded.email,
+ ON CONFLICT(device_id) DO UPDATE SET id=excluded.id,scope=excluded.scope,email=excluded.email,access_group=excluded.access_group,
  revision=excluded.revision,action=excluded.action,label=excluded.label,state='queued',expires=excluded.expires,
  queued_at=excluded.queued_at,timeout=excluded.timeout,choice_type=excluded.choice_type,started=NULL,reported=NULL,message=NULL,exit_code=NULL,percent=NULL
  WHERE (action_runs.state NOT IN ('queued','sent') OR action_runs.expires<=?9)
@@ -57,7 +57,7 @@ export async function queueAction(
 			user.email,
 			revision,
 			action,
-			now + pickupWindow,
+			Math.min(now + pickupWindow, user.group?.expires ?? Infinity),
 			device,
 			user.scope,
 			now - onlineWindow,
@@ -65,6 +65,7 @@ export async function queueAction(
 			mac,
 			host,
 			name,
+			user.group?.id ?? null,
 		),
 		audit(env.DB, device, user.subject, "action:" + action, id),
 	]);
@@ -122,12 +123,12 @@ export async function actionGrant(
 	if (!catalog) return;
 	const job = await db
 		.prepare(
-			"SELECT id,email FROM action_runs WHERE device_id=? AND scope=? AND state='queued' AND expires>?",
+			"SELECT id,email,access_group FROM action_runs WHERE device_id=? AND scope=? AND state='queued' AND expires>?",
 		)
 		.bind(device, scope, now)
-		.first<{ id: string; email: string }>();
+		.first<{ id: string; email: string; access_group: string | null }>();
 	if (!job) return;
-	const allowed = roleFor(env, job.email)?.scope === scope;
+	const allowed = roleFor(env, job.email, job.access_group)?.scope === scope;
 	const [claim] = await db.batch<{ id: string; action: string; revision: string }>([
 		db
 			.prepare(`UPDATE action_runs SET state=?1,

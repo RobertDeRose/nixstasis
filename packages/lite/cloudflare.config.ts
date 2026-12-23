@@ -27,6 +27,8 @@ export default defineConfig(({ mode }) => ({
 			ACCESS_TEAM: bindings.secret(),
 			ACCESS_AUD: bindings.secret(),
 			OPERATORS: bindings.secret(),
+			// Map exact, signed OIDC group IDs to Lite scopes. Empty by default.
+			OPERATOR_GROUPS: bindings.json<Record<string, string>>({}),
 			TUNNEL_ZONE: bindings.secret(),
 			TUNNEL_SEED: bindings.secret(),
 			CF_ACCOUNT_ID: bindings.secret(),

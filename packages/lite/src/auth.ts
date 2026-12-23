@@ -1,12 +1,14 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { check, hash, type Operator } from "./common.ts";
 import { assertionName } from "./profile.ts";
-import { emailPattern } from "./constants.ts";
+import { emailPattern, uuid } from "./constants.ts";
 
 /** Narrows a Lite credential to its unpadded base64url representation. */
 export function credential(value: unknown): value is string {
 	return typeof value === "string" && /^[a-zA-Z0-9_-]{43}$/.test(value);
 }
+
+const scopePattern = /^[a-z0-9_-]{1,48}$/;
 
 let jwks: { issuer: string; key: JWTVerifyGetKey } | undefined;
 
@@ -28,8 +30,18 @@ export function parseOperators(env: Env): Record<string, Role> | null {
 	if (!data || typeof data !== "object" || Array.isArray(data)) return null;
 	const roles: Record<string, Role> = Object.create(null);
 	for (const [email, role] of Object.entries(data)) {
-		if (!role || typeof role.scope !== "string" || !/^[a-z0-9_-]{1,48}$/.test(role.scope)) continue;
+		if (
+			!emailPattern.test(email) ||
+			!role ||
+			typeof role.scope !== "string" ||
+			!scopePattern.test(role.scope)
+		)
+			continue;
 		roles[email] = { scope: role.scope, admin: role.admin === true, ssh: role.ssh === true };
+	}
+	for (const [id, scope] of Object.entries(env.OPERATOR_GROUPS ?? {})) {
+		if (uuid.test(id) && typeof scope === "string" && scopePattern.test(scope))
+			roles["group:" + id] = { scope, admin: false, ssh: false };
 	}
 	return roles;
 }
@@ -38,10 +50,15 @@ export function parseOperators(env: Env): Record<string, Role> | null {
  * Returns current operator permissions for lease and action checks, or null on invalid settings.
  *
  * @param email Normalized address recorded when the request was authorized.
+ * @param group Original group ID, or null for an explicitly assigned role.
  * @return Effective permissions or null for an unavailable or unknown operator.
  */
-export function roleFor(env: Env, email: string) {
-	return parseOperators(env)?.[email] ?? null;
+export function roleFor(env: Env, email: string, group: string | null) {
+	const roles = parseOperators(env);
+	if (!roles) return null;
+	if (group === null) return roles[email] ?? null;
+	// A later explicit assignment supersedes the original group authorization.
+	return roles[email] ? null : (roles["group:" + group] ?? null);
 }
 
 /**
@@ -53,6 +70,26 @@ export async function credentialHash(req: Request) {
 	const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
 	check(credential(token), 401, "Device credential required");
 	return hash(token);
+}
+
+/**
+ * Matches only exact directory IDs in a verified Access token. A user in more
+ * than one configured group needs an explicit role to choose their scope.
+ */
+function groupRole(roles: Record<string, Role>, payload: Record<string, unknown>) {
+	const custom = payload.custom as
+		| { groups?: unknown; oidc_fields?: { groups?: unknown } }
+		| undefined;
+	const claim = custom?.groups ?? custom?.oidc_fields?.groups;
+	const groups = typeof claim === "string" ? [claim] : claim;
+	if (!Array.isArray(groups) || typeof payload.exp !== "number") return;
+	const matches = new Set<string>();
+	for (const id of groups) {
+		if (typeof id === "string" && uuid.test(id) && roles["group:" + id]) matches.add(id);
+	}
+	if (matches.size !== 1) return;
+	const [id] = matches;
+	return { ...roles["group:" + id], group: { id, expires: payload.exp * 1000 } };
 }
 
 /**
@@ -90,7 +127,7 @@ export async function operator(req: Request, env: Env): Promise<Operator> {
 	);
 	const roles = parseOperators(env);
 	check(roles, 503, "Operator configuration unavailable");
-	const role = roles[email.toLowerCase()];
+	const role = roles[email.toLowerCase()] ?? groupRole(roles, result.payload);
 	check(role, 403, "Operator access is disabled");
 	return {
 		email: email.toLowerCase(),

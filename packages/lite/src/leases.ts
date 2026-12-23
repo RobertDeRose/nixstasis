@@ -124,7 +124,7 @@ export async function grantFor(
 		.bind(device, Date.now())
 		.first<Lease & Pick<Device, "active_id" | "ssh_pin"> & { access_path: string | null }>();
 	if (!row) return null;
-	const role = roleFor(env, row.email);
+	const role = roleFor(env, row.email, row.access_group);
 	if (
 		!authorizes(role, scope, row.kind) ||
 		(row.kind === "ssh" && (!row.ssh_pin || !row.ssh_key))
@@ -143,7 +143,8 @@ export async function grantFor(
 		row.active_id === used &&
 		path &&
 		row.access_path === path &&
-		row.expires <= now + idleWindow
+		row.expires <= now + idleWindow &&
+		(row.group_expires === null || row.expires < row.group_expires)
 	) {
 		// A late heartbeat must never revive a stopped, expired or replaced session.
 		const renewed = await env.DB.prepare(`UPDATE leases SET expires=max(expires,?1)
@@ -151,7 +152,7 @@ export async function grantFor(
 			AND EXISTS (SELECT 1 FROM devices WHERE id=leases.device_id
 				AND status='approved' AND scope=?4 AND active_id=leases.id)
 			RETURNING expires`)
-			.bind(now + leaseWindow, row.id, now, scope)
+			.bind(Math.min(now + leaseWindow, row.group_expires ?? Infinity), row.id, now, scope)
 			.first<number>("expires");
 		if (!renewed) return null;
 		row.expires = renewed;
@@ -226,8 +227,8 @@ export async function open(
 	// device capabilities inside the reservation to cover concurrent heartbeats.
 	const [result] = await db.batch([
 		db
-			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck,kind,ssh_key)
-      SELECT ?1,id,?2,?3,?4,'creating',?5,?6,1,?7,CASE WHEN ?12=1 THEN terminal_key ELSE ?8 END FROM devices WHERE id=?9 AND scope=?10 AND status='approved'
+			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck,kind,ssh_key,access_group,group_expires)
+      SELECT ?1,id,?2,?3,?4,'creating',?5,?6,1,?7,CASE WHEN ?12=1 THEN terminal_key ELSE ?8 END,?13,?14 FROM devices WHERE id=?9 AND scope=?10 AND status='approved'
       AND last_seen>=?11 AND ((?7='web' AND web=1) OR (?7='ssh' AND ssh_host=ssh_pin AND ((?12=1 AND terminal_key IS NOT NULL AND terminal_key!=ssh_host) OR (?12=0 AND ssh_host!=?8 AND ?8 IS NOT terminal_key))))
       ON CONFLICT(device_id) DO NOTHING`)
 			.bind(
@@ -235,7 +236,7 @@ export async function open(
 				user.email,
 				user.subject,
 				hostname,
-				now + leaseWindow,
+				Math.min(now + leaseWindow, user.group?.expires ?? Infinity),
 				now + lock,
 				kind,
 				key,
@@ -243,6 +244,8 @@ export async function open(
 				user.scope,
 				now - onlineWindow,
 				Number(browser),
+				user.group?.id ?? null,
+				user.group?.expires ?? null,
 			),
 		audit(
 			db,
@@ -390,8 +393,10 @@ export async function sweep(env: Env) {
 	const { results } = await db
 		.prepare(`SELECT l.* FROM leases l JOIN devices d ON d.id=l.device_id
   WHERE l.busy_until<=? AND (l.phase!='waiting' OR l.expires<=? OR d.status!='approved' OR
-    NOT EXISTS (SELECT 1 FROM json_each(?) AS allowed
-    WHERE allowed.key=l.email AND json_extract(allowed.value,'$.scope')=d.scope
+    NOT EXISTS (SELECT 1 FROM json_each(?3) AS allowed
+    WHERE allowed.key=coalesce('group:'||l.access_group,l.email)
+      AND (l.access_group IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?3) AS individual WHERE individual.key=l.email))
+      AND json_extract(allowed.value,'$.scope')=d.scope
       AND (l.kind='web' OR json_type(allowed.value,'$.ssh')='true')))
   ORDER BY l.busy_until,l.expires LIMIT 2`)
 		.bind(now, now, JSON.stringify(parseOperators(env) ?? {}))

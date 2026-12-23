@@ -6,7 +6,11 @@ The Worker decides who can connect. The agent controls which local service the t
 ## Owns
 
 - In `packages/lite`, `src/index.ts` routes requests and runs scheduled cleanup. `src/auth.ts` verifies
-  Access assertions and maps operators to scopes. `src/devices.ts`, `src/identify.ts` and `src/ssh.ts`
+  Access assertions and maps individual operators or signed groups to scopes.
+  `migrations/0014_operator_groups.sql` records the authorizing group on leases and action requests
+  and the assertion expiry on leases. This lets heartbeat and cleanup handlers recheck the current
+  mapping without retaining sign-in tokens.
+  `src/devices.ts`, `src/identify.ts` and `src/ssh.ts`
   handle enrollment, heartbeats, physical signals and host key approval.
 - `src/leases.ts` reserves devices and issues grants. `src/broker.ts` creates and retires Cloudflare resources.
   `src/access.ts` validates web paths and checks the public Access sign-in route. Heartbeats schedule
@@ -110,7 +114,8 @@ The Worker decides who can connect. The agent controls which local service the t
 
 - An administrator matches the pending code and assigns the device to their scope. Approval binds the proposed
   runtime token. A retry cannot substitute another token. Subsequent device requests require the runtime credential.
-- Operator actions require a verified Access identity and an `OPERATORS` entry. Writes require a matching origin
+- Operator actions require a verified Access identity and an individual or group role under the
+  [operator map rules](../reference/lite.md#operator-map). Writes require a matching origin
   and `X-Lite-Action: 1`. Administrators can pin host keys. Opening SSH also requires explicit `ssh` permission.
   The Worker rechecks scope and any required SSH permission before issuing a grant. Network hints, button presses and
   visit selections confer no permissions.

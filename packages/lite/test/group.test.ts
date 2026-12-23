@@ -1,0 +1,125 @@
+import { expect, it } from "vite-plus/test";
+import {
+	api,
+	call,
+	config,
+	signed,
+	admin,
+	other,
+	enroll,
+	identifying,
+	quick,
+	present,
+	runtime,
+} from "./fixtures.ts";
+import { sweep } from "../src/leases.ts";
+import type { Snapshot } from "../src/operator.ts";
+import { runInput } from "../dashboard/state.js";
+
+const member = "member@example.com";
+const group = "a6bb6f1d-7f27-42c0-b8cb-1450b59e7e53";
+const unrelated = "c37d8964-5d90-4999-8099-f341b6369053";
+
+async function headers(custom: unknown, email = member, audience?: string) {
+	return { "Cf-Access-Jwt-Assertion": await signed(email, audience, undefined, { custom }) };
+}
+
+it("allows a single signed group match without elevating existing operator permissions", async () => {
+	config.OPERATOR_GROUPS = { [group]: "lab" };
+	for (const custom of [
+		{ groups: [group, unrelated] },
+		{ oidc_fields: { groups: [group] } },
+		{ groups: group },
+	]) {
+		const result = await call(api, undefined, undefined, await headers(custom));
+		expect(result.status).toBe(200);
+		expect(await result.json()).toMatchObject({
+			data: { scope: "lab", admin: false, ssh: false, email: member },
+		});
+	}
+	for (const [email, scope, isAdmin] of [
+		[admin, "lab", true],
+		[other, "store", false],
+	] as const) {
+		const result = await call(api, undefined, undefined, await headers({ groups: [group] }, email));
+		expect(await result.json()).toMatchObject({ data: { scope, admin: isAdmin } });
+	}
+});
+
+it("rejects missing, unrelated, partial, ambiguous, unverified and disabled group access", async () => {
+	config.OPERATOR_GROUPS = { [group]: "lab", [unrelated]: "store" };
+	for (const custom of [
+		undefined,
+		{},
+		{ groups: ["lab"] },
+		{ groups: [group + "extra"] },
+		{ groups: [{ id: group }] },
+		{ groups: [group, unrelated] },
+	]) {
+		expect((await call(api, undefined, undefined, await headers(custom))).status).toBe(403);
+	}
+	const valid = await headers({ groups: [group] });
+	expect(
+		(await call(api, undefined, undefined, await headers({ groups: [group] }, member, "other")))
+			.status,
+	).toBe(401);
+	expect((await call(api, undefined, member, { "X-Groups": group })).status).toBe(403);
+	config.OPERATOR_GROUPS = {};
+	expect((await call(api, undefined, undefined, valid)).status).toBe(403);
+	config.OPERATOR_GROUPS = { [group]: "lab" };
+	config.OPERATORS = "invalid";
+	expect((await call(api, undefined, undefined, valid)).status).toBe(503);
+});
+
+it("keeps enrollment, renames and SSH unavailable to group operators", async () => {
+	config.OPERATOR_GROUPS = { [group]: "lab" };
+	const { path } = await enroll();
+	const h = await headers({ groups: [group] });
+	for (const action of ["reject", "rename", "terminal"]) {
+		expect((await call(path + "/" + action, {}, undefined, h)).status, action).toBe(403);
+	}
+});
+
+it("keeps group web access until the signed deadline and cleans up after a scope change", async () => {
+	config.OPERATOR_GROUPS = { [group]: "lab" };
+	const { beat, path } = await enroll();
+	const h = await headers({ groups: [group] });
+	expect((await call(path + "/open", {}, undefined, h)).status).toBe(200);
+	await sweep(config);
+	const row = await config.DB.prepare(
+		"SELECT id,access_group,group_expires,expires FROM leases",
+	).first();
+	expect(row?.access_group).toBe(group);
+	expect(row?.expires).toBe(row?.group_expires);
+	expect(await (await call(beat, present, runtime)).json()).toMatchObject({
+		data: { remote_access_lease_id: row?.id },
+	});
+	config.OPERATOR_GROUPS = { [group]: "store" };
+	await sweep(config);
+	expect(await config.DB.prepare("SELECT id FROM leases").first()).toBeNull();
+});
+
+it("delivers a group action to the intended device while authorized", async () => {
+	config.OPERATOR_GROUPS = { [group]: "lab" };
+	const { beat, path } = await enroll();
+	const h = await headers({ groups: [group] });
+	await call(beat, identifying, runtime);
+	const { data } = await (await call(api, undefined, undefined, h)).json<{ data: Snapshot }>();
+	const input = runInput(data, data.devices[0], quick.action);
+	expect((await call(path + "/run", input, undefined, h)).status).toBe(200);
+	expect(await (await call(beat, identifying, runtime)).json()).toHaveProperty("data.action");
+});
+
+it("withdraws group grants and cancels queued actions after the mapping is removed", async () => {
+	config.OPERATOR_GROUPS = { [group]: "lab" };
+	const { beat, path } = await enroll();
+	const h = await headers({ groups: [group] });
+	await call(beat, identifying, runtime);
+	const { data } = await (await call(api, undefined, undefined, h)).json<{ data: Snapshot }>();
+	const input = runInput(data, data.devices[0], quick.action);
+	expect((await call(path + "/run", input, undefined, h)).status).toBe(200);
+	expect((await call(path + "/open", {}, undefined, h)).status).toBe(200);
+	config.OPERATOR_GROUPS = {};
+	expect(await (await call(beat, identifying, runtime)).json()).toEqual({ data: { commands: [] } });
+	expect(await config.DB.prepare("SELECT state FROM action_runs").first("state")).toBe("cancelled");
+});

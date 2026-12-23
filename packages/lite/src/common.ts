@@ -48,6 +48,8 @@ export type Device = {
 
 /** Verified Access identity and permissions in its assigned scope. */
 export type Operator = {
+	/** Group-based access ends with the verified Access assertion. */
+	group?: { id: string; expires: number };
 	/** Display only. Never used for access, ownership or audit. */
 	fullName?: string | null;
 	/** Access application token issue time in seconds, for profile refresh only. */
@@ -66,6 +68,9 @@ export function operatorKey(user: Operator) {
 
 /** Active reservation, retained through provider cleanup. */
 export type Lease = {
+	/** The originating signed group grant, absent for explicit email roles. */
+	access_group: string | null;
+	group_expires: number | null;
 	id: string;
 	device_id: string;
 	kind: Session["kind"];

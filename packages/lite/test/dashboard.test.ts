@@ -39,6 +39,7 @@ import {
 	freshSession,
 	listCount,
 	lockKey,
+	currentNetwork,
 	matchesFilter,
 	visitList,
 	nextExpiry,
@@ -65,6 +66,7 @@ const device: Device = {
 	online: true,
 	lastSeen: 1000,
 	pressedAt: null,
+	uplink: null,
 	sharedIp: false,
 	pending: false,
 	failed: false,
@@ -104,6 +106,33 @@ const ssh: Session = {
 };
 
 describe("identification", () => {
+	it("removes stale uplink addresses from results and badges between polls", () => {
+		const board = { ...device, uplink: { ip: "2001:db8::1", interface: "wwan0" }, sharedIp: true };
+		const query = "2001:0DB8:0000:0000:0000:0000:0000:0001";
+		const end = nextExpiry([board], board.lastSeen);
+		expect(end).toBe(board.lastSeen + 360001);
+		expect(matchesFilter(currentNetwork(board, end - 1, true), query, "all")).toBe(true);
+		for (const stale of [currentNetwork(board, end, true), currentNetwork(board, end - 1, false)]) {
+			expect(stale).toMatchObject({ uplink: null, sharedIp: false });
+			expect(matchesFilter(stale, "2001:", "all")).toBe(false);
+			expect(rowStatus(stale, end)).not.toBe("Shared public IP");
+		}
+		expect(nextExpiry([board], end)).toBe(Infinity);
+	});
+
+	it("validates and searches local IPv4 and IPv6 addresses", () => {
+		for (const ip of ["203.0.113.7", "2001:db8::10"]) {
+			const board = { ...device, uplink: { ip, interface: "enp2s0" } };
+			expect(matchesFilter(board, "ENP2S0", "all")).toBe(true);
+			expect(validSnapshot({ ...operator, devices: [board] })).toBe(true);
+			expect(matchesFilter(board, ip.toUpperCase(), "online")).toBe(true);
+			expect(matchesFilter(device, ip, "all")).toBe(false);
+		}
+		for (const ip of ["example.com", "192.0.2.1:80", "999.1.1.1", ":::", 123]) {
+			expect(validSnapshot({ ...operator, devices: [{ ...device, uplink: { ip } }] })).toBe(false);
+		}
+	});
+
 	it("uses the directory name, group label and initials or just the email prefix and scope", () => {
 		const account = { ...operator, email: "jdoe@example.com", scope: "lab" };
 		const profile = {

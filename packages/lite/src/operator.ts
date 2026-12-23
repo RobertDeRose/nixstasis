@@ -1,5 +1,53 @@
 /** @fileoverview Shared operator API contract. Keep this module free of runtime dependencies. */
 
+/** Canonicalize a single IP literal without accepting hostnames, ports or forwarded lists. */
+export function ipLiteral(value: unknown): string | null {
+	if (typeof value !== "string" || !value || value.length > 45) return null;
+	if (value.includes(":") && /^[a-f\d:.]+$/i.test(value)) {
+		try {
+			return new URL("https://[" + value + "]").hostname.slice(1, -1);
+		} catch {
+			return null;
+		}
+	}
+	const parts = value.split(".");
+	return parts.length === 4 && parts.every((v) => /^(0|[1-9]\d{0,2})$/.test(v) && Number(v) <= 255)
+		? value
+		: null;
+}
+
+/** Source address and optional interface of the device's outbound Lite connection. */
+export type Uplink = { ip: string; interface?: string };
+
+/** Accept a unicast IP and a bounded interface label. Discard any unrelated heartbeat fields. */
+export function parseUplink(value: unknown): Uplink | null {
+	if (!value || typeof value !== "object" || !("ip" in value)) return null;
+	const ip = ipLiteral(value.ip);
+	if (!ip) return null;
+	// Only unicast sources can identify the outgoing interface. Private addresses are expected.
+	if (ip.includes(":")) {
+		if (
+			ip === "::" ||
+			ip === "::1" ||
+			ip.startsWith("::ffff:") ||
+			/^(?:fe[89ab][a-f\d]:|ff[a-f\d]{2}:)/.test(ip)
+		)
+			return null;
+	} else {
+		const [first, second] = ip.split(".").map(Number);
+		if (first === 0 || first === 127 || first >= 224 || (first === 169 && second === 254))
+			return null;
+	}
+	if (!("interface" in value)) return { ip };
+	const label = value.interface;
+	return typeof label === "string" &&
+		/^[\w.+-]{1,15}$/.test(label) &&
+		label !== "." &&
+		label !== ".."
+		? { ip, interface: label }
+		: null;
+}
+
 /** Supported access routes. */
 export const SESSION_KINDS = ["web", "ssh"] as const;
 /** Session states, including the per-viewer readiness and ownership decisions. */
@@ -182,6 +230,8 @@ export type Device = {
 	pressedAt: number | null;
 	pending: boolean;
 	online: boolean;
+	/** Device-reported source of the last Lite connection, hidden when offline. */
+	uplink: Uplink | null;
 	sharedIp: boolean;
 	actions: Catalog | null;
 	run: ActionRun | null;

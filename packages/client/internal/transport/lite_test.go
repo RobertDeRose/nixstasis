@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strconv"
 	"strings"
@@ -289,5 +290,54 @@ func TestLiteHeartbeatProgress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+type liteSocket struct {
+	net.Conn
+	addr *net.TCPAddr
+}
+
+func (c liteSocket) LocalAddr() net.Addr { return c.addr }
+
+func TestLiteHeartbeatUsesLastSocket(t *testing.T) {
+	var source, want string
+	client := liteTestClient(func(r *http.Request) string {
+		trace := httptrace.ContextClientTrace(r.Context())
+		if trace == nil || trace.GotConn == nil {
+			t.Fatal("no socket observation")
+		}
+		trace.GotConn(httptrace.GotConnInfo{Conn: liteSocket{addr: &net.TCPAddr{IP: net.ParseIP(source)}}, Reused: true})
+		var body struct {
+			Uplink *liteUplink `json:"uplink"`
+		}
+		if err := json.UnmarshalRead(r.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if (want == "") != (body.Uplink == nil) || body.Uplink != nil && body.Uplink.IP != want {
+			t.Errorf("uplink = %+v, want %q", body.Uplink, want)
+		}
+		return `{"data":{"commands":[]}}`
+	})
+	for _, step := range []struct{ local, previous string }{
+		{"192.0.2.45", ""}, {"2001:db8::7", "192.0.2.45"}, {"127.0.0.1", "2001:db8::7"}, {"169.254.23.5", ""}, {"::1", ""},
+	} {
+		source, want = step.local, step.previous
+		if _, err := client.LiteHeartbeat(t.Context(), "device", LiteReport{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLiteHeartbeatSnapshotsSocketAddress(t *testing.T) {
+	client := &Client{}
+	addr := &net.TCPAddr{IP: net.ParseIP("172.20.30.15")}
+	client.rememberLiteSource(httptrace.GotConnInfo{Conn: liteSocket{addr: addr}})
+	addr.IP = net.ParseIP("172.20.30.20")
+	if got := client.liteSource.Load(); got == nil || got.IP != "172.20.30.15" {
+		t.Fatalf("observation changed: %+v", got)
+	}
+	if !liteInterfaceLabel.MatchString("wan+1") || liteInterfaceLabel.MatchString("bad name") {
+		t.Fatal("unexpected interface label format")
 	}
 }

@@ -63,6 +63,12 @@ the activity list and on individual devices. Keep the visit list independent of 
 
 ### Identification and access
 
+Show the source IP and interface of the device's Lite connection to operators in its scope.
+Keep the daily public address digest separate for the shared network badge. Encrypt the reported
+interface and IP in D1 and bind them to the device and heartbeat.
+Hide it when the device goes offline and clear the stored value on rejection or scheduled cleanup.
+Use the address for identification and search only. Keep access behind a lease.
+
 Use the authenticated button event to prioritize recently pressed devices within the [highlight window](../../reference/lite.md#button).
 Allow the client to mark one action as `quick` for direct access on the list and detail page. Put other
 actions in the detail menu. The same request and authorization rules apply to both. An LED helper owns

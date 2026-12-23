@@ -275,8 +275,17 @@ their own lists. Changes appear on the next refresh, normally within five second
 The appearance controls follow the system by default. Choose light or
 dark to override it for this dashboard in the current browser.
 
-Search by display name, full label, the four digits after AP or the MAC. A debounced button press can
-move the device to the top of the list. A shared public IP is only a hint, especially on VPNs or mobile networks.
+Search by display name, full label, the four digits after AP, MAC address, interface or IP.
+**Devices**, **Review** and device details show the source of the board's connection to Lite,
+for example `eth0: 172.20.30.15`. The address appears after the second successful check-in.
+If the interface is unknown, only the IP appears. Older clients and offline devices omit this row.
+Use **Open device** for access.
+
+**Device name** uses the reported hostname without the trailing `.local`. If no host is configured,
+it uses the enrollment name. Renaming a device changes its display title only.
+
+**Shared public IP** means the device and your browser appear to use the same public address.
+They can still be at different sites. Press the physical button to move a device to the top of the list.
 If the device offers **Flash LEDs**, press it once and look for the pattern.
 
 Administrators can rename an approved device for everyone in their scope. Open the device, tap the

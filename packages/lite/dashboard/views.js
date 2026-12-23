@@ -28,6 +28,7 @@ import {
 	deviceStatus,
 	emptyMessage,
 	listCount,
+	currentNetwork,
 	matchesFilter,
 	name,
 	pressed,
@@ -113,6 +114,10 @@ function updateUnit(root, d, view, page) {
 	root.classList.toggle("online", usable(d));
 	root.classList.toggle("pending", d.pending);
 	text(child(root, ".host"), d.host || d.mac);
+	const address = child(root, ".uplink");
+	address.hidden = !d.uplink;
+	text(child(address, "span, dt"), d.uplink?.interface ? d.uplink.interface + ":" : "");
+	text(child(address, "bdi"), d.uplink?.ip ?? "");
 	if (root !== detail) {
 		const state = child(root, ".state");
 		state.dataset.outcome = d.run?.state ?? "";
@@ -188,8 +193,9 @@ function showDetail(d, view) {
 	text(child(detail, ".seen"), age(d.lastSeen, now));
 	text(child(detail, ".mac"), d.mac);
 	const deviceName = child(detail, ".name");
-	text(deviceName, d.name || d.mac);
-	if (deviceName.parentElement) deviceName.parentElement.hidden = !d.name || d.name === name(d);
+	const hostname = d.host?.replace(/\.local\.?$/i, "") || d.name;
+	text(deviceName, hostname || d.mac);
+	if (deviceName.parentElement) deviceName.parentElement.hidden = !hostname || hostname === name(d);
 	child(detail, ".network").hidden = !d.sharedIp;
 	const revoke = child(detail, '[data-action="revoke"]', HTMLButtonElement);
 	revoke.hidden = !model.admin || !canRevoke(d);
@@ -258,9 +264,9 @@ function showList(view, mode, count) {
 	const query = el("search", HTMLInputElement).value;
 	const filter = el("filter", HTMLSelectElement).value;
 	child(finder, '[type="reset"]').hidden = !query && filter === "all";
-	const filtered = model.devices.filter((d) =>
-		review ? found.has(d.id) : matchesFilter(d, query, filter),
-	);
+	const filtered = model.devices
+		.map((d) => currentNetwork(d, now, view.fresh))
+		.filter((d) => (review ? found.has(d.id) : matchesFilter(d, query, filter)));
 	const bulk = updateBulk(
 		view,
 		selecting || (review && view.savingReview?.size) ? undefined : filtered,
@@ -365,10 +371,12 @@ export function showOperator(model, profile) {
 }
 
 /**
- * Removes any inactive destinations, including hidden rows left from a previous route.
+ * Removes inactive interface labels, addresses and destinations, including hidden rows left from a previous route.
  * @param {HTMLElement} root Inactive section.
  */
-function clearLinks(root) {
+function clearInactive(root) {
+	for (const ip of root.querySelectorAll(".uplink bdi, .uplink span, .uplink dt"))
+		ip.textContent = "";
 	for (const link of root.querySelectorAll(".web a[href]")) {
 		link.removeAttribute("href");
 		link.setAttribute("hidden", "");
@@ -382,7 +390,7 @@ function clearLinks(root) {
 export function unavailable(reason) {
 	for (const link of document.querySelectorAll(".sidebar nav a[aria-current]"))
 		link.removeAttribute("aria-current");
-	clearLinks(detail);
+	clearInactive(detail);
 	list.replaceChildren();
 	checkAccessMenu();
 	rows.clear();
@@ -402,8 +410,8 @@ export function render(view) {
 	const count = found.size;
 	const activity = location.hash === "#activity";
 	const page = activity ? "#activity" : mode.review || mode.selecting ? "#review" : "#devices";
-	if ((activity || selected) && !finder.hidden) clearLinks(finder);
-	if (!selected && !detail.hidden) clearLinks(detail);
+	if ((activity || selected) && !finder.hidden) clearInactive(finder);
+	if (!selected && !detail.hidden) clearInactive(detail);
 	finder.hidden = activity || !!selected;
 	el("activity").hidden = !activity;
 	document.title =
@@ -422,7 +430,7 @@ export function render(view) {
 	}
 	if (selected || activity) {
 		updateBulk(view);
-		if (selected) showDetail(selected, view);
+		if (selected) showDetail(currentNetwork(selected, view.now, view.fresh), view);
 	} else showList(view, mode, count);
 	checkAccessMenu();
 }

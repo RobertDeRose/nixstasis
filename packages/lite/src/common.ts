@@ -32,7 +32,7 @@ export type Device = {
 	label: string | null;
 	display_name: string | null;
 	host: string | null;
-	/** Daily digest of the device's public egress address. */
+	/** Daily egress digest and optional encrypted uplink, cleared after expiry. */
 	network: string | null;
 	/** Current reported SSH key, which can differ from the administrator's pin. */
 	ssh_host: string | null;

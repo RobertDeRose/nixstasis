@@ -156,8 +156,9 @@
 						>How are devices matched?
 					</summary>
 					<p>
-						A shared public IP is a clue. Devices in different locations can share one. Press the
-						device button to bring it to the top for one minute.
+						The address beside the interface name belongs to the device. Shared public IP means your
+						browser and the device may use the same router or VPN. Press the device button to move
+						it to the top of the list for one minute.
 					</p>
 					<p>
 						Administrators can search for a pending device by its full MAC address, even when the
@@ -289,6 +290,10 @@
 							<dt>MAC address</dt>
 							<dd class="mac"></dd>
 						</div>
+						<div class="uplink" hidden>
+							<dt></dt>
+							<dd><bdi dir="ltr"></bdi></dd>
+						</div>
 						<div class="network">
 							<dt>Network</dt>
 							<dd>Shared public IP</dd>
@@ -408,6 +413,7 @@
 					<div>
 						<h2><a class="name"></a></h2>
 						<p class="host"></p>
+						<p class="uplink" hidden><span></span> <bdi dir="ltr"></bdi></p>
 						<div class="state"></div>
 						<progress class="action-progress" max="100" hidden></progress>
 					</div>

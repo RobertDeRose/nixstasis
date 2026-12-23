@@ -13,7 +13,10 @@ The Worker decides who can connect. The agent controls which local service the t
   these checks with `waitUntil` so propagation delays cannot block device grants. Only an active,
   unexpired reservation can record a successful check.
   In `migrations/0001_mini.sql`, `devices` holds credential hashes, scope, capabilities, labels, hostnames,
-  network digests and reported and pinned SSH keys. `leases` tracks reservations and cleanup progress.
+  the encrypted uplink, the daily network digest and the reported and pinned SSH keys.
+  `src/network.ts` binds each encrypted address to the device ID and heartbeat time. The scoped list
+  reveals it only for online approved devices. Rejection clears it immediately, and scheduled cleanup
+  clears offline addresses. `leases` tracks reservations and cleanup progress.
   `presses` records button events and `audit` records changes.
 - `src/profile.ts` resolves the authenticated operator's display name, photo and scope label.
   With [automatic photos](../operations/lite.md#refresh-photos-at-sign-in), `dashboard/graph.js`
@@ -82,7 +85,9 @@ The Worker decides who can connect. The agent controls which local service the t
   command handling. A local button handler invokes `nixstasis button-pressed`.
 - [Client Transport](client-transport.md) sends registration, heartbeat and button requests to
   `/api/v1/devices/`. Heartbeats advertise `cloudflare-web-v1` and optionally `actions-v1`,
-  `cloudflare-ssh-v1` and `browser-ssh-v1`.
+  `cloudflare-ssh-v1` and `browser-ssh-v1`. The HTTP connection trace captures the local TCP address
+  and its unique interface owner for the next heartbeat, including on reused connections.
+  Enrollment interface selection stays independent of routing.
 - The dashboard reads the [device list](../reference/lite.md#device-list) and posts [actions](../reference/lite.md#actions).
   `dashboard/access-menu.js` offers the permitted browser destinations. `dashboard/launch.js` passes
   a single selection through the new tab's session storage. The `/connect/` page consumes it before

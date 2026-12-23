@@ -1,6 +1,7 @@
 /** @fileoverview Pure dashboard decisions. All times are server epoch milliseconds. */
 
-import { minute, readyWindow, leaseHost, validPath } from "../src/constants.ts";
+import { ipLiteral } from "../src/operator.ts";
+import { minute, onlineWindow, readyWindow, leaseHost, validPath } from "../src/constants.ts";
 import { publicKey } from "../src/keys.ts";
 
 /** @import {Action, Device, Session, Snapshot} from "../src/operator.ts" */
@@ -179,7 +180,10 @@ export function canOpen(d) {
 export function matchesFilter(d, query, filter) {
 	const term = query.trim().toLowerCase();
 	return (
-		[d.displayName, d.name, d.mac, d.label, d.host].some((v) => v?.toLowerCase().includes(term)) &&
+		([d.displayName, d.name, d.mac, d.label, d.host, d.uplink?.interface].some((v) =>
+			v?.toLowerCase().includes(term),
+		) ||
+			(!!d.uplink && d.uplink.ip.includes(ipLiteral(term) ?? term))) &&
 		(filter === "all" ||
 			(filter === "online" && usable(d)) ||
 			(filter === "pending" && d.pending) ||
@@ -304,6 +308,18 @@ export function freshSession(d, now) {
 }
 
 /**
+ * Remove the address and match from every view of a stale snapshot, including search and ranking.
+ * @param {Device} d Device from the last successful poll.
+ * @param {number} now Estimated server time.
+ * @param {boolean} fresh Whether this tab has a current snapshot.
+ * @return {Device} Device safe to display during this render.
+ */
+export function currentNetwork(d, now, fresh) {
+	if (fresh && usable(d) && now <= d.lastSeen + onlineWindow) return d;
+	return d.uplink || d.sharedIp ? { ...d, uplink: null, sharedIp: false } : d;
+}
+
+/**
  * Skips elapsed deadlines, including transitions already reflected by this render.
  * @param {Device[]} devices Listed devices.
  * @param {number} now Render time.
@@ -313,6 +329,8 @@ export function nextExpiry(devices, now) {
 	let next = Infinity;
 	for (const d of devices) {
 		if (pressed(d, now)) next = Math.min(next, d.pressedAt + minute);
+		const cutoff = d.lastSeen + onlineWindow + 1;
+		if ((d.uplink || d.sharedIp) && cutoff > now) next = Math.min(next, cutoff);
 		if (d.session && d.session.state !== "closing" && d.session.expires > now) {
 			next = Math.min(next, d.session.expires);
 			if (freshSession(d, now)) next = Math.min(next, d.lastSeen + readyWindow);

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
@@ -54,6 +55,7 @@ type Client struct {
 	baseURL    string
 	httpClient *http.Client
 	apiKey     string
+	liteSource atomic.Pointer[liteUplink]
 }
 
 // NewClient rejects insecure API URLs before any credentials can be sent.

@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/actionjob"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
 
@@ -140,6 +143,29 @@ func liteRequestError(message string, err error) error {
 	return errors.New(message)
 }
 
+// liteUplink describes the client end of the Lite connection, before NAT.
+type liteUplink struct {
+	IP        string `json:"ip"`
+	Interface string `json:"interface,omitempty"`
+}
+
+var liteInterfaceLabel = regexp.MustCompile(`^[\w.+-]{1,15}$`)
+
+// rememberLiteSource records the source IP and its current owner together.
+// This handles reused connections. The HTTP body is already encoded, so use the next poll.
+func (c *Client) rememberLiteSource(info httptrace.GotConnInfo) {
+	source, ok := info.Conn.LocalAddr().(*net.TCPAddr)
+	if !ok || source == nil || !source.IP.IsGlobalUnicast() {
+		c.liteSource.Store(nil)
+		return
+	}
+	label := identity.UplinkInterface(source.IP)
+	if !liteInterfaceLabel.MatchString(label) || label == "." || label == ".." {
+		label = ""
+	}
+	c.liteSource.Store(&liteUplink{IP: source.IP.String(), Interface: label})
+}
+
 // LiteHeartbeat sends lease-scoped health and optional action results.
 // Never return decoder errors containing credential material.
 func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport) (LiteResponse, error) {
@@ -161,11 +187,12 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 		TerminalKey      string `json:"terminal_key,omitempty"`
 		SSHAuthorizedKey string `json:"ssh_authorized_key,omitempty"`
 		LiteIcons
-		Label string `json:"label,omitempty"`
-		Host  string `json:"host,omitempty"`
+		Label  string      `json:"label,omitempty"`
+		Host   string      `json:"host,omitempty"`
+		Uplink *liteUplink `json:"uplink,omitempty"`
 	}{
 		Capabilities: []string{"cloudflare-web-v1"}, LeaseID: report.LeaseID,
-		Label: report.Label, Host: report.Host, LiteIcons: report.Icons,
+		Label: report.Label, Host: report.Host, LiteIcons: report.Icons, Uplink: c.liteSource.Swap(nil),
 	}
 	body.Status.Active, body.Status.Error = report.Status.Active, report.Status.Error
 	body.Status.InUse = report.InUse && report.Status.Active && report.LeaseID != ""
@@ -186,8 +213,10 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 	}
 
 	var raw jsontext.Value
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: c.rememberLiteSource})
 	endpoint := c.baseURL + "/api/v1/devices/" + id + "/heartbeat"
 	if err := c.doDeviceJSON(ctx, http.MethodPost, endpoint, body, &raw, http.StatusOK, http.StatusAccepted); err != nil {
+		c.liteSource.Store(nil)
 		if failure, ok := errors.AsType[*transportIOError](err); ok {
 			// Expose timeouts separately so SSH can withdraw immediately even when
 			// the transport times out before the polling context.

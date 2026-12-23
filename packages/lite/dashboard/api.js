@@ -4,6 +4,7 @@ import { deviceListLimit, uuid } from "../src/constants.ts";
 import {
 	activityLimit,
 	historyLimit,
+	parseUplink,
 	validAvatar,
 	validDisplayName,
 	validCatalog,
@@ -51,6 +52,7 @@ function validDevice(d) {
 		typeof d.name !== "string" ||
 		typeof d.mac !== "string" ||
 		!nullableText(d.host) ||
+		(d.uplink !== null && (!d.online || d.pending || !parseUplink(d.uplink))) ||
 		!nullableText(d.label) ||
 		(d.displayName !== null && !validDisplayName(d.displayName)) ||
 		!validIcon(d.iconHash) ||

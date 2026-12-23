@@ -7,7 +7,7 @@ import { body, check, json, problem } from "./common.ts";
 import { ACTIONS } from "./operator.ts";
 import { uuid } from "./constants.ts";
 import { register, heartbeat, decide, rename, listDevices } from "./devices.ts";
-import { button, prunePresses } from "./identify.ts";
+import { button, pruneIdentification } from "./identify.ts";
 import { pinHost } from "./ssh.ts";
 import { open, close, sweep, terminalTicket } from "./leases.ts";
 
@@ -92,6 +92,6 @@ export default {
 		}
 	},
 	async scheduled(_event, env) {
-		await Promise.all([sweep(env), prunePresses(env)]);
+		await Promise.all([sweep(env), pruneIdentification(env)]);
 	},
 } satisfies ExportedHandler<Env>;

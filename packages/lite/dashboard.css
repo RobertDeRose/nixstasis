@@ -554,6 +554,10 @@ li.pressed {
 .identity {
 	gap: 0.875rem;
 }
+.uplink bdi {
+	overflow-wrap: anywhere;
+	user-select: all;
+}
 .identity h2 {
 	font-size: 1rem;
 }

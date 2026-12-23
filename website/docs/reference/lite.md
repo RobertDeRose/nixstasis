@@ -27,16 +27,16 @@ apply to Lite. The [Full device API](openapi/index.md) runs on Phoenix.
 
 All other bindings are secrets with string values.
 
-| Secret                           | Value                                                                                                           |
-|----------------------------------|-----------------------------------------------------------------------------------------------------------------|
-| `ACCESS_TEAM`                    | Access team slug, for example `example` in `example.cloudflareaccess.com`.                                      |
-| `ACCESS_AUD`                     | Dashboard Access application audience, 64 lowercase hexadecimal digits.                                         |
-| `OPERATORS`                      | JSON text containing the [operator map](#operator-map).                                                         |
-| `CF_ACCOUNT_ID` and `CF_ZONE_ID` | Cloudflare account and DNS zone IDs, each 32 hexadecimal digits.                                                |
-| `CF_IDP_ID`                      | Entra identity provider ID in Access, a lowercase UUID or 32 hexadecimal digits.                                |
-| `CF_API_TOKEN`                   | Worker token for account tunnels, Access applications and policies, and DNS records in the zone.                |
-| `TUNNEL_ZONE`                    | Bare lowercase DNS zone, for example `example.com`. See [device configuration](#device-configuration).          |
-| `TUNNEL_SEED`                    | 32 random bytes as 64 lowercase hexadecimal digits, used to derive per-lease secrets and daily network digests. |
+| Secret                           | Value                                                                                                          |
+|----------------------------------|----------------------------------------------------------------------------------------------------------------|
+| `ACCESS_TEAM`                    | Access team slug, for example `example` in `example.cloudflareaccess.com`.                                     |
+| `ACCESS_AUD`                     | Dashboard Access application audience, 64 lowercase hexadecimal digits.                                        |
+| `OPERATORS`                      | JSON text containing the [operator map](#operator-map).                                                        |
+| `CF_ACCOUNT_ID` and `CF_ZONE_ID` | Cloudflare account and DNS zone IDs, each 32 hexadecimal digits.                                               |
+| `CF_IDP_ID`                      | Entra identity provider ID in Access, a lowercase UUID or 32 hexadecimal digits.                               |
+| `CF_API_TOKEN`                   | Worker token for account tunnels, Access applications and policies, and DNS records in the zone.               |
+| `TUNNEL_ZONE`                    | Bare lowercase DNS zone, for example `example.com`. See [device configuration](#device-configuration).         |
+| `TUNNEL_SEED`                    | 32 random bytes as 64 lowercase hexadecimal digits, used for per-lease secrets and the address encryption key. |
 
 ### Operator map
 
@@ -133,6 +133,9 @@ uses the lowercase MAC. It ignores the shared client's `schema_definition` and `
 - `terminal_key` is a disposable Ed25519 public key for `browser-ssh-v1`. It requires the SSH capability
   and must differ from the host key. Changing or withdrawing it closes the associated browser lease.
 - `label` and `host` provide optional display values.
+- `uplink` optionally reports the source of the previous heartbeat connection. Its `ip` is an IPv4
+  or IPv6 literal. The optional `interface` is a 1–15 character interface name using letters, digits,
+  dots, underscores, plus signs or hyphens. Omitting the object clears the previous observation.
 - `icon_png` supplies the default image. Include `dark_icon_png` in the same heartbeat for a dark
   theme override. Each is a 128 × 128 PNG of up to 16 KiB before standard base64 encoding. The Worker
   accepts 8-bit RGB or RGBA without extra chunks. An invalid image envelope leaves the stored pair intact.
@@ -248,9 +251,12 @@ longer see under the current role, then checks capacity in the same transaction.
 page cutoff remains eligible. Review membership grants no device access.
 
 Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `lastSeen`, `online`, `web`, `failed`,
-`pressedAt` and `sharedIp`. The last field compares daily digests of public client IPs. The
-following fields can be null.
+`pressedAt` and `sharedIp`. The last field is true only when the device and operator share a known
+public IP. An address match grants no access. The following fields can be null.
 
+- `uplink` contains the approved device's last reported `ip` and optional `interface`. Only operators
+  in the device's scope can see it. It is null for pending or offline devices and when unavailable.
+  The Worker uses `CF-Connecting-IP` only for the daily `sharedIp` comparison in this view.
 - `iconHash` and `darkIconHash` are the lowercase SHA-256 digests of the default and dark PNG files.
   Each is null when absent. Use either current digest with `GET /api/operator/devices/{id}/icon/{digest}`.
   Only operators in the approved device's scope can read the images. A stale digest returns HTTP 404.

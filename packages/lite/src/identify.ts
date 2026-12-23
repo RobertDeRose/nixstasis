@@ -1,21 +1,16 @@
 import { credentialHash } from "./auth.ts";
-import { body, check, hmacSha256, json, limit } from "./common.ts";
-import { day, uuid } from "./constants.ts";
+import { body, check, json, limit } from "./common.ts";
+import { day, onlineWindow, uuid } from "./constants.ts";
 
-/** Computes a daily egress hint for display only. It never grants access. */
-export async function networkHint(req: Request, env: Env) {
-	const ip = req.headers.get("CF-Connecting-IP");
-	if (!ip || !env.TUNNEL_SEED) return null;
-	return (
-		await hmacSha256(env.TUNNEL_SEED, "lite:network:" + Math.floor(Date.now() / day) + ":" + ip)
-	).toHex();
-}
-
-/** Removes old physical events after the retry deduplication interval. */
-export async function prunePresses(env: Env) {
-	await env.DB.prepare("DELETE FROM presses WHERE at<?")
-		.bind(Date.now() - day)
-		.run();
+/** Drop offline addresses and button events past their retry interval. */
+export async function pruneIdentification(env: Env) {
+	const now = Date.now();
+	await env.DB.batch([
+		env.DB.prepare("DELETE FROM presses WHERE at<?").bind(now - day),
+		env.DB.prepare(
+			"UPDATE devices SET network=NULL WHERE network IS NOT NULL AND last_seen<?",
+		).bind(now - onlineWindow),
+	]);
 }
 
 /**

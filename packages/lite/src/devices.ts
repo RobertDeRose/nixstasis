@@ -14,7 +14,7 @@ import { credential, credentialHash } from "./auth.ts";
 import { readReview } from "./review.ts";
 import { visibleDevice, visibilityArgs } from "./visibility.ts";
 import { iconChange } from "./icons.ts";
-import { networkHint } from "./identify.ts";
+import { networkKey, networkView, sealNetwork, networkHint } from "./network.ts";
 import { publicKey } from "./keys.ts";
 import { fingerprint } from "./ssh.ts";
 import {
@@ -116,6 +116,7 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 	// SSH also requires the exact operator key and the pinned host key.
 	// An idle poll can offer a new key. A delayed lease report must never
 	// replace the next terminal's key and trigger its withdrawal.
+	const seen = Date.now();
 	const report = env.DB.prepare(`UPDATE devices SET last_seen=?1,web=?2,ssh_host=?3,
     active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
       AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
@@ -125,7 +126,7 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
         AND hostname LIKE 'term-%' AND phase='waiting'
     ) THEN ?13 ELSE terminal_key END
     WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope,active_id`).bind(
-		Date.now(),
+		seen,
 		Number(web),
 		sshHost,
 		active,
@@ -134,7 +135,7 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 
 		label,
 		host,
-		await networkHint(req, env),
+		await sealNetwork(req, env, id, seen, data.uplink),
 		id,
 		token,
 		catalog,
@@ -255,11 +256,12 @@ type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash"> &
 /**
  * Lists scoped devices and a bounded set of approval candidates for administrators.
  *
- * @param req Source of the daily egress hint used for display.
+ * @param req Source of the operator's egress address for the shared IP badge.
  * @return A snapshot with no runtime credentials or provider secrets.
  */
 export async function listDevices(env: Env, user: Operator, req: Request) {
-	const net = await networkHint(req, env);
+	const operatorHint = await networkHint(req, env);
+	const key = await networkKey(env);
 	const now = Date.now();
 	const mac = new URL(req.url).searchParams.get("pendingMac") ?? "";
 	const pendingMac = user.admin && macAddress.test(mac) ? mac.toLowerCase() : "";
@@ -300,6 +302,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 		devices: await Promise.all(
 			results.slice(0, deviceListLimit).map(async (d) => {
 				const age = now - d.last_seen;
+
 				return {
 					id: d.id,
 					name: d.name,
@@ -309,7 +312,7 @@ export async function listDevices(env: Env, user: Operator, req: Request) {
 					darkIconHash: d.dark_digest,
 					host: d.host,
 					pressedAt: d.pressed_at,
-					sharedIp: !!net && net === d.network,
+					...(await networkView(d, key, operatorHint, now)),
 					...actionView(d, now),
 
 					mac: d.mac,

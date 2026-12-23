@@ -4,7 +4,7 @@
 export const deviceListLimit = 250;
 /** One minute in milliseconds. */
 export const minute = 60_000;
-/** Retention and network digest rotation interval. */
+/** Retention interval for physical button events. */
 export const day = 1440 * minute;
 /** Maximum age for an actionable device heartbeat. */
 export const onlineWindow = 6 * minute;

@@ -88,6 +88,16 @@ export async function loadPhoto(profile, button, current, display) {
 			}
 			if (!current()) return;
 			const photo = await readPhoto(directory.tenantId, email, result).catch(() => null);
+			// A JPEG header alone cannot tell us whether the browser can display the image.
+			if (photo?.jpeg) {
+				const image = new Image();
+				image.src = "data:image/jpeg;base64," + photo.jpeg;
+				try {
+					await image.decode();
+				} catch {
+					delete photo.jpeg;
+				}
+			}
 			if (current()) {
 				button.onclick = null;
 				if (photo) {

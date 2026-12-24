@@ -28,7 +28,7 @@ The Worker decides who can connect. The agent controls which local service the t
   The browser checks the tenant and verified email before displaying the result. Graph credentials
   stay in browser memory. The Worker also returns the operator's saved photo, if available, from
   [a profile imported into D1](../operations/lite.md#sync-a-microsoft-graph-profile).
-  The browser keeps that image until Graph returns a matching photo.
+  The browser keeps that image until it decodes a replacement for the same active account.
   The dashboard refreshes on account, scope or Access session changes. Profile fields never grant access.
 - `src/icons.ts` prepares the optional change to the default and dark icons in `device_icons` and
   checks the approved scope when serving either image. `src/devices.ts` executes the mutation immediately

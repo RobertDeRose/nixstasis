@@ -96,8 +96,8 @@ To use the directory that signs operators in, configure the existing single-tena
 
 Lite tries [silent sign-in](https://learn.microsoft.com/en-us/entra/msal/javascript/browser/login-user#silent-login-with-ssosilent)
 when the dashboard loads or detects a new Access session. If you have a saved photo, Lite shows
-it immediately. A matching Microsoft photo replaces it for the current page only. If silent sign-in
-fails or Microsoft has no photo, the saved image stays visible.
+it immediately. A matching Microsoft photo replaces it for the current page only. The saved image
+stays visible if sign-in fails, Microsoft has no photo or the browser cannot decode the replacement.
 
 Without a saved photo, Lite shows initials while it checks Microsoft. If silent sign-in fails,
 select **Load Microsoft photo** to try again through a popup.

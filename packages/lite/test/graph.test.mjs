@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readPhoto } from "../dashboard/graph.js";
+import { graphPhoto } from "./avatars.js";
 
 const tenantId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const identity = { tenantId, accessToken: "simulated" };
@@ -17,7 +18,7 @@ test("only downloads the matching signed-in operator's own photo", async (t) => 
 		assert.equal(init.cache, "no-store");
 		if (url === me + "?$select=mail,userPrincipalName,displayName") return Response.json(account);
 		assert.equal(url, me + "/photos/48x48/$value");
-		return new Response(Buffer.from("/9j/AAAA", "base64"), {
+		return new Response(Buffer.from(graphPhoto, "base64"), {
 			headers: { "content-type": "image/jpeg" },
 		});
 	});
@@ -27,7 +28,7 @@ test("only downloads the matching signed-in operator's own photo", async (t) => 
 	assert.equal(get.mock.callCount(), 1);
 	assert.deepEqual(await readPhoto(tenantId, email, identity), {
 		name: "Alex Smith",
-		jpeg: "/9j/AAAA",
+		jpeg: graphPhoto,
 	});
 	assert.equal(get.mock.callCount(), 3);
 });

@@ -132,12 +132,13 @@ export async function actionGrant(
 	const [claim] = await db.batch<{ id: string; action: string; revision: string }>([
 		db
 			.prepare(`UPDATE action_runs SET state=?1,
-    started=CASE WHEN ?1='sent' THEN ?2 END,expires=?2+coalesce(timeout*1000+?8,?8)
-    WHERE id=?3 AND device_id=?4 AND scope=?5 AND state='queued' AND expires>?6
+    started=CASE WHEN ?1='sent' THEN ?2 END,expires=?2+coalesce(timeout*1000+?7,?7)
+    WHERE id=?3 AND device_id=?4 AND scope=?5 AND state='queued'
+    AND expires>max(?2,CAST(unixepoch('subsec')*1000 AS INTEGER))
     AND EXISTS (SELECT 1 FROM devices WHERE id=?4 AND scope=?5 AND status='approved'
-     AND action_catalog=?7 AND json_extract(action_catalog,'$.revision')=action_runs.revision)
+     AND action_catalog=?6 AND json_extract(action_catalog,'$.revision')=action_runs.revision)
     RETURNING id,action,revision`)
-			.bind(allowed ? "sent" : "cancelled", now, job.id, device, scope, now, catalog, pickupWindow),
+			.bind(allowed ? "sent" : "cancelled", now, job.id, device, scope, catalog, pickupWindow),
 		audit(db, device, "system", allowed ? "action-sent" : "action-cancelled", job.id),
 	]);
 	const sent = claim.results[0];

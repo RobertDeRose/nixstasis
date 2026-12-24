@@ -1,4 +1,4 @@
-import { it, expect } from "vite-plus/test";
+import { it, expect, vi } from "vite-plus/test";
 import {
 	admin,
 	signed,
@@ -170,6 +170,25 @@ it("cancels queued actions after scope loss, catalog withdrawal or rejection", a
 	expect((await call(run, await confirmation(admin, choiceInput.action), admin)).status).toBe(200);
 	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
 	expect(await config.DB.prepare("SELECT state FROM action_runs").first("state")).toBe("cancelled");
+});
+
+it("refuses pickup when the heartbeat starts before expiry but D1 claims too late", async () => {
+	const { run, beat, selection } = await setup();
+	expect((await call(run, selection, support)).status).toBe(200);
+	const expired = Date.now() - 100;
+	await config.DB.prepare("UPDATE action_runs SET expires=?").bind(expired).run();
+	const clock = vi.spyOn(Date, "now").mockReturnValue(expired - 100);
+	try {
+		const response = await call(beat, report, runtime);
+		expect(response.status).toBe(200);
+		expect((await response.json<{ data: object }>()).data).not.toHaveProperty("action");
+	} finally {
+		clock.mockRestore();
+	}
+	expect((await devices(support))[0].run?.state).toBe("expired");
+	expect(
+		await config.DB.prepare("SELECT 1 FROM audit WHERE action='action-sent'").first(),
+	).toBeNull();
 });
 
 it("never silently retries a dropped response", async () => {

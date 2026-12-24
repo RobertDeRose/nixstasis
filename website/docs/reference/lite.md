@@ -351,7 +351,9 @@ milliseconds. `started` records dispatch and `finished` records reported success
 for requests cancelled before dispatch, including after the request moves into history.
 
 A successful `run` returns a UUID in `data.runId`. The dashboard requires it to confirm and track a
-submission. The request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope at delivery.
+submission. The request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope
+at delivery. The pickup deadline must still be in the future when D1 claims the request, even if
+the heartbeat arrived earlier.
 A changed catalog, device revocation or lost scope cancels pending work. The Worker marks a selection
 sent before returning it once, with a 30-second delivery deadline. After 90 seconds without a
 report the outcome is unconfirmed. A tracked job retains the device slot until its final report

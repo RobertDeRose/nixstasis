@@ -161,6 +161,11 @@ func launchAction(ctx context.Context, id string, run func(context.Context) bool
 
 // failBeforeLaunch retains any saved job until the Worker acknowledges the failure.
 func (a *actionRunner) failBeforeLaunch(id, message string) {
+	if a.job != nil {
+		if err := a.job.RecordLaunchFailure(message); err != nil {
+			slog.Warn("Cannot persist launch failure", "id", id, "error", err)
+		}
+	}
 	a.progress = &actionjob.Report{ID: id, State: "failed", Message: message}
 	a.catalog = &transport.ActionCatalog{Revision: rand.Text(), Items: a.catalog.Items}
 }

@@ -67,6 +67,42 @@ func TestJobRecovery(t *testing.T) {
 	}
 }
 
+func TestLaunchFailureStaysWithItsRequest(t *testing.T) {
+	cfg := Config{Status: filepath.Join(t.TempDir(), "task.json"), Timeout: time.Hour}
+	now := time.Now()
+	job, err := cfg.Begin(id, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := job.RecordLaunchFailure("invalid\nmessage"); err == nil {
+		t.Fatal("accepted a private diagnostic")
+	}
+	if err := job.RecordLaunchFailure("Launcher did not start"); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := cfg.Resume()
+	if err != nil || restored == nil {
+		t.Fatal("missing failed request", err)
+	}
+	got := restored.Observe(now.Add(2 * time.Hour))
+	if got.State != "failed" || got.Message != "Launcher did not start" {
+		t.Fatalf("lost failure after the job deadline: %+v", got)
+	}
+	if err := restored.Acknowledge(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := cfg.Begin("22222222-2222-4222-8222-222222222222", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := job.RecordLaunchFailure("Old failure"); err == nil {
+		t.Fatal("replaced a different request")
+	}
+	if saved, err := cfg.Resume(); err != nil || saved == nil || *saved != *next {
+		t.Fatal("changed the next job", err)
+	}
+}
+
 func TestObservePercent(t *testing.T) {
 	cfg := Config{Status: filepath.Join(t.TempDir(), "task.json"), Timeout: time.Hour}
 	now := time.Now()

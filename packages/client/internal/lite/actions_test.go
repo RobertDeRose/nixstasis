@@ -246,38 +246,48 @@ func TestAsyncPersistenceConsumesGrant(t *testing.T) {
 
 func TestSkippedLauncherReleasesJobAfterAcknowledgement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cfg := actionjob.Config{Status: filepath.Join(t.TempDir(), "job.json"), Timeout: 24 * time.Hour}
-		job, err := cfg.Begin(testRequestID, time.Now())
+		entry, load := asyncActionFixture(t, 24*time.Hour)
+		s := session{cfg: localConfig(), actions: load()}
+		initial := s.actions.catalog.Revision
+		job, err := entry.Async.Begin(testRequestID, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
-		a := actionRunner{
-			catalog: &transport.ActionCatalog{Revision: "initial"},
-			job:     job,
-			begin:   map[string]beginJob{"start": cfg.Begin},
-			run:     map[string]func(context.Context) bool{"start": func(context.Context) bool { return true }},
-		}
+		s.actions.job = job
 
 		// Model a launcher scheduled only after the last millisecond of the grant.
 		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 		defer cancel()
 		<-ctx.Done()
-		a.finish(launchAction(ctx, job.ID, func(context.Context) bool {
+		s.actions.finish(launchAction(ctx, job.ID, func(context.Context) bool {
 			t.Fatal("expired launcher was invoked")
 			return false
 		}))
-		if got := a.observe(); got == nil || got.ID != job.ID || got.State != "failed" {
-			t.Fatalf("expected failure before launch, got %+v", got)
-		}
-		if a.available() != nil || a.catalog.Revision == "initial" {
+		if s.actions.available() != nil || s.actions.catalog.Revision == initial {
 			t.Fatal("expected a new revision withheld until acknowledgement")
 		}
-		a.receive(t.Context(), nil)
-		if saved, err := cfg.Resume(); err != nil || saved != nil || a.available() == nil {
+		// Lose the first report, then reload from disk before the Worker acknowledges it.
+		var first actionjob.Report
+		s.heartbeat(t.Context(), fakeHeartbeat(func(r transport.LiteReport) (transport.LiteResponse, error) {
+			if r.Progress == nil || r.Progress.ID != job.ID || r.Progress.State != "failed" {
+				t.Fatalf("expected failure before launch, got %+v", r.Progress)
+			}
+			first = *r.Progress
+			return transport.LiteResponse{}, transport.ErrLiteUnavailable
+		}), "device")
+		s = session{cfg: localConfig(), actions: load()}
+		s.heartbeat(t.Context(), fakeHeartbeat(func(r transport.LiteReport) (transport.LiteResponse, error) {
+			if r.Actions != nil || r.Progress == nil || *r.Progress != first {
+				t.Fatalf("expected only the saved failure after restart, got %+v", r.Progress)
+			}
+			return transport.LiteResponse{}, nil
+		}), "device")
+		a := &s.actions
+		if saved, err := entry.Async.Resume(); err != nil || saved != nil || a.available() == nil {
 			t.Fatalf("skipped request survived acknowledgement: %v", err)
 		}
 		a.receive(t.Context(), &transport.ActionRequest{
-			ID: "351831e6-08a7-49c8-94df-85da7fe4e1d6", Action: "start", Revision: a.catalog.Revision,
+			ID: "351831e6-08a7-49c8-94df-85da7fe4e1d6", Action: entry.ID, Revision: a.catalog.Revision,
 			ExpiresAtMS: time.Now().Add(30 * time.Second).UnixMilli(),
 		})
 		if a.done == nil || !(<-a.done).Success {
@@ -332,15 +342,16 @@ func TestFailedLauncherKeepsRunningJob(t *testing.T) {
 	}
 }
 
-func TestAsyncRecovery(t *testing.T) {
+func asyncActionFixture(t *testing.T, timeout time.Duration) (config.LiteAction, func() actionRunner) {
+	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "job.stary")
 	status := filepath.Join(dir, "job.json")
 	if err := os.WriteFile(path, []byte("---\nname: test\nschema: {type: object}\n---\ndef main():\n    return {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entry := config.LiteAction{ID: "job", Label: "Start job", Script: path, Async: &actionjob.Config{Status: status, Timeout: time.Hour}}
-	load := func() actionRunner {
+	entry := config.LiteAction{ID: "job", Label: "Start job", Script: path, Async: &actionjob.Config{Status: status, Timeout: timeout}}
+	return entry, func() actionRunner {
 		t.Helper()
 		a, err := loadActions([]config.LiteAction{entry}, script.RuntimeConfig{})
 		if err != nil {
@@ -348,6 +359,11 @@ func TestAsyncRecovery(t *testing.T) {
 		}
 		return a
 	}
+}
+
+func TestAsyncRecovery(t *testing.T) {
+	entry, load := asyncActionFixture(t, time.Hour)
+	status := entry.Async.Status
 	a := load()
 	if a.catalog.Items[0].Timeout != 3600 {
 		t.Fatal("missing timeout")

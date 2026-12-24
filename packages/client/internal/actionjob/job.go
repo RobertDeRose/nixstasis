@@ -33,9 +33,10 @@ type Report struct {
 
 // Job identifies an outstanding request, including across poller restarts.
 type Job struct {
-	ID       string `json:"id"`
-	Deadline int64  `json:"deadline"`
-	status   string
+	ID            string `json:"id"`
+	Deadline      int64  `json:"deadline"`
+	LaunchFailure string `json:"launch_failure,omitempty"`
+	status        string
 }
 
 var (
@@ -78,7 +79,7 @@ func (c Config) Resume() (*Job, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	if err != nil || !requestID.MatchString(j.ID) || j.Deadline <= 0 {
+	if err != nil || !requestID.MatchString(j.ID) || j.Deadline <= 0 || !publicMessage.MatchString(j.LaunchFailure) {
 		return nil, errors.New("invalid action request file")
 	}
 	return j, nil
@@ -95,17 +96,57 @@ func (c Config) begin(id string, now time.Time, syncDir func(string) error) (*Jo
 		return nil, errors.New("invalid job ID")
 	}
 	j := &Job{ID: id, Deadline: now.Add(c.Timeout).UnixMilli(), status: c.Status}
+	if err := j.writeRequest(os.Link); err != nil {
+		return nil, err
+	}
+	return j, syncDir(filepath.Dir(c.Status))
+}
+
+// RecordLaunchFailure saves a known failure only when the launcher was never invoked.
+func (j *Job) RecordLaunchFailure(message string) error {
+	if message == "" || !publicMessage.MatchString(message) {
+		return errors.New("invalid launch failure message")
+	}
+	failed := *j
+	failed.LaunchFailure = message
+	err := failed.writeRequest(func(tmp, path string) error {
+		if err := j.checkRequest(path); err != nil {
+			return err
+		}
+		return os.Rename(tmp, path)
+	})
+	if err != nil {
+		return err
+	}
+	j.LaunchFailure = message
+	return durable.SyncDir(filepath.Dir(j.status))
+}
+
+// checkRequest guards both replacement and removal against a different job.
+func (j *Job) checkRequest(path string) error {
+	var stored Job
+	if err := read(path, &stored); err != nil {
+		return err
+	}
+	if stored.ID != j.ID || stored.Deadline != j.Deadline {
+		return errors.New("action request changed")
+	}
+	return nil
+}
+
+// writeRequest stages a synced file for exclusive creation or atomic replacement.
+func (j *Job) writeRequest(publish func(string, string) error) error {
 	data, err := json.Marshal(j)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	dir := filepath.Dir(c.Status)
+	dir := filepath.Dir(j.status)
 	f, err := os.CreateTemp(dir, ".job-*")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() {
-		if removeErr := os.Remove(f.Name()); removeErr != nil {
+		if removeErr := os.Remove(f.Name()); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 			slog.Warn("Could not remove action request temporary file", "error", removeErr)
 		}
 	}()
@@ -114,13 +155,9 @@ func (c Config) begin(id string, now time.Time, syncDir func(string) error) (*Jo
 		err = f.Sync()
 	}
 	if err := errors.Join(err, f.Close()); err != nil {
-		return nil, err
+		return err
 	}
-	// Link cannot replace an outstanding request from another process.
-	if err := os.Link(f.Name(), c.Status+".request"); err != nil {
-		return nil, err
-	}
-	return j, syncDir(dir)
+	return publish(f.Name(), j.status+".request")
 }
 
 // validFields bounds the optional public fields before the poller forwards them.
@@ -133,6 +170,9 @@ func (r Report) validFields() bool {
 // Observe never treats a missing, stale or malformed status as success.
 // Check for a terminal result first in case connectivity returned after expiry.
 func (j *Job) Observe(now time.Time) Report {
+	if j.LaunchFailure != "" {
+		return Report{ID: j.ID, State: "failed", Message: j.LaunchFailure}
+	}
 	var r Report
 	if read(j.status, &r) == nil && r.ID == j.ID && r.validFields() {
 		switch r.State {
@@ -160,13 +200,9 @@ func (j *Job) Acknowledge() error {
 }
 
 func (j *Job) acknowledge(syncDir func(string) error) error {
-	var stored Job
 	path := j.status + ".request"
-	err := read(path, &stored)
+	err := j.checkRequest(path)
 	if err == nil {
-		if stored.ID != j.ID {
-			return errors.New("action request changed")
-		}
 		err = os.Remove(path)
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

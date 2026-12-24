@@ -40,7 +40,8 @@ The Worker decides who can connect. The agent controls which local service the t
   reserves the slot only if the displayed identity and catalog revision still match. The client's `internal/lite/actions.go` runs the selected file through the
   [shared Stary runtime](client-starlark-runtime.md) independently of the connector. One optional `quick` action appears
   as a button. The other registrations appear in the device's `Actions` menu.
-- `internal/actionjob` persists a pending request and validates local status records. The Lite
+- `internal/actionjob` persists a pending request and validates local status records. A known
+  pre-launch failure is saved with the request so recovery can resend it without running the script. The Lite
   poller delivers progress without offering a catalog until it has acknowledged the final
   report and synced removal of the request file. Once a launcher can have started a service, the
   matching status file and persisted deadline determine the result, even if the launcher fails.

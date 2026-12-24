@@ -170,9 +170,11 @@ returns no new action. Ordinary scripts return `action_result` with the request 
 boolean `success`. Background jobs return `action_progress` using the following local contract.
 
 The poller writes `<status>.request` with `id` and `deadline` (Unix milliseconds). It syncs the
-file and its directory before launching the script. If publication or sync fails, it reports failure
-without launching. The job writes
-a regular JSON file of at most 1,024 bytes at the configured status path. For example,
+file and its directory before launching the script. If publication or sync fails, or the launcher
+misses its deadline before invoking the script, the poller reports `failed` and waits for
+acknowledgement before releasing the slot. Once invoked, a launcher can fail after starting the
+service, so the poller continues tracking the job. The job writes a regular JSON file of at most
+1,024 bytes at the configured status path. For example,
 
 ```json
 {"id":"e40bb4e0-e3e3-4efb-bf35-d12401e8c601","state":"running","message":"Installing packages","percent":62}
@@ -191,9 +193,8 @@ Use the matching request ID and `running`, `succeeded` or `failed` in `state`. O
 allows up to 96 ASCII letters, digits, spaces and punctuation from `.,:()/_+-`. Optional
 `exit_code` accepts 0–255 on failure or 0 on success. Do not include process output. A missing,
 invalid or stale record cannot confirm success. The poller reports `unconfirmed` at the deadline
-if no valid final result is available. A launcher error after the request is saved cannot confirm
-failure. The poller continues observing the job and keeps its request until the heartbeat carrying
-the final report succeeds. It removes only the matching request and syncs the directory even if
+if no valid final result is available. The poller keeps the saved request until the heartbeat
+carrying the final report succeeds. It removes only the matching request and syncs the directory even if
 the file is already absent. On cleanup failure the poller repeats the final report and retries
 cleanup after each successful heartbeat. A different request ID blocks removal.
 

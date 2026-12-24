@@ -244,6 +244,48 @@ func TestAsyncPersistenceConsumesGrant(t *testing.T) {
 	})
 }
 
+func TestSkippedLauncherReleasesJobAfterAcknowledgement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := actionjob.Config{Status: filepath.Join(t.TempDir(), "job.json"), Timeout: 24 * time.Hour}
+		job, err := cfg.Begin(testRequestID, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := actionRunner{
+			catalog: &transport.ActionCatalog{Revision: "initial"},
+			job:     job,
+			begin:   map[string]beginJob{"start": cfg.Begin},
+			run:     map[string]func(context.Context) bool{"start": func(context.Context) bool { return true }},
+		}
+
+		// Model a launcher scheduled only after the last millisecond of the grant.
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		defer cancel()
+		<-ctx.Done()
+		a.finish(launchAction(ctx, job.ID, func(context.Context) bool {
+			t.Fatal("expired launcher was invoked")
+			return false
+		}))
+		if got := a.observe(); got == nil || got.ID != job.ID || got.State != "failed" {
+			t.Fatalf("expected failure before launch, got %+v", got)
+		}
+		if a.available() != nil || a.catalog.Revision == "initial" {
+			t.Fatal("expected a new revision withheld until acknowledgement")
+		}
+		a.receive(t.Context(), nil)
+		if saved, err := cfg.Resume(); err != nil || saved != nil || a.available() == nil {
+			t.Fatalf("skipped request survived acknowledgement: %v", err)
+		}
+		a.receive(t.Context(), &transport.ActionRequest{
+			ID: "351831e6-08a7-49c8-94df-85da7fe4e1d6", Action: "start", Revision: a.catalog.Revision,
+			ExpiresAtMS: time.Now().Add(30 * time.Second).UnixMilli(),
+		})
+		if a.done == nil || !(<-a.done).Success {
+			t.Fatal("next job could not start")
+		}
+	})
+}
+
 func TestFailedLauncherKeepsRunningJob(t *testing.T) {
 	dir := t.TempDir()
 	helper := filepath.Join(dir, "helper")

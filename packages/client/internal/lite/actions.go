@@ -22,12 +22,18 @@ var (
 
 type beginJob func(string, time.Time) (*actionjob.Job, error)
 
+// Only an invoked launcher could have started a service before reporting failure.
+type launchResult struct {
+	transport.ActionResult
+	invoked bool
+}
+
 // actionRunner belongs to the poll loop. Its worker receives only immutable
 // local code. Tracked jobs report public status separately from launcher success.
 type actionRunner struct {
 	catalog  *transport.ActionCatalog
 	run      map[string]func(context.Context) bool
-	done     <-chan transport.ActionResult
+	done     <-chan launchResult
 	result   *transport.ActionResult
 	begin    map[string]beginJob
 	job      *actionjob.Job
@@ -132,13 +138,25 @@ func (a *actionRunner) receive(ctx context.Context, req *transport.ActionRequest
 			return
 		}
 	}
-	done := make(chan transport.ActionResult, 1)
+	done := make(chan launchResult, 1)
 	a.done = done
 	runCtx, cancel := context.WithDeadline(ctx, minDeadline(time.Now().Add(5*time.Second), expiry))
 	go func() {
 		defer cancel()
-		done <- transport.ActionResult{ID: req.ID, Success: runCtx.Err() == nil && run(runCtx) && runCtx.Err() == nil}
+		done <- launchAction(runCtx, req.ID, run)
 	}()
+}
+
+func launchAction(ctx context.Context, id string, run func(context.Context) bool) launchResult {
+	result := launchResult{ActionResult: transport.ActionResult{ID: id}}
+	// The deadline can pass before the goroutine or its cancellation timer runs.
+	deadline, ok := ctx.Deadline()
+	if ctx.Err() != nil || (ok && !time.Now().Before(deadline)) {
+		return result
+	}
+	result.invoked = true
+	result.Success = run(ctx) && ctx.Err() == nil
+	return result
 }
 
 // failBeforeLaunch retains any saved job until the Worker acknowledges the failure.
@@ -148,11 +166,15 @@ func (a *actionRunner) failBeforeLaunch(id, message string) {
 }
 
 // finish rotates the revision before the next heartbeat, including on failure.
-func (a *actionRunner) finish(result transport.ActionResult) {
+func (a *actionRunner) finish(result launchResult) {
 	a.done = nil
-	if a.job == nil {
-		a.result = &result
-	} else if !result.Success {
+	switch {
+	case a.job == nil:
+		a.result = &result.ActionResult
+	case !result.invoked:
+		a.failBeforeLaunch(result.ID, "Launcher did not start")
+		return
+	case !result.Success:
 		// The launcher may have started the job before failing. Only a matching
 		// status or the persisted deadline can release the device slot.
 		slog.Warn("Action launcher failed, waiting for job status", "id", result.ID)

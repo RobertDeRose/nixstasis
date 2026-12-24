@@ -67,9 +67,9 @@ type session struct {
 	canceled <-chan struct{} // Cancellation can precede process exit.
 }
 
-// Run polls the Lite API until ctx is done. Only invalid local configuration
-// returns an error. If SSH IPC startup fails, Run logs a warning and continues
-// without SSH. Connector deadlines remain independent of heartbeat requests.
+// Run polls the Lite API until ctx is done. It returns an error if local
+// validation, action loading or job recovery fails. If SSH IPC fails to
+// start, Run logs a warning and continues without SSH.
 func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client *transport.Client, id string, runtime script.RuntimeConfig, icons transport.LiteIcons) error {
 	if err := validateLocal(cfg); err != nil {
 		return err

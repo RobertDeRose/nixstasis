@@ -93,7 +93,7 @@ func (s *Store) Save(credentials Credentials) error {
 		return err
 	}
 
-	return s.write(data)
+	return durable.ReplacePrivate(s.path, data)
 }
 
 func normalizeCredentials(credentials Credentials) (Credentials, error) {
@@ -107,52 +107,4 @@ func normalizeCredentials(credentials Credentials) (Credentials, error) {
 	credentials.UUID = strings.ToLower(uuid)
 	credentials.Token = strings.TrimSpace(credentials.Token)
 	return credentials, nil
-}
-
-func (s *Store) write(data []byte) error {
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-
-	tmpFile, err := os.CreateTemp(dir, filepath.Base(s.path)+".tmp.*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmpFile.Name()
-
-	// Clean up the temp file on any failure path.
-	success := false
-	defer func() {
-		if !success {
-			if err := os.Remove(tmpPath); err != nil && !os.IsNotExist(err) {
-				fmt.Fprintf(os.Stderr, "failed to remove identity temp file: %v\n", err)
-			}
-		}
-	}()
-
-	if err := tmpFile.Chmod(0o600); err != nil {
-		tmpFile.Close()
-		return err
-	}
-	if _, err := tmpFile.Write(data); err != nil {
-		tmpFile.Close()
-		return err
-	}
-	if err := tmpFile.Sync(); err != nil {
-		tmpFile.Close()
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		return err
-	}
-
-	if err := os.Rename(tmpPath, s.path); err != nil {
-		return err
-	}
-	if err := durable.SyncDir(dir); err != nil {
-		return err
-	}
-	success = true
-	return nil
 }

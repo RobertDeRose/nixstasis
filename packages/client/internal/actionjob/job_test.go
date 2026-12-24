@@ -12,13 +12,32 @@ import (
 
 const id = "11111111-1111-4111-8111-111111111111"
 
+func TestTimeoutBounds(t *testing.T) {
+	status := filepath.Join(t.TempDir(), "task.json")
+	for _, tt := range []struct {
+		timeout time.Duration
+		valid   bool
+	}{
+		{89 * time.Second, false},
+		{90 * time.Second, true},
+		{90*time.Second + time.Millisecond, false},
+		{24 * time.Hour, true},
+		{24*time.Hour + time.Second, false},
+	} {
+		cfg := Config{Status: status, Timeout: tt.timeout}
+		if err := cfg.Validate(); (err == nil) != tt.valid {
+			t.Errorf("timeout %v: want valid=%t, got error %v", tt.timeout, tt.valid, err)
+		}
+	}
+}
+
 func TestJobRecovery(t *testing.T) {
 	cfg := Config{Status: filepath.Join(t.TempDir(), "task.json"), Timeout: time.Hour}
 	now := time.Now()
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []Config{{Status: "job.json", Timeout: time.Hour}, {Status: cfg.Status}, {Status: cfg.Status, Timeout: 25 * time.Hour}} {
+	for _, bad := range []Config{{Status: "job.json", Timeout: time.Hour}, {Status: cfg.Status}} {
 		if bad.Validate() == nil {
 			t.Fatal("invalid config accepted")
 		}

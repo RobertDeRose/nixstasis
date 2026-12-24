@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/durable"
 )
 
 // RetryMode identifies which credential remains approved during a retry.
@@ -128,7 +130,7 @@ func (s *Store) SaveEnrollment(enrollment Enrollment) error {
 	if err != nil {
 		return err
 	}
-	return s.write(data)
+	return durable.ReplacePrivate(s.path, data)
 }
 
 func validateEnrollment(enrollment Enrollment) error {

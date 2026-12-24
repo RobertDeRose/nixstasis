@@ -50,6 +50,8 @@ Works out who the device is, and keeps its registration secrets and runtime cred
   identity fails, Full records the new credentials for retry. Lite preserves the original enrollment pair.
 - **File format:** identity files are JSON, holding the UUID and the runtime token that approved devices need for
   heartbeats, results, and payloads.
-- The store uses `internal/durable` to sync directory entries after writes and removals.
+- Identity and command policy stores use `durable.ReplacePrivate` to sync an owner-only file,
+  rename it into place and sync the directory. Identity removal also syncs the directory.
+  Job creation uses an exclusive link because it must never replace another request.
   [Client Transport](client-transport.md) and the `register` and `poll`
   commands depend on it.

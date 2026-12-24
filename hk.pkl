@@ -103,6 +103,15 @@ local linters = new Mapping<String, Step> {
     glob = List("packages/frp/**", "deploy/compose/frps/**")
     check = "uv run packages/frp/bin/test_frps_render_config.py"
   }
+  ["lite"] = new Step {
+    glob = List(
+      "packages/lite/**",
+      "packages/server/assets/css/app.css",
+      "packages/server/priv/static/images/logo.svg",
+      "packages/server/priv/static/fonts/noto-sans/**"
+    )
+    check = "mise run lite:check"
+  }
   ["docs"] = new Step {
     glob = List("website/**/*.md", "website/**/*.mdx", "website/**/*.yaml", "website/*.ts", "website/package*.json", "website/src/**", "site/brand.css")
     check = "mise run docs:build"

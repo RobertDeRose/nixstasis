@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/durable"
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
@@ -26,15 +28,6 @@ type Credentials struct {
 // Store handles persistence of the Device ID.
 type Store struct {
 	path string
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path) // #nosec G304 -- store directory path is provided by application configuration.
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }
 
 // NewStore creates a new Store instance.
@@ -67,11 +60,11 @@ func (s *Store) Load() (Credentials, error) {
 		return Credentials{}, errors.New("identity file is empty")
 	}
 
-	var credentials Credentials
+	var credentials Enrollment
 	if err := json.Unmarshal([]byte(trimmed), &credentials); err != nil {
 		return Credentials{}, fmt.Errorf("identity file is not valid JSON: %w", err)
 	}
-	return normalizeCredentials(credentials)
+	return credentials.runtime()
 }
 
 // Remove deletes the stored credentials if present.
@@ -79,7 +72,7 @@ func (s *Store) Remove() error {
 	if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return syncDir(filepath.Dir(s.path))
+	return durable.SyncDir(filepath.Dir(s.path))
 }
 
 // SaveUUID writes the UUID to the storage file.
@@ -100,7 +93,7 @@ func (s *Store) Save(credentials Credentials) error {
 		return err
 	}
 
-	return s.write(data)
+	return durable.ReplacePrivate(s.path, data)
 }
 
 func normalizeCredentials(credentials Credentials) (Credentials, error) {
@@ -114,52 +107,4 @@ func normalizeCredentials(credentials Credentials) (Credentials, error) {
 	credentials.UUID = strings.ToLower(uuid)
 	credentials.Token = strings.TrimSpace(credentials.Token)
 	return credentials, nil
-}
-
-func (s *Store) write(data []byte) error {
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-
-	tmpFile, err := os.CreateTemp(dir, filepath.Base(s.path)+".tmp.*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmpFile.Name()
-
-	// Clean up the temp file on any failure path.
-	success := false
-	defer func() {
-		if !success {
-			if err := os.Remove(tmpPath); err != nil && !os.IsNotExist(err) {
-				fmt.Fprintf(os.Stderr, "failed to remove identity temp file: %v\n", err)
-			}
-		}
-	}()
-
-	if err := tmpFile.Chmod(0o600); err != nil {
-		tmpFile.Close()
-		return err
-	}
-	if _, err := tmpFile.Write(data); err != nil {
-		tmpFile.Close()
-		return err
-	}
-	if err := tmpFile.Sync(); err != nil {
-		tmpFile.Close()
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		return err
-	}
-
-	if err := os.Rename(tmpPath, s.path); err != nil {
-		return err
-	}
-	if err := syncDir(dir); err != nil {
-		return err
-	}
-	success = true
-	return nil
 }

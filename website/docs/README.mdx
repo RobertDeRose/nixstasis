@@ -18,16 +18,12 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 
 ## What Nixstasis is
 
-Nixstasis keeps watch over a fleet of managed IoT devices and lets operators reach any of them securely when they need
-to. It has three parts:
+Nixstasis lets operators manage Linux devices and reach them through outbound tunnels. The Go client
+supports two deployments.
 
-- **The client, on each device.** It registers the device, reports telemetry gathered by Stary (Starlark) scripts, runs
-  commands from operators, and opens an FRP tunnel when remote access is granted. Devices only ever connect outward,
-  so they need no open inbound ports; remote SSH reaches the device's own `sshd` through the tunnel.
-- **The server.** It keeps track of every device and runs the web UI, alerting, reporting, and the APIs devices and
-  tools use.
-- **The gateway.** Caddy, with the AuthCrunch plugin, sits in front of the server and handles HTTPS and operator sign-in.
-  FRPS carries the device tunnels.
+- **Full** uses a Phoenix server for fleet management and a Caddy and FRPS gateway for sign-in and tunnels.
+- **[Lite](operations/lite.md)** uses a Cloudflare Worker, D1 and Access for field identification and
+  temporary access to a device's web UI, browser terminal or native SSH service.
 
 ## Who it is for
 
@@ -36,20 +32,20 @@ to. It has three parts:
 
 ## What it does
 
-- Registers each device with a lasting identity, and holds it until an operator approves it.
-- Collects telemetry with every heartbeat and raises alerts when rules match.
-- Organizes devices into groups and lets operators filter the fleet.
-- Builds custom reports from device telemetry.
-- Sends commands, scripts, and command policies to devices.
-- Opens remote access through FRP tunnels, including SSH terminals in the browser.
+Both deployments register devices and require approval. Full collects telemetry using Stary scripts,
+raises alerts, groups devices, builds reports and delivers operator commands and policies. Operators
+can open SSH terminals in the browser.
+
+Lite technicians can locate devices by label, button press or light and request a temporary connection.
+Administrators can pin host keys. The Worker checks SSH permission separately.
 
 ## What is supported
 
-- The server runs with Docker Compose, from `deploy/compose`.
-- Client packages are built with GoReleaser.
-- The client and server are tested together end to end, with a real client talking to a real server, not just each on
-  its own.
-- Caddy and AuthCrunch sign operators in; Phoenix decides what they and each device are allowed to do.
+- GoReleaser builds the Linux client packages for both deployments.
+- Full runs under Compose from `deploy/compose`. Caddy and AuthCrunch sign operators in. Phoenix checks
+  permissions. End-to-end tests exercise the client against the server.
+- Lite runs a Worker and static dashboard with D1. Cloudflare Access signs operators in. The Worker checks
+  scope and permissions. Install `cloudflared` separately on each device.
 
 ## Where to start
 
@@ -57,6 +53,7 @@ to. It has three parts:
 |---|---|
 | Understand how the parts fit together | [Architecture Overview](architecture.md) |
 | Deploy, configure, or operate a server | [Production Operations](operations/index.md) |
+| Deploy Lite and connect to a device | [Operate Nixstasis Lite](operations/lite.md) |
 | Build, test, or release the code | [Development Overview](development.md) |
 | Integrate with the device, E2E, or report APIs | [API & Runtime Contracts](reference/contracts.md) |
 | See what a delivered feature provides | [Implemented Features](features/index.mdx) |

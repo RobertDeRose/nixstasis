@@ -8,30 +8,30 @@
 
 <p align="center"><strong>State synchronization</strong></p>
 
-Nixstasis is an IoT monitoring and remote access platform. The current supported
-server deployment path for this feature is Docker Compose via `deploy/compose`.
-
-The client and server have been rewritten from their original Bash and Python/Reflex implementations into Go and
-Elixir/Phoenix, respectively.
+Nixstasis is an IoT monitoring and remote access platform. The Linux agent uses the Full deployment by default,
+with Phoenix and FRP running under Compose. [Nixstasis Lite](website/docs/operations/lite.md) pairs the same agent with
+a Cloudflare Worker for enrollment, device identification, registered local actions and time-limited access
+over the web, native SSH or browser SSH.
 
 ## Key Components
 
-- **Client (Go)**: Lightweight agent that registers devices, polls telemetry plugins, and manages FRP tunnels.
-- **Server (Elixir/Phoenix + LiveView)**: API and web UI for device monitoring, approvals, alerts, and reporting.
-- **Packaging and Release**: Releases publish OCI images for the server, Caddy, and FRPS to GHCR, and GoReleaser
+- **Client (Go)** registers Linux devices and runs the Full or Lite polling loop.
+- **Server (Elixir/Phoenix + LiveView)** provides the Full API and dashboard for monitoring, approvals and reporting.
+- **Lite (Cloudflare)** provides a technician dashboard, D1 enrollment records and temporary tunnels.
+- **Releases** publish OCI images for the server, Caddy, and FRPS to GHCR, and GoReleaser
   client packages (`.deb`, `.rpm`, `.run`, and archives) to GitHub Releases.
-- **Infrastructure**: [`FRP`](https://gofrp.org/en/), [`Caddy`](https://caddyserver.com/), and
-  [`AuthCrunch`](https://authcrunch.com) integrate to provide secure, on-demand remote access.
+- **Full remote access** uses [FRP](https://gofrp.org/en/), [Caddy](https://caddyserver.com/) and
+  [AuthCrunch](https://authcrunch.com).
 
 ## Repository Structure
 
-- `packages/client`: Go-based client agent.
-- `packages/server`: Phoenix server application.
-- `deploy/compose`: Supported server deployment assets for this migration.
-- `packages/caddy`: Caddy image and legacy packaging assets.
-- `packages/frp`: FRPS image build assets and shared FRP binary acquisition
-  scripts used by server/client packaging flows.
-- `website/docs/features`: Documentation-first feature designs and delivery records.
+- `packages/client` contains the Go agent.
+- `packages/lite` contains the Worker, D1 migrations and technician dashboard.
+- `packages/server` contains the Phoenix application.
+- `deploy/compose` contains the Full deployment assets.
+- `packages/caddy` builds the Caddy image.
+- `packages/frp` builds the FRPS image and supplies FRP binaries for server and client packaging.
+- `website/docs/features` records feature designs and delivered behavior.
 
 ## Development workflow
 
@@ -43,13 +43,15 @@ mise install --locked
 bd ready --json
 ```
 
-Build the documentation with `mise run docs:build` and the complete quality contract with `mise run check`.
+Check and build Lite locally with `mise run lite:check`. Build the documentation with `mise run docs:build`
+and run repository checks with `mise run check`.
 See `AGENTS.md` for contribution rules and `website/docs/development/releasing.md` for releases.
 
 ## Package READMEs
 
-- Client: [`packages/client/README.md`](packages/client/README.md)
-- Server: [`packages/server/README.md`](packages/server/README.md)
+- [Client](packages/client/README.md)
+- [Lite](packages/lite/README.md)
+- [Server](packages/server/README.md)
 
 ## Deployment
 
@@ -247,7 +249,7 @@ Files that make up this example journey:
 | Seed script              | `packages/server/priv/e2e/seed.exs`                                                                                                                       | Server                         | Baseline data reset before run acceptance.                         |
 | E2E API docs             | `website/docs/development/e2e/server.md`, `website/docs/client-server-interface.md`                                                                       | Both                           | Contract reference for endpoints/payloads/errors.                  |
 
-## Architecture Overview
+## Full Architecture Overview
 
 <!-- ```mermaid GitHub still doesn't support ELK layout
 ---
@@ -313,21 +315,12 @@ flowchart TB
 
 ## FRP (Fast Reverse Proxy)
 
-This service has two components:
+Full uses `frps` at the gateway and `frpc` on the device. The agent starts the client for an authorized
+remote access lease. It builds the web route name from `atom-` and the registered device UUID in lowercase
+without hyphens. Other routes append their route name. See the
+[client FRP manager](website/docs/modules/client-frp-manager.md) and [FRP gateway](website/docs/modules/gateway-frp.md).
 
-- `frps`: The server, which must run on the same server as Nixstasis and must have a wildcard domain name assigned to
-  the IP Address that the server is running. The IP Address must be publicly reachable on the Internet.
-- `frpc`: This is the client that must be deployed on the devices that Nixstasis will monitor and provide remote access.
-
-These services are configured using a `toml` file. See the FRP docs for configuration details.
-
-This repo includes a fully deployable configuration for the server designed for this service. It currently supports both
-`ssh` and `https` proxying. This allows Nixstasis to provide remote access to the device's Web UI (Cockpit) and to
-connect to the device via a terminal using `ssh` if for some reason the Web UI becomes unreachable due to a
-configuration issue.
-
-The client derives its FRP name from the registered device UUID. See the
-[FRP manager](website/docs/modules/client-frp-manager.md) for naming and profile selection.
+[Lite](website/docs/modules/lite.md) uses Cloudflare Tunnel with a hostname assigned to each lease.
 
 ## Caddy Server
 

@@ -15,10 +15,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
@@ -33,17 +33,29 @@ var errNoResponse = errors.New("request failed")
 // HTTPStatusError identifies an unexpected response without exposing its body or URL.
 type HTTPStatusError int
 
+// Error reports the status without including the request URL or response body.
 func (status HTTPStatusError) Error() string {
 	return fmt.Sprintf("API returned non-success status: %d", status)
 }
 
 const maxAPIResponseBytes = 1 << 20
 
+// transportIOError distinguishes request and body I/O from JSON decoding.
+// Keep the cause available to errors.Is and errors.As without logging it.
+type transportIOError struct {
+	operation string
+	cause     error
+}
+
+func (e *transportIOError) Error() string { return e.operation }
+func (e *transportIOError) Unwrap() error { return e.cause }
+
 // Client handles API requests.
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
 	apiKey     string
+	liteSource atomic.Pointer[liteUplink]
 }
 
 // NewClient rejects insecure API URLs before any credentials can be sent.
@@ -159,7 +171,7 @@ func (c *Client) doJSONWithBearer(ctx context.Context, method, endpoint, bearerT
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return fmt.Errorf("%w: %w", errNoResponse, err)
+		return &transportIOError{operation: "request failed", cause: errors.Join(errNoResponse, err)}
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -175,7 +187,7 @@ func (c *Client) doJSONWithBearer(ctx context.Context, method, endpoint, bearerT
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
 	if err != nil {
-		return fmt.Errorf("failed to read response: %w", err)
+		return &transportIOError{operation: "failed to read response", cause: err}
 	}
 	if len(data) > maxAPIResponseBytes {
 		return fmt.Errorf("API response body exceeded %d-byte limit", maxAPIResponseBytes)
@@ -186,7 +198,8 @@ func (c *Client) doJSONWithBearer(ctx context.Context, method, endpoint, bearerT
 	}
 
 	if err := json.UnmarshalRead(bytes.NewReader(data), respBody); err != nil {
-		return fmt.Errorf("failed to decode response: %w", err)
+		// Decoder diagnostics can quote runtime credentials from the response.
+		return errors.New("failed to decode response")
 	}
 
 	return nil
@@ -261,11 +274,11 @@ func (c *Client) RegisterDeviceCredentials(
 
 // PollRequest represents the body of the poll request.
 type PollRequest struct {
-	PauseCommands    bool                      `json:"pause_commands,omitzero"`
-	Telemetry        telemetry.Payload         `json:"telemetry"`
-	ConnectionStatus frp.ConnectionStatus      `json:"connection_status"`
-	CommandInventory *CommandInventoryEvidence `json:"command_inventory,omitempty"`
-	SSHHostKey       string                    `json:"ssh_host_key,omitempty"`
+	PauseCommands    bool                       `json:"pause_commands,omitzero"`
+	Telemetry        telemetry.Payload          `json:"telemetry"`
+	ConnectionStatus telemetry.ConnectionStatus `json:"connection_status"`
+	CommandInventory *CommandInventoryEvidence  `json:"command_inventory,omitempty"`
+	SSHHostKey       string                     `json:"ssh_host_key,omitempty"`
 }
 
 // CommandStatus represents the outcome of a server-issued command.

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 )
 
@@ -47,7 +46,7 @@ func (req *PollRequest) fitEnvelope() (size, keys int, ok bool) {
 	base := func() (int, int, bool) {
 		return measureTelemetry(struct {
 			telemetry.Payload
-			ConnectionStatus frp.ConnectionStatus `json:"connection_status"`
+			ConnectionStatus telemetry.ConnectionStatus `json:"connection_status"`
 		}{req.Telemetry, req.ConnectionStatus}, 0)
 	}
 	size, keys, ok = base()
@@ -56,7 +55,7 @@ func (req *PollRequest) fitEnvelope() (size, keys int, ok bool) {
 		size, keys, ok = base()
 	}
 	if !ok {
-		req.ConnectionStatus = frp.ConnectionStatus{Active: req.ConnectionStatus.Active, Error: telemetryOmitted}
+		req.ConnectionStatus = telemetry.ConnectionStatus{Active: req.ConnectionStatus.Active, Error: telemetryOmitted}
 		size, keys, ok = base()
 	}
 	if !ok {

@@ -1,0 +1,9 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"lib": ["esnext", "dom", "dom.iterable"],
+		"types": [],
+		"checkJs": true
+	},
+	"include": ["dashboard.js", "dashboard", "terminal", "connect", "photo", "public/appearance.js"]
+}

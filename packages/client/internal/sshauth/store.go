@@ -116,8 +116,8 @@ func (s *Store) RevokeSession(sessionRef string) int {
 	return s.deleteMatchingLocked(func(entry Entry) bool { return entry.SessionRef == sessionRef })
 }
 
-// RevokeAll removes every entry from the store. Intended for tests and for
-// the dev-lab ssh terminal smoke flow.
+// RevokeAll removes every entry so no key from a previous Lite lease remains
+// authorized when the connector stops or a new lease starts.
 func (s *Store) RevokeAll() int {
 	if s == nil {
 		return 0

@@ -5,8 +5,9 @@ reports tunnel state back in heartbeats.
 
 ## Owns
 
-- `packages/client/internal/frp/`: the `Manager` (`manager.go`), route rendering (`render.go`), and route and status
-  types (`types.go`).
+- `packages/client/internal/frp/manager.go` manages the process and reports `telemetry.ConnectionStatus`
+  from `internal/telemetry/types.go`. Its sibling `render.go` renders profiles defined in
+  `internal/config/route_profile.go`.
 - The client-owned route profiles in `/etc/nixstasis/config.yaml`, rendered into a temporary `frpc.toml` for each
   session.
 
@@ -41,7 +42,9 @@ The poller ignores `frp.name`. Route names inside a profile still identify indiv
   plugin options. An unknown profile, an unsupported version, a target that is not on loopback, or an unsupported
   route kind means no tunnel starts, and the error is reported in `connection_status.error` until remote access is
   withdrawn.
-- **Route rules:** route identifiers must be DNS-safe because HTTP subdomains and TCP mux domains are built from them.
+- **Route rules.** Full derives the device name from `atom-` and the lowercase registered UUID without hyphens.
+  The web proxy uses that name directly. Other proxies append `-` and the route name.
+  Route identifiers must be DNS-safe because HTTP subdomains and TCP mux domains are built from them.
   HTTP routes may rewrite the `Host` header only to `localhost` or a loopback IP; the built-in `device-bootstrap`
   profile sends `localhost` to `127.0.0.1:8080`. Profile version 1 covers today's routes; new route semantics
   need a new version.

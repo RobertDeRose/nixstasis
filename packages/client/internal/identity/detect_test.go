@@ -240,3 +240,24 @@ func TestDetectServerInterfaceRoutesToTheHTTPSProxy(t *testing.T) {
 		t.Fatalf("DetectServerInterface() = %q, %v; want lan", name, err)
 	}
 }
+
+func TestUplinkInterface(t *testing.T) {
+	shared := &net.IPNet{IP: net.ParseIP("172.20.30.15")}
+	addrs := map[string][]net.Addr{
+		"br0":   {&net.IPNet{IP: net.ParseIP("10.1.0.1")}},
+		"wwan0": {shared, &net.IPNet{IP: net.ParseIP("2001:db8::7")}},
+	}
+	stubInterfaces(t, []net.Interface{{Name: "br0"}, {Name: "wwan0"}}, addrs)
+	for _, ip := range []string{"172.20.30.15", "2001:db8::7"} {
+		if got := UplinkInterface(net.ParseIP(ip)); got != "wwan0" {
+			t.Fatalf("owner of %s = %q", ip, got)
+		}
+	}
+	if got := UplinkInterface(net.ParseIP("10.0.0.25")); got != "" {
+		t.Fatalf("unknown source picked %q", got)
+	}
+	addrs["br0"] = append(addrs["br0"], shared)
+	if got := UplinkInterface(shared.IP); got != "" {
+		t.Fatalf("ambiguous source picked %q", got)
+	}
+}

@@ -40,7 +40,11 @@ files and may fix them while safely stashing unrelated unstaged work.
   your own database. `mix precommit` compiles with warnings as errors, prunes unused lock entries, formats, and tests.
 - **Client:** from `packages/client`, run `mise run test` for the race-detected suite with coverage, or
   `mise x -- go test ./...` for a quick run. `TestRealSSHDIntegration` needs a root-owned helper path, so CI runs with
-  `-tags no_sshd_integration`. `mise run test:packaging` checks the native packaging contracts and needs Linux.
+  `-tags no_sshd_integration`. `mise run test:packaging` checks packaging source with Bash, GNU or BSD `stat`
+  and stubbed system commands. Use Linux for live SSH, systemd and release artifact checks.
+- For [Lite](../modules/lite.md), run `mise run lite:check` from the root. It installs locked dependencies,
+  checks Worker types and browser JavaScript with strict TypeScript settings, runs local tests and builds Lite. The tests use local D1 and simulated
+  Cloudflare API responses. Run the Go client suite separately for the device agent.
 - **SSH integration:** `test/nixstasis/devices/ssh_client_integration_test.exs` runs the real OpenSSH client against a
   local Erlang SSH daemon and is skipped unless `ssh`, `ssh-keygen`, and `nc` are on `PATH`.
 - **Ash resources:** after changing them, run `mise x -- mix ash.codegen --check` and follow the codegen rules in

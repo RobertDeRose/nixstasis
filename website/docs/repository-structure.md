@@ -1,7 +1,7 @@
 # Project Structure
 
-The repository is split by the thing that gets deployed, so the server, the client, and the gateway can each be
-built, tested, and released on their own.
+Full deploys the Phoenix server and gateway. [Lite](modules/lite.md) deploys a Worker and dashboard.
+Both use the same Go client.
 
 ## Root
 
@@ -9,10 +9,11 @@ built, tested, and released on their own.
 |---------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------|
 | `packages/server`                                 | The server, written in Elixir with Phoenix.                                                                                  |
 | `packages/client`                                 | The client that runs on each device, written in Go.                                                                          |
+| `packages/lite`                                   | The optional Cloudflare Worker, D1 schema and technician dashboard.                                                          |
 | `packages/caddy`                                  | The Caddy image with the AuthCrunch plugin.                                                                                  |
 | `packages/frp`                                    | The FRPS image, the pinned FRP download script, and the FRPS config renderer.                                                |
 | `packages/shared/e2e_log_viewer`                  | The E2E log viewer shared by the static report export and LiveDashboard.                                                     |
-| `deploy/compose`                                  | The supported deployment: the Compose file, Caddyfiles, `frps.toml`, environment templates, and validation scripts.          |
+| `deploy/compose`                                  | The Full deployment includes the Compose file, Caddyfiles, `frps.toml`, environment templates, and validation scripts.       |
 | `website`                                         | The Docusaurus site: `docs/` holds the content, `sidebars.ts` the navigation, and `src/` the styles, fonts, and client code. |
 | `site`                                            | The product page at the GitHub Pages root, the brand tokens it shares with the docs, and the share image both sites use.     |
 | `scripts`                                         | Repository scripts, such as enabling GitHub Pages deployment and previewing the Pages site.                                  |
@@ -36,13 +37,29 @@ built, tested, and released on their own.
 
 ## Client: `packages/client`
 
-| Path                      | Contents                                                                                                                                    |
-|---------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
-| `cmd/nixstasis/`          | The Cobra command tree.                                                                                                                     |
-| `internal/`               | `config`, `identity`, `transport`, `telemetry`, `inventory`, `script`, `commands`, `commandpolicy`, `sshauth`, `frp`, `logging`, and `e2e`. |
-| `scripts/e2e/`            | The E2E entrypoints, journeys, and scaffolding.                                                                                             |
-| `scripts/mock_api/`       | A mock server API for client tests.                                                                                                         |
-| `build/`                  | Packaging: the installed file tree with systemd units and templates, plus packaging scripts.                                                |
-| `Dockerfile`, `mise.toml` | The device simulator image, and the Go toolchain and client tasks.                                                                          |
+| Path                      | Contents                                                                                                                                                                    |
+|---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `cmd/nixstasis/`          | The Cobra command tree.                                                                                                                                                     |
+| `internal/`               | `actionjob`, `config`, `durable`, `identity`, `transport`, `lite`, `telemetry`, `inventory`, `script`, `commands`, `commandpolicy`, `sshauth`, `frp`, `logging`, and `e2e`. |
+| `scripts/e2e/`            | The E2E entrypoints, journeys, and scaffolding.                                                                                                                             |
+| `scripts/mock_api/`       | A mock server API for client tests.                                                                                                                                         |
+| `build/`                  | Packaging: the installed file tree with systemd units and templates, plus packaging scripts.                                                                                |
+| `Dockerfile`, `mise.toml` | The device simulator image, and the Go toolchain and client tasks.                                                                                                          |
+
+## Lite (`packages/lite`)
+
+| Path                                     | Contents                                                                           |
+|------------------------------------------|------------------------------------------------------------------------------------|
+| `src/`                                   | Worker handlers, Cloudflare resource management and shared operator contracts.     |
+| `dashboard.js`, `dashboard/`             | Browser entry point, requests, state, controls and views.                          |
+| `index.html`, `dashboard.css`, `public/` | Dashboard markup, styles, initial theme and static response headers.               |
+| `connect/`                               | Browser handoff and readiness checks for a requested reservation.                  |
+| `terminal/`                              | Browser SSH terminal and touch controls.                                           |
+| `photo/`                                 | Isolated callback for Microsoft sign-in.                                           |
+| `scripts/sync-profile.mjs`               | Manual import or removal of a Graph profile.                                       |
+| `migrations/`                            | D1 schema for devices, icons, access, events, actions, profiles, Review and audit. |
+| `examples/`                              | Stary scripts for device-registered actions.                                       |
+| `test/`                                  | Worker and dashboard tests plus Node tests for the broker, profiles and theme.     |
+| `cloudflare.config.ts`                   | Worker entry point, assets, bindings, preview settings and cleanup schedule.       |
 
 Each package's architecture is described in the [Module Reference](modules/index.md).

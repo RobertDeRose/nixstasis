@@ -1,12 +1,14 @@
 # Client Transport
 
-How the client talks to Phoenix over HTTP, and the rules every connection follows: HTTPS only, a narrow loopback
-exception, no redirects, and capped response sizes.
+For both Phoenix and the [Nixstasis Lite](lite.md) Worker, the client requires HTTPS with a narrow loopback
+exception, rejects redirects and limits response sizes.
 
 ## Owns
 
-- `packages/client/internal/transport/client.go`: the `Client` type and the request and response types for
-  registration, heartbeats, command results, and deferred payloads.
+- `packages/client/internal/transport/client.go` defines `Client`, shared registration and the Full heartbeat,
+  command result and deferred payload contracts.
+- `packages/client/internal/transport/lite.go` defines Lite heartbeat reports, route grants,
+  registered action choices and results, and the authenticated button request.
 - The HTTP client built by `NewHTTPClient` from the `api` configuration.
 
 ## Entry points
@@ -15,14 +17,21 @@ exception, no redirects, and capped response sizes.
 |-----------------------------|----------------------------------------------------------------------------------------------------|
 | `RegisterDeviceCredentials` | `POST /api/v1/devices/register`                                                                    |
 | `Poll`                      | `POST /api/v1/devices/{id}/heartbeat`                                                              |
+| `LiteHeartbeat`             | `POST /api/v1/devices/{id}/heartbeat`                                                              |
+| `ButtonPressed`             | `POST /api/v1/devices/{id}/button`                                                                 |
 | `SendCommandResults`        | `POST /api/v1/devices/{id}/command_results`                                                        |
 | `FetchCommandPayload`       | `GET /api/v1/devices/{id}/command_payloads/{ref}`; `ValidatePayloadRef` checks the reference first |
 
-`SetAPIKey` installs the runtime token, sent as `Authorization: Bearer`. The poll loop sends a single
+`SetAPIKey` installs the runtime token, sent as `Authorization: Bearer`. The Full poll loop sends a single
 `PollRequest` containing telemetry, connection status and optional inventory and SSH host key evidence.
 It sets `pause_commands` while retrying a result batch.
 The client bounds telemetry before sending it. Inventory and the host key have separate limits. Request and
-response shapes are in the Device API under [OpenAPI Contracts](../reference/openapi/index.md).
+response shapes for Full are in the Device API under [OpenAPI Contracts](../reference/openapi/index.md).
+
+The [Lite device API](../reference/lite.md#device-api) keeps identification independent of tunnel grants.
+The client confirms an SSH key only after the lease, connector and local key lookup are ready. A retry
+cannot extend the lease or change authorized keys. See [polling and leases](../reference/lite.md#polling-and-leases)
+for withdrawal rules. `ButtonPressed` sends one event per invocation without queuing or retrying.
 
 ## Boundaries
 
@@ -35,4 +44,4 @@ response shapes are in the Device API under [OpenAPI Contracts](../reference/ope
 - **Redirects are never followed,** so registration bodies and runtime credentials cannot leak to another URL.
 - **Response bodies are limited to 1 MiB** before decoding.
 - Operators set these options as described in [Client Installation](../operations/client-installation.md#point-the-client-at-the-server).
-- This package depends on `internal/config`, `internal/identity`, `internal/frp`, and `internal/telemetry`.
+- This package depends on `internal/actionjob`, `internal/config`, `internal/identity`, and `internal/telemetry`.

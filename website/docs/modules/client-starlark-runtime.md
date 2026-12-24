@@ -1,7 +1,10 @@
 # Client Starlark Runtime
 
 The client's Stary script engine. It parses, checks, installs, finds, and runs `.stary` scripts, and turns what they
-return into heartbeat telemetry. The script format, the execution limits, and the builtins are all defined here.
+return into heartbeat telemetry in Full mode. In Lite mode, `internal/lite/actions.go` loads explicitly
+configured scripts and uses the same runtime and schema validator. Ordinary actions report success or failure.
+[Tracked jobs](../operations/lite.md#report-a-background-job) also report status and may include a public
+message, percentage or exit code. Script output stays on the device.
 
 ## Owns
 
@@ -15,7 +18,7 @@ return into heartbeat telemetry. The script format, the execution limits, and th
   results.
 - `DiscoverScripts` and `SelectLatestScripts` find installed scripts and choose the newest version of each.
 - `NewRuntime` and `NewExecutor` run scripts; `ToReport` converts their results into telemetry fields.
-- Before each heartbeat, the poller runs the newest version it discovers for each script name.
+- Before each heartbeat, the Full poller runs the newest version it discovers for each script name.
   [Client Command Handler](client-command-handler.md) runs server-delivered `run_script` content through the same
   runtime without installing it.
 - The `nixstasis script` commands in [Client CLI](client-cli.md) install, list, remove, test, and explore scripts.
@@ -66,10 +69,14 @@ See [Server Monitoring](server-monitoring.md#boundaries) for nesting and collect
   shipped command map has no generic `cat`.
 - **`pub_and_get`** publishes to MQTT and waits for a reply. Allowlist entries may use `+` and `#`, but scripts must
   name concrete topics, and wildcard entries never match `$`-prefixed system topics. Replies over 1 MiB fail the call.
+  The script deadline covers submission and acknowledgement of connect, subscribe, publish and
+  unsubscribe operations as well as the reply wait. The runtime discards interrupted connections and
+  refuses new MQTT calls while a previous submission is still returning. Cancellation cannot retract
+  a message already submitted to the broker.
 - **`json`** encodes and decodes JSON.
 
 ### Command policy
 
-The command policy that `exec_cmd` enforces comes from the server once one has been delivered, and from the local
-`runtime.exec_commands` before that; see [Client Command Handler](client-command-handler.md). Package names, catalog
-IDs, and inventory evidence never grant command access.
+Lite always uses the local `runtime.exec_commands` allowlist and argument restrictions. Full starts with
+the local allowlist and applies the server policy once delivered. See [Client Command Handler](client-command-handler.md).
+Package names, catalog IDs and inventory evidence never grant command access.

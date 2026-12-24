@@ -1,7 +1,8 @@
 # Data Flow
 
 How data moves between devices, the server, and operators for each of the main jobs Nixstasis does. Each section
-pairs a sequence diagram with the steps in plain language.
+pairs a sequence diagram with the steps in plain language. The Phoenix sequences describe Full.
+See [Lite](#lite) for the Worker deployment.
 
 ## Device Registration
 
@@ -223,7 +224,7 @@ sequenceDiagram
     LiveView-->>Browser: Keep terminal socket token withheld
     Client->>Devices: Heartbeat claims command
     Client->>Client: Validate payload, store key in memory
-    Client->>IPC: ssh-authority.sock (in-memory key query)
+    Client->>IPC: In-memory key query
     Client-->>Devices: OK command result
     LiveView->>Devices: Verify command type and session binding
     LiveView->>Browser: Activate terminal socket token
@@ -251,7 +252,7 @@ browser cannot connect until the device confirms it has the key.
 2. The server queues an `ssh_authorize` command with the public key, the `nixstasis-support` user, a time limit, and
    the session reference.
 3. The device picks the command up on its next heartbeat, checks the payload, and keeps the key in memory. It answers
-   key lookups on the local socket `/run/nixstasis/ssh-authority.sock`.
+   key lookups on the [Full socket](reference/contracts.md#ssh-authority-sockets).
 4. Once the device reports success, the server lets the browser open its terminal socket. The browser joins
    `terminal:<device_id>` with the session reference.
 5. `TerminalChannel.join/3` checks the reference belongs to this device and starts `Nixstasis.Devices.SshClient` as
@@ -335,3 +336,49 @@ What can go wrong:
 - `400 invalid_action_expectation`: an action and expectation pair is not registered.
 - `422 seed_failed`: the seed script failed.
 - `410 log_unavailable`: the log is missing or has been pruned.
+
+## Lite
+
+```mermaid
+sequenceDiagram
+    participant Device as Linux client
+    participant Worker
+    participant DB as D1
+    participant Admin as Administrator
+    participant Tech as Technician
+    participant CF as Cloudflare
+    Device->>Worker: Register MAC, proof and proposed token
+    Worker->>DB: Save pending enrollment and credential hashes
+    Worker-->>Device: Pending enrollment
+    Admin->>Worker: Approve with local pairing code
+    Worker->>DB: Assign scope
+    Device->>Worker: Retry registration with the saved pair
+    Worker-->>Device: Device ID and approved token
+    Device->>Worker: Heartbeat with capabilities
+    Tech->>Worker: Request web or SSH access
+    Worker->>DB: Reserve the device
+    Worker->>CF: Create tunnel, verify Access policy and publish DNS
+    Worker->>DB: Record resources and mark lease waiting
+    Device->>Worker: Authenticated heartbeat
+    Worker-->>Device: Grant for one tunnel
+    Device->>CF: Start outbound connector
+    Device->>Worker: Report active lease and SSH key if applicable
+    Worker->>CF: Check the public Access sign-in route
+    CF-->>Worker: Matching login redirect and application page
+    Worker->>DB: Record verified path for the active lease
+    Tech->>Worker: Refresh device list
+    Worker-->>Tech: Owner connection details
+    Tech->>CF: Connect through Access
+    Tech->>Worker: Stop access
+    Worker->>DB: Mark lease closing
+    Worker->>CF: Remove DNS, tunnel and Access application
+    Worker->>DB: Release reservation after cleanup
+```
+
+1. An administrator verifies the MAC and pairing code. The client retries with its saved secrets and
+   begins [Lite heartbeats](reference/lite.md#heartbeat) after approval.
+2. The Worker checks the technician's scope and permissions. SSH also requires a pinned device key and
+   a temporary public key. Only the owner receives connection details once the device confirms readiness
+   and the Worker verifies the Access sign-in route for the configured path.
+3. Closing the lease prevents further grants. The next heartbeat without a grant stops the connector.
+   Local deadlines protect a disconnected device. The Worker retries incomplete [cleanup](operations/lite.md#recovery-and-cleanup).

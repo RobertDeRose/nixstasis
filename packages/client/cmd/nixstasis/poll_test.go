@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -17,13 +20,38 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/commandpolicy"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/commands"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/frp"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
 	"github.com/RobertDeRose/nixstasis/packages/client/scripts/mock_api/api"
 )
+
+func TestLoadLiteIcons(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "icon.png")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, image.NewNRGBA(image.Rect(0, 0, 128, 128))); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.IdentityConfig{IconPath: path, DarkIconPath: path}
+	if icons := loadLiteIcons(cfg); len(icons.Default) == 0 || len(icons.Dark) == 0 {
+		t.Fatal("missing configured icons")
+	}
+	cfg.DarkIconPath = path + ".missing"
+	if icons := loadLiteIcons(cfg); len(icons.Default) == 0 || icons.Dark != nil {
+		t.Fatal("a missing dark override should retain the default")
+	}
+	cfg.IconPath, cfg.DarkIconPath = "", path
+	if icons := loadLiteIcons(cfg); icons.Default == nil || len(icons.Default) != 0 || icons.Dark != nil {
+		t.Fatal("removing the default should clear both variants")
+	}
+}
 
 // defaultRemoteAccessProfile is the profile reference the server sends with every remote access token.
 func defaultRemoteAccessProfile() *config.RouteProfileSelection {
@@ -94,7 +122,7 @@ type fakePollClient struct {
 }
 
 type fakeFRPController struct {
-	status         frp.ConnectionStatus
+	status         telemetry.ConnectionStatus
 	startCalls     int
 	stopCalls      int
 	startedConfig  config.FRPConfig
@@ -128,7 +156,7 @@ func (f *fakeFRPController) Stop() error {
 	return nil
 }
 
-func (f *fakeFRPController) GetStatus() frp.ConnectionStatus {
+func (f *fakeFRPController) GetStatus() telemetry.ConnectionStatus {
 	return f.status
 }
 
@@ -220,7 +248,7 @@ func TestPollOnceRestartsFRPWhenSelectedRouteProfileChanges(t *testing.T) {
 		RemoteAccessToken:   "heartbeat-token",
 		RemoteAccessProfile: &config.RouteProfileSelection{Name: "default", Version: 1},
 	}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{ServerAddr: "frps.example"}}
 	state := &pollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "bootstrap:1"}
 
@@ -242,7 +270,7 @@ func TestPollOnceFailsClosedForUnknownRouteProfile(t *testing.T) {
 		RemoteAccessToken:   "heartbeat-token",
 		RemoteAccessProfile: &config.RouteProfileSelection{Name: "unknown", Version: 1},
 	}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{ServerAddr: "frps.example"}}
 	state := &pollState{tokenHash: tokenHash("heartbeat-token"), profileKey: "default:1"}
 
@@ -356,7 +384,7 @@ func TestPollOnceStartsFRPWithRemoteAccessToken(t *testing.T) {
 // without a token stops active FRP and clears its tracked state.
 func TestPollOnceStopsFRPWhenRemoteAccessTokenAbsent(t *testing.T) {
 	client := &fakePollClient{response: &transport.PollResponse{}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
 
 	runtimeCfg := script.RuntimeConfig{}
@@ -403,7 +431,7 @@ func TestPollOnceDoesNothingWhenTokenAbsentAndFRPInactive(t *testing.T) {
 // access credentials leave an active FRP session running.
 func TestPollOnceKeepsActiveFRPWhenTokenPresent(t *testing.T) {
 	client := &fakePollClient{response: &transport.PollResponse{RemoteAccessProfile: defaultRemoteAccessProfile(), RemoteAccessToken: "heartbeat-token"}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token"}}
 
 	runtimeCfg := script.RuntimeConfig{}
@@ -422,7 +450,7 @@ func TestPollOnceKeepsActiveFRPWhenTokenPresent(t *testing.T) {
 // rotating a signed token alone does not restart an active FRP session.
 func TestPollOnceKeepsActiveFRPWhenShortLivedCredentialChanges(t *testing.T) {
 	client := &fakePollClient{response: &transport.PollResponse{RemoteAccessProfile: defaultRemoteAccessProfile(), RemoteAccessToken: "new-token"}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token"}}
 
 	runtimeCfg := script.RuntimeConfig{}
@@ -478,7 +506,7 @@ func TestPollOnceRefreshesCredentialBeforeExpiryWithoutHeartbeatChurn(t *testing
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			client := &fakePollClient{response: &transport.PollResponse{RemoteAccessProfile: defaultRemoteAccessProfile(), RemoteAccessToken: "new-token", RemoteAccessExpiresAtMS: test.newExpiry}}
-			manager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+			manager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 			cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}}
 			state := &pollState{tokenHash: tokenHash("old-token"), profileKey: "default:1", expiresAtMS: test.storedExpiry}
 			runtimeCfg := script.RuntimeConfig{}
@@ -499,7 +527,7 @@ func TestPollOnceRefreshesCredentialBeforeExpiryWithoutHeartbeatChurn(t *testing
 // session restarts with the heartbeat credentials when its tracked state is missing.
 func TestPollOnceRestartsActiveFRPWhenTokenStateUnknown(t *testing.T) {
 	client := &fakePollClient{response: &transport.PollResponse{RemoteAccessProfile: defaultRemoteAccessProfile(), RemoteAccessToken: "heartbeat-token"}}
-	frpManager := &fakeFRPController{status: frp.ConnectionStatus{Active: true}}
+	frpManager := &fakeFRPController{status: telemetry.ConnectionStatus{Active: true}}
 	cfg := &config.Config{Scripts: config.ScriptsConfig{Dir: t.TempDir()}, FRP: config.FRPConfig{AuthToken: "local-token"}}
 
 	runtimeCfg := script.RuntimeConfig{}

@@ -3,6 +3,8 @@
 Where each part of Nixstasis runs, what it trusts, and how it is kept apart from the rest. How each component works
 inside is covered in the [Module Reference](modules/index.md).
 
+The Full deployment uses Phoenix and FRP. See [Lite](#lite) for the Worker and its dedicated connector.
+
 ## Processes
 
 - **Phoenix** runs as one OTP release. Stateful work runs in supervised processes
@@ -41,8 +43,8 @@ A browser terminal passes through four parties, and each one has to agree before
 2. **The client** validates the authorization and keeps the public key only in its in-memory SSH authority, never on
    disk.
 3. **The OpenSSH helper**, `nixstasis ssh-authorized-keys`, runs as the locked `nixstasis-ssh-authority` user. It
-   validates `%u %t %k`, asks the client over `/run/nixstasis/ssh-authority.sock`, and prints a key only on an exact
-   allow. It cannot run client commands and has no file fallback.
+   validates `%u %t %k`, queries the [Full socket](reference/contracts.md#ssh-authority-sockets) and
+   prints a key only on an exact allow. It cannot run client commands and has no file fallback.
 4. **OpenSSH** authenticates the `nixstasis-support` account with `AuthorizedKeysFile none`. FRP only carries the
    connection.
 
@@ -64,3 +66,30 @@ private key and pinned host key in a `0700` temporary directory with `0600` file
 Devices call the server at the configured `api.url`, normally `https://nixstasis.<base-domain>` through Caddy. Caddy
 reaches Phoenix and FRPS on the internal Compose network, and FRPS reaches Phoenix's `/internal/frp` plugin endpoint the
 same way.
+
+## Lite
+
+[Nixstasis Lite](modules/lite.md) runs a Worker, a static dashboard and D1. The Worker verifies the Access
+assertion and operator scope. Enrolled devices authenticate directly with a runtime token. Only the Worker
+holds the Cloudflare management token. The device receives credentials for one tunnel.
+
+The same Linux client can advertise [registered Stary actions](operations/lite.md#register-local-actions).
+The operator selects a name. The client loads the code locally and applies its own runtime policy.
+The Worker receives a success flag for ordinary actions. A tracked job can send status, a public
+message, percentage and exit code. Script output and service logs stay on the device.
+
+The Linux poller starts a locally installed `cloudflared` child. It passes ingress rules and tunnel credentials
+in sealed, anonymous memory files (`memfd`) through `/proc/self/fd/3` and `/proc/self/fd/4`, respectively.
+The connector checks the Access team and audience and routes the lease hostname to the configured loopback
+web service, dedicated SSH listener or temporary browser terminal bridge. The poller probes readiness on loopback and stops the child on
+withdrawal, expiry or [loss of authorization](reference/lite.md#polling-and-leases).
+
+For opt-in SSH, `nixstasis-lite-sshd.service` uses the standalone `/etc/ssh/nixstasis-lite-sshd.conf` and
+listens only on `127.0.0.1:2222`. It accepts Ed25519 keys for `nixstasis-support` through the root-owned
+`/usr/libexec/nixstasis/lite-ssh-authorized-keys` wrapper. The wrapper runs as `nixstasis-ssh-authority` and
+queries the poller's in-memory authority through the dedicated
+[Lite socket](reference/contracts.md#ssh-authority-sockets). For native SSH, the technician keeps the temporary
+private key locally. For browser SSH, the poller holds it in memory and runs a lease-scoped WebSocket
+listener on a random IPv4 loopback port. The listener checks the dashboard origin and a one-use ticket,
+then starts a pinned SSH shell on the same dedicated daemon. The browser and Worker never receive
+the private key. The agent withdraws authorization and closes the bridge when the connector stops.

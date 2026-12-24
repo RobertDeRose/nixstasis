@@ -1,7 +1,8 @@
 # Client Installation
 
-How to install the `nixstasis` agent on a device and point it at your server. What the agent does once it is running
-is covered in [Client CLI](../modules/client-cli.md).
+Install the Linux [client](../modules/client-cli.md) and choose a control plane before registration.
+Full uses Phoenix and FRP by default. For [Nixstasis Lite](lite.md), prepare the device configuration
+before installing a package that starts registration automatically.
 
 ## Choose an install method
 
@@ -20,16 +21,19 @@ dependencies; with the `.run` installer, install them yourself first. Pick the o
 
 The packages install:
 
-- `nixstasis` at `/usr/bin/nixstasis`;
-- `frpc` at `/usr/libexec/nixstasis/frpc`;
-- templates under `/usr/share/nixstasis/`.
+- `nixstasis` at `/usr/bin/nixstasis`
+- `frpc` at `/usr/libexec/nixstasis/frpc`
+- templates under `/usr/share/nixstasis/`
+- the optional [Lite SSH daemon configuration, wrapper and service](../runtime-boundaries.md#lite)
 
 If the device has no `/etc/nixstasis/config.yaml` yet, the package creates one from
 `/usr/share/nixstasis/config.example.yaml`. An existing config is left alone.
 
 The packages and the self-extracting installer share a post-install hook. On a running systemd host it reloads
-systemd, then enables and starts `nixstasis-registration.service` and `nixstasis-poll.path`. The path unit triggers
-polling when the device identity is available.
+systemd, then enables and starts `nixstasis-registration.service` and `nixstasis-poll.path`. Registration runs
+only if `/etc/nixstasis/id` is absent. The path unit starts `nixstasis-poll.service` when that file
+exists. Keep pending enrollment in a separate file so the watcher waits for the approved identity.
+The dedicated Lite SSH service stays disabled until you [enable it](lite.md#native-ssh).
 
 Without `systemctl`, the hook skips unit activation. If `systemctl` is installed but cannot reach the system
 manager, `daemon-reload` fails and the hook exits before enabling either unit.
@@ -48,8 +52,10 @@ sudo sh nixstasis-<version>-linux-<arch>.run
 It installs the same files as the packages: `/usr/bin/nixstasis`, `/usr/libexec/nixstasis/frpc`,
 `/usr/share/nixstasis/*`, the systemd unit files, and `/etc/nixstasis/config.yaml` on a first install.
 
-On an upgrade, it replaces the binaries, the unit files, and the FRP template at `/usr/share/nixstasis/frpc.toml`. It
-keeps your existing `/etc/nixstasis/config.yaml`. Compare it with the supplied example before starting a new release.
+Running the installer again replaces the binaries, unit files and FRP template at
+`/usr/share/nixstasis/frpc.toml`. It preserves `/etc/nixstasis/config.yaml` and uses the
+[same registration service and polling path](#deb-and-rpm-packages) as the native packages.
+Compare the preserved configuration with the supplied example before starting a new release.
 
 To look inside an installer without installing anything:
 
@@ -79,6 +85,14 @@ The build uses Go's standard JSON v2 packages and vendors Go modules with a fixe
 Unlike the other methods, the flake package does not touch `/etc`, create `/etc/nixstasis/config.yaml`, or install
 systemd units. Manage the config and services with NixOS, Home Manager, or your own deployment tooling.
 
+## Configure Lite
+
+Follow [Configure the device](lite.md#configure-the-device) for the Lite configuration and approval
+procedure. When switching control planes, [reset the device identity](lite.md#reset-the-device-identity).
+Set `lite.team_name` to `ACCESS_TEAM` and `lite.zone` to `TUNNEL_ZONE`. See the
+[zone limits](../reference/lite.md#device-configuration) for each access method.
+See [Native SSH](lite.md#native-ssh) for the optional dedicated daemon and host key verification.
+
 ## Point the client at the server
 
 Set these in `/etc/nixstasis/config.yaml`, or with the matching environment variable:
@@ -89,8 +103,8 @@ Set these in `/etc/nixstasis/config.yaml`, or with the matching environment vari
 - **`api.allow_loopback_http`** (`NIXSTASIS_API_ALLOW_LOOPBACK_HTTP`): `false` by default. Turn it on only to test
   against a local HTTP mock. It allows plain HTTP to `localhost` (connected to as `127.0.0.1`) or a loopback IP, and
   skips any configured proxy. It never allows plain HTTP to a LAN or Compose address.
-- **`frp.server_addr`** (`NIXSTASIS_FRP_SERVER_ADDR`): the FRPS host that remote access tunnels connect to, usually
-  `nixstasis.<base-domain>`. The server never sends it, so set it on every device; the default is
+- **`frp.server_addr`** (`NIXSTASIS_FRP_SERVER_ADDR`) sets the FRPS host for Full remote access, usually
+  `nixstasis.<base-domain>`. Set it on each Full device. The default is
   `nixstasis.example.com`. `frp.server_port` defaults to `7000`, matching the Compose `FRPS_BIND_PORT`.
 - **`identity.interface`** (`NIXSTASIS_IDENTITY_INTERFACE`): the network interface whose MAC identifies the device.
   Leave it empty to use the interface that routes to the server. Set it when that interface has no MAC, for example

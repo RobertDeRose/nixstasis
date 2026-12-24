@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+
+	"github.com/RobertDeRose/nixstasis/packages/client/internal/actionjob"
 )
 
 const (
@@ -27,6 +29,7 @@ type Config struct {
 	API      APIConfig      `mapstructure:"api"`
 	Identity IdentityConfig `mapstructure:"identity"`
 	Poll     PollConfig     `mapstructure:"poll"`
+	Lite     LiteConfig     `mapstructure:"lite"`
 	Scripts  ScriptsConfig  `mapstructure:"scripts"`
 	FRP      FRPConfig      `mapstructure:"frp"`
 	Runtime  RuntimeConfig  `mapstructure:"runtime"`
@@ -41,6 +44,10 @@ type APIConfig struct {
 
 // IdentityConfig holds configuration for device identity detection.
 type IdentityConfig struct {
+	// IconPath optionally supplies a local 128 by 128 PNG for the device dashboard.
+	IconPath string `mapstructure:"icon_path"`
+	// DarkIconPath optionally replaces IconPath on dark dashboards.
+	DarkIconPath string `mapstructure:"dark_icon_path"`
 	// Interface names the network interface whose MAC identifies the device.
 	// Empty detects the interface that routes to api.url, retrying with backoff.
 	Interface string `mapstructure:"interface"`
@@ -49,6 +56,54 @@ type IdentityConfig struct {
 // PollConfig holds configuration for the polling loop.
 type PollConfig struct {
 	Interval time.Duration `mapstructure:"interval"`
+}
+
+// LiteAction registers a named local Stary action on the Lite dashboard.
+type LiteAction struct {
+	Async *actionjob.Config `mapstructure:"async"` // Optional durable background status.
+	Type  string            `mapstructure:"type"`  // Optional "quick" button or "menu" entry (default).
+	ID    string            `mapstructure:"id"`    // Stable lowercase slug, up to 32 characters.
+	Label string            `mapstructure:"label"` // Short human-readable menu entry.
+	// Script must be an absolute .stary path. Keep actions outside periodic
+	// discovery directories to avoid scheduling them in Full mode.
+	Script string `mapstructure:"script"`
+}
+
+// LiteWebRoute pins an exact web path to a second loopback listener.
+type LiteWebRoute struct {
+	Path   string `mapstructure:"path"`
+	Origin string `mapstructure:"origin"`
+	// ServerName selects the certificate name for HTTPS without changing the dial address.
+	ServerName string `mapstructure:"server_name"`
+}
+
+// LiteConfig pins local web, SSH and action policy and optional display metadata.
+type LiteConfig struct {
+	// NameHandler optionally names a local executable that reads a display name update on stdin.
+	NameHandler string `mapstructure:"name_handler"`
+	// Actions are advertised only by the Lite heartbeat. Empty disables custom actions.
+	Actions []LiteAction `mapstructure:"actions"`
+	// Enabled selects the Lite polling loop.
+	Enabled bool `mapstructure:"enabled"`
+	// SSHEnabled opts into the dedicated loopback SSH service.
+	SSHEnabled bool `mapstructure:"ssh_enabled"`
+	// TeamName is the Cloudflare Access team slug, a single lowercase DNS label.
+	TeamName string `mapstructure:"team_name"`
+	// Zone is a lowercase DNS suffix of at least two labels without a trailing dot.
+	// Allow at most 212 bytes for web and native SSH, or 211 for browser SSH.
+	Zone string `mapstructure:"zone"`
+	// Origin is an HTTP(S) URL with a literal loopback IP, explicit nonzero port and no path, query or fragment.
+	Origin string `mapstructure:"origin"`
+	// ServerName verifies the default HTTPS origin without changing the web lease's Host header.
+	ServerName string `mapstructure:"server_name"`
+	// WebRoutes apply to web sessions only, before the default origin.
+	WebRoutes []LiteWebRoute `mapstructure:"web_routes"`
+	// CloudflaredPath is the absolute path to the cloudflared executable.
+	CloudflaredPath string `mapstructure:"cloudflared_path"`
+	// Label is optional display text. The Worker stores null unless it matches [a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}.
+	Label string `mapstructure:"label"`
+	// Host is an optional display name. The Worker stores null unless it matches [a-zA-Z0-9][a-zA-Z0-9.-]{0,126}.
+	Host string `mapstructure:"host"`
 }
 
 // ScriptsConfig holds configuration for script discovery and execution.
@@ -100,7 +155,19 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("api.url", "https://localhost:4000")
 	v.SetDefault("api.allow_loopback_http", false)
 	v.SetDefault("identity.interface", "")
+	v.SetDefault("identity.icon_path", "")
+	v.SetDefault("identity.dark_icon_path", "")
 	v.SetDefault("poll.interval", 10*time.Second)
+	v.SetDefault("lite.enabled", false)
+	v.SetDefault("lite.ssh_enabled", false)
+	v.SetDefault("lite.name_handler", "")
+	v.SetDefault("lite.label", "")
+	v.SetDefault("lite.host", "")
+	v.SetDefault("lite.team_name", "")
+	v.SetDefault("lite.zone", "")
+	v.SetDefault("lite.origin", "")
+	v.SetDefault("lite.server_name", "")
+	v.SetDefault("lite.cloudflared_path", "/usr/bin/cloudflared")
 	v.SetDefault("scripts.dir", defaultScriptsDir)
 	v.SetDefault("frp.auth_token", "")
 	v.SetDefault("frp.server_addr", "nixstasis.example.com")

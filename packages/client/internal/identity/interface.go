@@ -157,28 +157,49 @@ func dialRouteLocalIP(ctx context.Context, address string) (net.IP, error) {
 	return addr.IP, nil
 }
 
-// interfaceForIP returns the name of the interface owning ip, or an error
-// if no interface owns it or the matching interface has no MAC address.
+// interfaceForIP keeps the enrollment rule of using the first owner with a required MAC.
 func interfaceForIP(ip net.IP) (string, error) {
-	interfaces, err := listInterfaces()
+	owners, err := interfacesForIP(ip)
 	if err != nil {
 		return "", err
 	}
+	if len(owners) == 0 {
+		return "", fmt.Errorf("no interface owns route address %s", ip)
+	}
+	iface := owners[0]
+	if len(iface.HardwareAddr) == 0 {
+		return "", fmt.Errorf("identity interface %q has no MAC address", iface.Name)
+	}
+	return iface.Name, nil
+}
+
+// UplinkInterface returns a name only for a unique socket address owner.
+// Point-to-point uplinks may have no MAC and can still be named for display.
+func UplinkInterface(ip net.IP) string {
+	owners, err := interfacesForIP(ip)
+	if err != nil || len(owners) != 1 {
+		return ""
+	}
+	return owners[0].Name
+}
+
+func interfacesForIP(ip net.IP) ([]net.Interface, error) {
+	interfaces, err := listInterfaces()
+	if err != nil {
+		return nil, err
+	}
+	var owners []net.Interface
 	for _, iface := range interfaces {
 		addrs, err := interfaceAddrs(iface)
 		if err != nil {
 			continue
 		}
 		for _, addr := range addrs {
-			ipNet, ok := addr.(*net.IPNet)
-			if !ok || !ipNet.IP.Equal(ip) {
-				continue
+			if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP.Equal(ip) {
+				owners = append(owners, iface)
+				break
 			}
-			if len(iface.HardwareAddr) == 0 {
-				return "", fmt.Errorf("identity interface %q has no MAC address", iface.Name)
-			}
-			return iface.Name, nil
 		}
 	}
-	return "", fmt.Errorf("no interface owns route address %s", ip)
+	return owners, nil
 }

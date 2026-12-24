@@ -1,12 +1,14 @@
 # Client CLI
 
-The `nixstasis` executable that runs on each managed device: a Cobra command tree that registers the device, runs the
-polling loop, and manages Stary scripts. Installing it is covered in
-[Client Installation](../operations/client-installation.md).
+The `nixstasis` executable registers a Linux device and runs its polling loop. Full uses Phoenix by default.
+[Nixstasis Lite](lite.md) uses a Cloudflare Worker. See [Client Installation](../operations/client-installation.md).
 
 ## Owns
 
 - The command tree under `packages/client/cmd/nixstasis/`, rooted in `main.go`.
+- Selection of the poll loop in `poll.go`. With `lite.enabled`, it calls `lite.Run` in `internal/lite` and
+  skips Full script discovery, command handling and FRP. Both modes share the local Stary runtime.
+  Lite runs only [explicitly registered actions](../operations/lite.md#register-local-actions).
 - Configuration loading through Viper (`internal/config`): `config.yaml` from `/etc/nixstasis`, then
   `$HOME/.config/nixstasis`, then the working directory, or the file named by `NIXSTASIS_CONFIG_FILE`, overridden by
   `NIXSTASIS_*` environment variables.
@@ -17,8 +19,10 @@ polling loop, and manages Stary scripts. Installing it is covered in
 
 | Command                           | Purpose                                                                                                                                           |
 |-----------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
-| `nixstasis register`              | Detects the device identity and registers it with the server (`register.go`).                                                                     |
-| `nixstasis poll`                  | Runs the heartbeat loop: sends telemetry, runs server commands, reports results, and starts or stops FRP tunnels (`poll.go`).                     |
+| `nixstasis register`              | Registers with Phoenix or the Lite Worker using the detected device identity (`register.go`).                                                     |
+| `nixstasis pairing-code`          | Prints the local code for a pending Lite enrollment (`pairing_code.go`).                                                                          |
+| `nixstasis button-pressed`        | Sends one authenticated event from the local Lite button handler (`button_pressed.go`).                                                           |
+| `nixstasis poll`                  | Runs Full telemetry, commands and FRP by default. Lite uses a separate heartbeat for access, actions and identification.                          |
 | `nixstasis script install <path>` | Installs a Stary script in the invoking user's `$HOME/.config/nixstasis/scripts`.                                                                 |
 | `nixstasis script list`           | Lists installed scripts.                                                                                                                          |
 | `nixstasis script remove <name>`  | Removes an installed script.                                                                                                                      |
@@ -29,6 +33,6 @@ polling loop, and manages Stary scripts. Installing it is covered in
 
 ## Boundaries
 
-- The commands are thin: identity, transport, scripts, commands, FRP, telemetry, inventory, command policy, and SSH
-  authorization live in the `internal/` packages described on the other Client pages.
-- `register` and `poll` talk to the server only through [Client Transport](client-transport.md).
+- The commands delegate device state and runtime behavior to the `internal/` packages.
+- `register`, `poll` and Lite's `button-pressed` use [Client Transport](client-transport.md) for device API requests.
+  `pairing-code` reads the pending Lite enrollment locally.

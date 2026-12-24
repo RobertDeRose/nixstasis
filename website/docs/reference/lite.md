@@ -391,7 +391,9 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
 - A device is online if seen within six minutes. Idle poll intervals range from one second to five minutes, capped at
   30 seconds with local actions enabled. An active lease or reported failure caps the delay at ten seconds.
   A tracked job caps the delay at five seconds until its result is acknowledged.
-- A web or SSH lease starts with 65 minutes from the request. Hostnames are
+- A web or SSH lease starts with a deadline 65 minutes after the request. For web access granted
+  by group membership, the Worker uses the earlier of that deadline and the original Access
+  assertion's expiry. It stores the assertion expiry in `leases.group_expires`. Hostnames are
   `web-<lease>.<zone>`, `ssh-<lease>.<zone>` for native SSH and `term-<lease>.<zone>` for browser SSH.
   The agent requires the exact hostname for its lease and configured zone. The dashboard checks
   the route prefix, lease ID and DNS suffix syntax before using a destination.
@@ -406,8 +408,9 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
   Each attempt has five seconds to find the application within the first 128 KiB. The Worker retries
   on matching heartbeats until successful, then records the verified path in `leases.resources`.
   Changing the path requires a new check. Waiting never extends the lease.
-- With at most 60 minutes left, an authenticated heartbeat reporting use resets the deadline to
-  65 minutes from the Worker clock. The five-minute buffer limits database writes. The lease must
+- With at most 60 minutes left, an authenticated heartbeat reporting use can extend the deadline
+  to 65 minutes from the Worker clock. Group web leases remain capped at the original
+  `group_expires` even after a new sign-in. The five-minute buffer limits database writes. The lease must
   still be active and authorized, with a verified Access path. Its expiry must be later than both
   the Worker timestamp and D1's clock at the renewal write. The client only accepts
   a later expiry for the same running connector after reporting use. A shorter deadline takes

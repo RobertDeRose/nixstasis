@@ -368,11 +368,17 @@ If it times out, open the device details to resume or stop the existing reservat
 Select the device name for details, host key verification or native SSH. If you close the new tab
 during setup, return to the list and use the ready link. Choose **Stop access** when finished.
 This preserves enrollment.
-Web and SSH share one reservation per device. Both start with 65 minutes. The deadline advances
-automatically while the device sees web requests or an open stream on the Access-protected tunnel.
-After the last use, expect 60 to 65 minutes before expiry. Background web polling and an open SSH
-shell count as use, even if you are away. Choose **Stop access** when finished. You can close
-the Lite dashboard while working. Cloudflare Access can still ask you to sign in again.
+
+Web and SSH share one reservation per device. A reservation starts with up to 65 minutes and
+renews automatically during use. Background web polling and an open SSH shell count as use,
+even if you are away. After the last use, reservations normally expire within 60 to 65 minutes.
+
+If a group membership grants your web access, the reservation ends no later than the expiry
+of the Cloudflare Access assertion that authorized it. For example, if the assertion has ten
+minutes left when you open the device, you have at most ten minutes, even with continuous
+traffic. Signing in again cannot extend that reservation. Open a new one to continue.
+
+You can close the Lite dashboard while working. Cloudflare Access can still ask you to sign in again.
 
 Deploy matching versions of the Lite client and Worker. Keep the device clock synchronized.
 See [polling and leases](../reference/lite.md#polling-and-leases)

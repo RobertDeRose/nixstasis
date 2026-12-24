@@ -244,6 +244,54 @@ func TestAsyncPersistenceConsumesGrant(t *testing.T) {
 	})
 }
 
+func TestPollShutdownDuringLaunch(t *testing.T) {
+	for _, phase := range []string{"persisting", "invoked"} {
+		t.Run(phase, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				entry, load := asyncActionFixture(t, 24*time.Hour)
+				s := session{cfg: localConfig(), actions: load()}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if phase == "persisting" {
+					s.actions.begin[entry.ID] = func(id string, now time.Time) (*actionjob.Job, error) {
+						job, err := entry.Async.Begin(id, now)
+						cancel()
+						return job, err
+					}
+				}
+				// An invoked launcher may still be running when the poller exits.
+				release := make(chan struct{})
+				defer close(release)
+				s.actions.run[entry.ID] = func(context.Context) bool {
+					if phase == "persisting" {
+						t.Error("launched after cancellation")
+					}
+					cancel()
+					<-release
+					return false
+				}
+				s.poll(ctx, time.Minute, fakeHeartbeat(func(r transport.LiteReport) (transport.LiteResponse, error) {
+					if r.Actions == nil {
+						t.Fatal("expected the initial catalog")
+					}
+					return transport.LiteResponse{Action: &transport.ActionRequest{
+						ID: testRequestID, Action: entry.ID, Revision: r.Actions.Revision,
+						ExpiresAtMS: time.Now().Add(30 * time.Second).UnixMilli(),
+					}}, nil
+				}), "device")
+				restarted := load()
+				if phase == "invoked" {
+					if got := restarted.observe(); got == nil || got.State != "running" || restarted.available() != nil {
+						t.Fatalf("lost a potentially running job: %+v", got)
+					}
+					return
+				}
+				assertSkippedJobRecovery(t, entry, restarted)
+			})
+		})
+	}
+}
+
 func TestSkippedLauncherReleasesJobAfterAcknowledgement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		entry, load := asyncActionFixture(t, 24*time.Hour)
@@ -259,10 +307,10 @@ func TestSkippedLauncherReleasesJobAfterAcknowledgement(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 		defer cancel()
 		<-ctx.Done()
-		s.actions.finish(launchAction(ctx, job.ID, func(context.Context) bool {
-			t.Fatal("expired launcher was invoked")
+		s.actions.launch(ctx, job.ID, time.Now(), func(context.Context) bool {
+			t.Error("expired launcher was invoked")
 			return false
-		}))
+		})
 		if s.actions.available() != nil || s.actions.catalog.Revision == initial {
 			t.Fatal("expected a new revision withheld until acknowledgement")
 		}
@@ -275,25 +323,35 @@ func TestSkippedLauncherReleasesJobAfterAcknowledgement(t *testing.T) {
 			first = *r.Progress
 			return transport.LiteResponse{}, transport.ErrLiteUnavailable
 		}), "device")
-		s = session{cfg: localConfig(), actions: load()}
-		s.heartbeat(t.Context(), fakeHeartbeat(func(r transport.LiteReport) (transport.LiteResponse, error) {
-			if r.Actions != nil || r.Progress == nil || *r.Progress != first {
-				t.Fatalf("expected only the saved failure after restart, got %+v", r.Progress)
-			}
-			return transport.LiteResponse{}, nil
-		}), "device")
-		a := &s.actions
-		if saved, err := entry.Async.Resume(); err != nil || saved != nil || a.available() == nil {
-			t.Fatalf("skipped request survived acknowledgement: %v", err)
-		}
-		a.receive(t.Context(), &transport.ActionRequest{
-			ID: "351831e6-08a7-49c8-94df-85da7fe4e1d6", Action: entry.ID, Revision: a.catalog.Revision,
-			ExpiresAtMS: time.Now().Add(30 * time.Second).UnixMilli(),
-		})
-		if a.done == nil || !(<-a.done).Success {
-			t.Fatal("next job could not start")
+		if restored := assertSkippedJobRecovery(t, entry, load()); restored != first {
+			t.Fatalf("report changed across restart: %+v", restored)
 		}
 	})
+}
+
+func assertSkippedJobRecovery(t *testing.T, entry config.LiteAction, actions actionRunner) actionjob.Report {
+	t.Helper()
+	s := session{cfg: localConfig(), actions: actions}
+	var restored actionjob.Report
+	s.heartbeat(t.Context(), fakeHeartbeat(func(r transport.LiteReport) (transport.LiteResponse, error) {
+		if r.Actions != nil || r.Progress == nil || r.Progress.ID != testRequestID || r.Progress.State != "failed" {
+			t.Fatalf("expected only the saved failure after restart, got %+v", r.Progress)
+		}
+		restored = *r.Progress
+		return transport.LiteResponse{}, nil
+	}), "device")
+	a := &s.actions
+	if saved, err := entry.Async.Resume(); err != nil || saved != nil || a.available() == nil {
+		t.Fatalf("skipped request survived acknowledgement: %v", err)
+	}
+	a.receive(t.Context(), &transport.ActionRequest{
+		ID: "351831e6-08a7-49c8-94df-85da7fe4e1d6", Action: entry.ID, Revision: a.catalog.Revision,
+		ExpiresAtMS: time.Now().Add(30 * time.Second).UnixMilli(),
+	})
+	if a.done == nil || !(<-a.done).Success {
+		t.Fatal("next job could not start")
+	}
+	return restored
 }
 
 func TestFailedLauncherKeepsRunningJob(t *testing.T) {

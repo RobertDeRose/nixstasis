@@ -468,9 +468,9 @@ lite:
 
 The poller reports failure if it cannot save and sync the request or if the launcher is cancelled
 before the script starts. This includes missing the 30-second delivery deadline while saving the
-request or waiting to run. The poller saves the failure with the request so it can report it
-again after a restart. After the Worker acknowledges the failure, the poller removes the
-request and offers actions again.
+request or waiting to run. During a graceful shutdown, the poller waits for the launch decision
+and saves a confirmed skip with the request. On restart it reports the failure to the Worker.
+After acknowledgement, the poller removes the request and offers actions again.
 
 If the journal shows `Cannot persist launch failure`, check directory permissions and storage
 health. The poller still reports the failure from memory. Restarting before acknowledgement

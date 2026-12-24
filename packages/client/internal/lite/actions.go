@@ -22,18 +22,12 @@ var (
 
 type beginJob func(string, time.Time) (*actionjob.Job, error)
 
-// Only an invoked launcher could have started a service before reporting failure.
-type launchResult struct {
-	transport.ActionResult
-	invoked bool
-}
-
 // actionRunner belongs to the poll loop. Its worker receives only immutable
 // local code. Tracked jobs report public status separately from launcher success.
 type actionRunner struct {
 	catalog  *transport.ActionCatalog
 	run      map[string]func(context.Context) bool
-	done     <-chan launchResult
+	done     <-chan transport.ActionResult
 	result   *transport.ActionResult
 	begin    map[string]beginJob
 	job      *actionjob.Job
@@ -132,31 +126,29 @@ func (a *actionRunner) receive(ctx context.Context, req *transport.ActionRequest
 			a.failBeforeLaunch(req.ID, "Cannot record request")
 			return
 		}
-		// Syncing the request can consume the entire delivery window.
-		if !time.Now().Before(expiry) {
-			a.failBeforeLaunch(req.ID, "Request expired before launch")
-			return
-		}
 	}
-	done := make(chan launchResult, 1)
-	a.done = done
-	runCtx, cancel := context.WithDeadline(ctx, minDeadline(time.Now().Add(5*time.Second), expiry))
-	go func() {
-		defer cancel()
-		done <- launchAction(runCtx, req.ID, run)
-	}()
+	a.launch(ctx, req.ID, expiry, run)
 }
 
-func launchAction(ctx context.Context, id string, run func(context.Context) bool) launchResult {
-	result := launchResult{ActionResult: transport.ActionResult{ID: id}}
-	// The deadline can pass before the goroutine or its cancellation timer runs.
-	deadline, ok := ctx.Deadline()
-	if ctx.Err() != nil || (ok && !time.Now().Before(deadline)) {
-		return result
+// launch waits for the invocation decision so shutdown cannot discard a known
+// skip. The script itself runs independently of the poll loop.
+func (a *actionRunner) launch(ctx context.Context, id string, expiry time.Time, run func(context.Context) bool) {
+	runCtx, cancel := context.WithDeadline(ctx, minDeadline(time.Now().Add(5*time.Second), expiry))
+	started := make(chan bool, 1)
+	done := make(chan transport.ActionResult, 1)
+	go func() {
+		defer cancel()
+		// Persistence or scheduling can consume the entire delivery window.
+		deadline, _ := runCtx.Deadline()
+		invoke := time.Now().Before(deadline) && runCtx.Err() == nil
+		started <- invoke
+		done <- transport.ActionResult{ID: id, Success: invoke && run(runCtx) && runCtx.Err() == nil}
+	}()
+	if !<-started && a.job != nil {
+		a.failBeforeLaunch(id, "Launcher did not start")
+		return
 	}
-	result.invoked = true
-	result.Success = run(ctx) && ctx.Err() == nil
-	return result
+	a.done = done
 }
 
 // failBeforeLaunch retains any saved job until the Worker acknowledges the failure.
@@ -171,15 +163,11 @@ func (a *actionRunner) failBeforeLaunch(id, message string) {
 }
 
 // finish rotates the revision before the next heartbeat, including on failure.
-func (a *actionRunner) finish(result launchResult) {
+func (a *actionRunner) finish(result transport.ActionResult) {
 	a.done = nil
-	switch {
-	case a.job == nil:
-		a.result = &result.ActionResult
-	case !result.invoked:
-		a.failBeforeLaunch(result.ID, "Launcher did not start")
-		return
-	case !result.Success:
+	if a.job == nil {
+		a.result = &result
+	} else if !result.Success {
 		// The launcher may have started the job before failing. Only a matching
 		// status or the persisted deadline can release the device slot.
 		slog.Warn("Action launcher failed, waiting for job status", "id", result.ID)

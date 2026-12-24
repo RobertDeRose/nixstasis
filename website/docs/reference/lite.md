@@ -172,9 +172,10 @@ boolean `success`. Background jobs return `action_progress` using the following 
 The poller writes `<status>.request` with `id` and `deadline` (Unix milliseconds). It syncs the
 file and its directory before launching the script. If publication or sync fails, or the launcher
 misses its deadline before invoking the script, the poller reports `failed`. When the request
-exists, the poller records the failure message in its optional `launch_failure` field. After a
-restart, this field restores the failed report even if the job deadline has passed. The poller
-retains the request until the Worker acknowledges the report.
+exists, the poller records the failure message in its optional `launch_failure` field. Graceful
+shutdown waits for the launch decision and records any confirmed skip before exit. After a restart,
+this field restores the failed report even if the job deadline has passed. The poller retains the
+request until the Worker acknowledges the report.
 
 Once invoked, a launcher can fail after starting the service, so the poller continues tracking
 the job. The job writes a regular JSON file of at most 1,024 bytes at the configured status path.

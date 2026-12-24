@@ -460,9 +460,11 @@ lite:
    For **Failed**, check the message and service journal. If the result is unknown, verify the
    service before retrying. The reporting timeout does not stop the service.
 
-If the poller cannot save and sync the request, it reports failure without running the script. Once the
-script starts, a timeout or invalid script output can occur after the service has started. The
-poller keeps watching for the matching result until the deadline, even across restarts. It never
+If the poller cannot save and sync the request or the 30-second delivery deadline passes during
+that step, it reports failure without running the script. It removes the saved request after the
+Worker acknowledges the failure. Once the script starts, a timeout or invalid script output can
+occur after the service has started. The poller watches for the matching result until the job
+deadline, even across restarts. It never
 relaunches the service during recovery. Check the service journal and request ID before retrying an
 unknown result. Test both success and failure on a disposable job before enabling maintenance.
 

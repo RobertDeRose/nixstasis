@@ -20,6 +20,8 @@ var (
 	actionLabel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,47}$`)
 )
 
+type beginJob func(string, time.Time) (*actionjob.Job, error)
+
 // actionRunner belongs to the poll loop. Its worker receives only immutable
 // local code. Tracked jobs report public status separately from launcher success.
 type actionRunner struct {
@@ -27,7 +29,7 @@ type actionRunner struct {
 	run      map[string]func(context.Context) bool
 	done     <-chan transport.ActionResult
 	result   *transport.ActionResult
-	async    map[string]actionjob.Config
+	begin    map[string]beginJob
 	job      *actionjob.Job
 	progress *actionjob.Report
 }
@@ -48,7 +50,7 @@ func loadActions(entries []config.LiteAction, runtime script.RuntimeConfig) (act
 	if len(entries) > 12 {
 		return jobs, fmt.Errorf("lite.actions allows at most 12 actions")
 	}
-	jobs.async = make(map[string]actionjob.Config)
+	jobs.begin = make(map[string]beginJob)
 	paths := map[string]bool{}
 	jobs.run = make(map[string]func(context.Context) bool)
 	jobs.catalog = &transport.ActionCatalog{Revision: rand.Text()}
@@ -111,27 +113,38 @@ func (a *actionRunner) receive(ctx context.Context, req *transport.ActionRequest
 		return
 	}
 	run := a.run[req.Action]
-	left := time.Until(time.UnixMilli(req.ExpiresAtMS))
+	expiry := time.UnixMilli(req.ExpiresAtMS)
+	left := time.Until(expiry)
 	if run == nil || left <= 0 || left > 90*time.Second {
 		return
 	}
-	if cfg, ok := a.async[req.Action]; ok {
+	if begin := a.begin[req.Action]; begin != nil {
 		var err error
-		a.job, err = cfg.Begin(req.ID, time.Now())
+		a.job, err = begin(req.ID, time.Now())
 		if err != nil {
 			slog.Warn("Cannot persist action request", "error", err)
-			a.progress = &actionjob.Report{ID: req.ID, State: "failed", Message: "Cannot record request"}
-			a.catalog = &transport.ActionCatalog{Revision: rand.Text(), Items: a.catalog.Items}
+			a.failBeforeLaunch(req.ID, "Cannot record request")
+			return
+		}
+		// Syncing the request can consume the entire delivery window.
+		if !time.Now().Before(expiry) {
+			a.failBeforeLaunch(req.ID, "Request expired before launch")
 			return
 		}
 	}
 	done := make(chan transport.ActionResult, 1)
 	a.done = done
-	runCtx, cancel := context.WithTimeout(ctx, min(left, 5*time.Second))
+	runCtx, cancel := context.WithDeadline(ctx, minDeadline(time.Now().Add(5*time.Second), expiry))
 	go func() {
 		defer cancel()
-		done <- transport.ActionResult{ID: req.ID, Success: run(runCtx) && runCtx.Err() == nil}
+		done <- transport.ActionResult{ID: req.ID, Success: runCtx.Err() == nil && run(runCtx) && runCtx.Err() == nil}
 	}()
+}
+
+// failBeforeLaunch retains any saved job until the Worker acknowledges the failure.
+func (a *actionRunner) failBeforeLaunch(id, message string) {
+	a.progress = &actionjob.Report{ID: id, State: "failed", Message: message}
+	a.catalog = &transport.ActionCatalog{Revision: rand.Text(), Items: a.catalog.Items}
 }
 
 // finish rotates the revision before the next heartbeat, including on failure.
@@ -163,7 +176,7 @@ func (a *actionRunner) registerJob(entry config.LiteAction, choice *transport.Ac
 			return fmt.Errorf("invalid or duplicate async status for %s", entry.ID)
 		}
 		paths[cfg.Status] = true
-		a.async[entry.ID] = *cfg
+		a.begin[entry.ID] = cfg.Begin
 		choice.Timeout = int(cfg.Timeout / time.Second)
 		job, err := cfg.Resume()
 		if err != nil || (job != nil && a.job != nil) {

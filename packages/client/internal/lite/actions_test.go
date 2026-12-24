@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/actionjob"
@@ -185,7 +186,7 @@ func TestAsyncRequestMustBeSavedBeforeLaunch(t *testing.T) {
 	cfg := actionjob.Config{Status: filepath.Join(t.TempDir(), "missing", "job.json"), Timeout: time.Hour}
 	a := actionRunner{
 		catalog: &transport.ActionCatalog{Revision: "initial"},
-		async:   map[string]actionjob.Config{action: cfg},
+		begin:   map[string]beginJob{action: cfg.Begin},
 		run:     map[string]func(context.Context) bool{action: func(context.Context) bool { return true }},
 	}
 	a.receive(t.Context(), &transport.ActionRequest{
@@ -195,6 +196,52 @@ func TestAsyncRequestMustBeSavedBeforeLaunch(t *testing.T) {
 	if got := a.observe(); a.done != nil || got == nil || got.ID != testRequestID || got.State != "failed" {
 		t.Fatalf("expected failure before launch, got %+v", got)
 	}
+}
+
+func TestAsyncPersistenceConsumesGrant(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := actionjob.Config{Status: filepath.Join(t.TempDir(), "job.json"), Timeout: time.Hour}
+		req := &transport.ActionRequest{
+			ID: testRequestID, Action: "start", Revision: "initial",
+			ExpiresAtMS: time.Now().Add(30 * time.Second).UnixMilli(),
+		}
+		a := actionRunner{
+			catalog: &transport.ActionCatalog{Revision: req.Revision},
+			begin: map[string]beginJob{req.Action: func(id string, now time.Time) (*actionjob.Job, error) {
+				job, err := cfg.Begin(id, now)
+				time.Sleep(30 * time.Second)
+				return job, err
+			}},
+			run: map[string]func(context.Context) bool{req.Action: func(context.Context) bool {
+				t.Error("launched after grant expiry")
+				return true
+			}},
+		}
+		a.receive(t.Context(), req)
+		if a.done != nil || a.job == nil || a.available() != nil {
+			t.Fatal("expected a saved request awaiting failure acknowledgement")
+		}
+		if got := a.observe(); got == nil || got.ID != req.ID || got.State != "failed" {
+			t.Fatalf("expected a pre-launch failure, got %+v", got)
+		}
+		a.receive(t.Context(), nil)
+		if job, err := cfg.Resume(); err != nil || job != nil || a.available() == nil || a.catalog.Revision == req.Revision {
+			t.Fatalf("request not retired after acknowledgement: %v", err)
+		}
+
+		// A fresh request that survives the same sync has only one second left.
+		req.ID = "351831e6-08a7-49c8-94df-85da7fe4e1d6"
+		req.Revision = a.catalog.Revision
+		req.ExpiresAtMS = time.Now().Add(31 * time.Second).UnixMilli()
+		a.run[req.Action] = func(ctx context.Context) bool {
+			deadline, ok := ctx.Deadline()
+			return ok && deadline.UnixMilli() == req.ExpiresAtMS
+		}
+		a.receive(t.Context(), req)
+		if a.done == nil || !(<-a.done).Success {
+			t.Fatal("launcher did not receive the remaining grant")
+		}
+	})
 }
 
 func TestFailedLauncherKeepsRunningJob(t *testing.T) {

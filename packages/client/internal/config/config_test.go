@@ -219,7 +219,8 @@ lite:
   host: box.local
   team_name: example
   zone: example.test
-  origin: http://127.0.0.1:80
+  origin: https://127.0.0.1:8443
+  server_name: proxy.example.test
   web_routes:
     - {path: /events, origin: "https://127.0.0.1:443", server_name: unit.example.test}
 `
@@ -241,7 +242,8 @@ lite:
 	want := LiteConfig{
 		NameHandler: "/opt/name",
 		Actions:     []LiteAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary", Async: &actionjob.Config{Status: "/var/lib/nixstasis/test.json", Timeout: time.Hour}}, {ID: "flash-leds", Label: "Flash LEDs", Type: "quick", Script: "/opt/flash.stary"}},
-		Enabled:     true, SSHEnabled: true, TeamName: "example", Zone: "example.test", Origin: "http://127.0.0.1:80",
+		Enabled:     true, SSHEnabled: true, TeamName: "example", Zone: "example.test",
+		Origin: "https://127.0.0.1:8443", ServerName: "proxy.example.test",
 		WebRoutes:       []LiteWebRoute{{Path: "/events", Origin: "https://127.0.0.1:443", ServerName: "unit.example.test"}},
 		CloudflaredPath: "/opt/cloudflared", Label: "Front panel", Host: "box.local",
 	}

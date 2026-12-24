@@ -84,12 +84,14 @@ also apply to explicitly configured intervals.
   because of the longer `term-` prefix. The client omits the browser key for longer zones.
 - `lite.origin` requires `http` or `https`, a loopback IP and an explicit nonzero port. Omit credentials,
   path, trailing slash, query and fragment.
+- Optional `lite.server_name` requires an HTTPS origin. Set it to the lowercase DNS name for TLS
+  server name indication (SNI) and certificate verification. By default the certificate must cover the
+  loopback IP. The dial address and the HTTP `Host` header (the public lease hostname) stay unchanged.
 - Optional `lite.web_routes` entries match a unique, exact `path` before falling back to `lite.origin`.
   Use a non-root absolute path with letters, digits, underscores, dots, hyphens and single slashes.
-  Omit trailing slashes and dot segments. Each `origin` follows the loopback rules above. For HTTPS,
-  optional `server_name` sets the lowercase DNS name for TLS certificate verification. The connection
-  still goes to the configured IP. Each route requires the same Access audience as the default origin.
-  SSH and browser terminal sessions never use these routes.
+  Omit trailing slashes and dot segments. Each route sets its own `origin` and optional `server_name`
+  under the same rules. Routes do not inherit `lite.server_name`. Each route requires the same Access
+  audience as the default origin. SSH and browser terminal sessions ignore web routes and TLS names.
 - `identity.icon_path` and `identity.dark_icon_path` default to empty. The dark override requires a main image.
   See [Set a device icon](../operations/lite.md#set-a-device-icon)
   for the local PNG requirements. Only the Lite polling loop publishes icons.

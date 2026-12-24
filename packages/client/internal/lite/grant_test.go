@@ -67,6 +67,24 @@ func TestIngress(t *testing.T) {
 	}
 }
 
+func TestDefaultWebServerName(t *testing.T) {
+	cfg := localConfig()
+	cfg.ServerName = "device.example.test"
+	if validateLocal(cfg) == nil {
+		t.Fatal("accepted a TLS name for HTTP")
+	}
+	cfg.Origin = "https://127.0.0.1:443"
+	if err := validateLocal(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"127.0.0.1", "*.example.test", "board.example.test:443", "bad..name", "board.example.test/"} {
+		cfg.ServerName = name
+		if validateLocal(cfg) == nil {
+			t.Errorf("accepted invalid server name %q", name)
+		}
+	}
+}
+
 func TestWebRouteValidation(t *testing.T) {
 	cfg := localConfig()
 	r := config.LiteWebRoute{Path: "/events", Origin: "https://127.0.0.1:443", ServerName: "board.example.test"}
@@ -92,8 +110,10 @@ func TestWebRouteValidation(t *testing.T) {
 
 func TestWebRoutesAreExactAuthenticatedAndWebOnly(t *testing.T) {
 	cfg := localConfig()
+	cfg.Origin = "https://127.0.0.1:8443"
+	cfg.ServerName = "proxy.example.test"
 	r := config.LiteWebRoute{Path: "/events.v1", Origin: "https://127.0.0.1:443", ServerName: "board.example.test"}
-	cfg.WebRoutes = []config.LiteWebRoute{r}
+	cfg.WebRoutes = []config.LiteWebRoute{r, {Path: "/status", Origin: "http://127.0.0.1:9090"}}
 	for _, prefix := range []string{"web-", "ssh-", "term-"} {
 		cf := webGrant().Cloudflare
 		cf.Hostname = prefix + "unit.example.test"
@@ -106,6 +126,7 @@ func TestWebRoutesAreExactAuthenticatedAndWebOnly(t *testing.T) {
 				Hostname, Path, Service string
 				OriginRequest           struct {
 					OriginServerName string
+					HTTPHostHeader   string
 					NoTLSVerify      bool
 					Access           struct {
 						Required bool
@@ -119,9 +140,14 @@ func TestWebRoutesAreExactAuthenticatedAndWebOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		rules := data.Ingress
+		var wantName string
 		if prefix == "web-" {
-			if len(rules) != 3 {
+			wantName = cfg.ServerName
+			if len(rules) != 4 {
 				t.Fatal("missing route")
+			}
+			if rules[1].OriginRequest.OriginServerName != "" {
+				t.Error("HTTP route inherited the default TLS name")
 			}
 			first := rules[0]
 			path := regexp.MustCompile(first.Path)
@@ -132,10 +158,17 @@ func TestWebRoutesAreExactAuthenticatedAndWebOnly(t *testing.T) {
 		} else if len(rules) != 2 {
 			t.Fatal("web route leaked to SSH")
 		}
-		if rules[len(rules)-2].Service != cfg.Origin || rules[len(rules)-1].Service != "http_status:404" {
+		fallback := rules[len(rules)-2]
+		if fallback.OriginRequest.OriginServerName != wantName {
+			t.Errorf("unexpected default TLS name for %s: %q", prefix, fallback.OriginRequest.OriginServerName)
+		}
+		if fallback.Service != cfg.Origin || rules[len(rules)-1].Service != "http_status:404" {
 			t.Fatal("lost origin or default denial")
 		}
 		for _, rule := range rules[:len(rules)-1] {
+			if rule.OriginRequest.HTTPHostHeader != "" {
+				t.Error("overrode the lease Host header")
+			}
 			a := rule.OriginRequest.Access
 			if rule.Hostname != cf.Hostname || rule.OriginRequest.NoTLSVerify || !a.Required || a.TeamName != cf.TeamName || len(a.AudTag) != 1 || a.AudTag[0] != cf.AUD {
 				t.Error("origin missing access enforcement")

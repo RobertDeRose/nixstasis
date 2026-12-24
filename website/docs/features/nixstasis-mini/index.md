@@ -39,6 +39,8 @@ The original plan is in the [design record](design.md).
 ## How it fits in
 
 The Worker verifies Cloudflare Access identities and stores enrollment, reservations and audit events in D1.
+Web sessions can use a single loopback proxy or exact path overrides. Each HTTPS origin can
+verify its own certificate name while receiving the public lease hostname in the HTTP `Host` header.
 The client runs a separate Lite poll loop. A withdrawn grant stops the connector and removes temporary SSH
 authorization. Local timers enforce [access deadlines](../../reference/lite.md#polling-and-leases)
 even if polling stalls.

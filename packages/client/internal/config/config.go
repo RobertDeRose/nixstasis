@@ -94,6 +94,8 @@ type LiteConfig struct {
 	Zone string `mapstructure:"zone"`
 	// Origin is an HTTP(S) URL with a literal loopback IP, explicit nonzero port and no path, query or fragment.
 	Origin string `mapstructure:"origin"`
+	// ServerName verifies the default HTTPS origin without changing the web lease's Host header.
+	ServerName string `mapstructure:"server_name"`
 	// WebRoutes apply to web sessions only, before the default origin.
 	WebRoutes []LiteWebRoute `mapstructure:"web_routes"`
 	// CloudflaredPath is the absolute path to the cloudflared executable.
@@ -164,6 +166,7 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("lite.team_name", "")
 	v.SetDefault("lite.zone", "")
 	v.SetDefault("lite.origin", "")
+	v.SetDefault("lite.server_name", "")
 	v.SetDefault("lite.cloudflared_path", "/usr/bin/cloudflared")
 	v.SetDefault("scripts.dir", defaultScriptsDir)
 	v.SetDefault("frp.auth_token", "")

@@ -124,7 +124,9 @@ The Worker decides who can connect. The agent controls which local service the t
   Scoped administrators can also stop other leases. Only the owner receives connection details after a
   matching readiness report and Access check. SSH requires the pinned device key and the exact temporary operator key.
 - The agent limits routes to locally configured loopback web origins, the dedicated SSH listener or its browser
-  bridge. It enforces deadlines independently of the Worker. Browser renewal requires a connected shell. `traffic.go` samples the connector's local
+  bridge. The default web origin and exact path overrides can each specify a TLS name without changing
+  the HTTP `Host` header. The agent enforces deadlines independently of the Worker.
+  Browser renewal requires a connected shell. `traffic.go` samples the connector's local
   counters for renewal without reading request logs. See [Runtime Boundaries](../runtime-boundaries.md#lite).
 - Cleanup removes DNS and disconnects the tunnel before retiring Access. A failed cleanup holds the reservation
   for retry. Interrupted creation requires a second pass to catch delayed provider writes.

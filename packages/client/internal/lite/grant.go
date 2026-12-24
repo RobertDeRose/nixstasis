@@ -50,10 +50,21 @@ func validateLocal(cfg config.LiteConfig) error {
 	if len(cfg.Zone) > 212 || !validDNSName(cfg.Zone) || !zoneSuffix.MatchString(cfg.Zone) {
 		return errors.New("lite.zone must be a lowercase DNS zone of at most 212 bytes with an alphabetic suffix")
 	}
-	if !validOrigin(cfg.Origin) {
-		return errors.New("lite.origin must be an HTTP(S) loopback IP and port")
+	if err := validateWebOrigin("lite", cfg.Origin, cfg.ServerName); err != nil {
+		return err
 	}
 	return validateWebRoutes(cfg.WebRoutes)
+}
+
+// validateWebOrigin keeps the dial address on loopback even when TLS uses a DNS name.
+func validateWebOrigin(field, origin, serverName string) error {
+	if !validOrigin(origin) {
+		return errors.New(field + ".origin must be an HTTP(S) loopback IP and port")
+	}
+	if serverName != "" && (!strings.HasPrefix(origin, "https://") || !validDNSName(serverName)) {
+		return errors.New(field + ".server_name requires HTTPS and a DNS name")
+	}
+	return nil
 }
 
 func validateWebRoutes(routes []config.LiteWebRoute) error {
@@ -63,11 +74,8 @@ func validateWebRoutes(routes []config.LiteWebRoute) error {
 			return errors.New("lite.web_routes requires distinct, exact non-root paths")
 		}
 		seen[route.Path] = true
-		if !validOrigin(route.Origin) {
-			return errors.New("lite.web_routes requires loopback HTTP(S) origins")
-		}
-		if route.ServerName != "" && (!strings.HasPrefix(route.Origin, "https://") || !validDNSName(route.ServerName)) {
-			return errors.New("lite.web_routes server_name requires HTTPS and a DNS name")
+		if err := validateWebOrigin("lite.web_routes", route.Origin, route.ServerName); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -75,6 +83,9 @@ func validateWebRoutes(routes []config.LiteWebRoute) error {
 
 func validDNSName(name string) bool {
 	if len(name) > 253 || !strings.Contains(name, ".") {
+		return false
+	}
+	if _, err := netip.ParseAddr(name); err == nil {
 		return false
 	}
 	for part := range strings.SplitSeq(name, ".") {
@@ -150,21 +161,26 @@ func validRoute(cfg config.LiteConfig, grant transport.LiteGrant) bool {
 func ingress(cfg config.LiteConfig, cf transport.CloudflareGrant) ([]byte, error) {
 	// Every origin must verify the same Access audience, including WebSocket upgrades.
 	access := map[string]any{"required": true, "teamName": cf.TeamName, "audTag": []string{cf.AUD}}
+	originRequest := func(serverName string) map[string]any {
+		request := map[string]any{"access": access}
+		if serverName != "" {
+			request["originServerName"] = serverName
+		}
+		return request
+	}
 	rules := make([]map[string]any, 0, len(cfg.WebRoutes)+2)
+	var serverName string
 	if strings.HasPrefix(cf.Hostname, "web-") {
+		serverName = cfg.ServerName
 		for _, route := range cfg.WebRoutes {
-			request := map[string]any{"access": access}
-			if route.ServerName != "" {
-				request["originServerName"] = route.ServerName
-			}
 			rules = append(rules, map[string]any{
 				"hostname": cf.Hostname, "path": "^" + regexp.QuoteMeta(route.Path) + "$",
-				"service": route.Origin, "originRequest": request,
+				"service": route.Origin, "originRequest": originRequest(route.ServerName),
 			})
 		}
 	}
 	rules = append(rules,
-		map[string]any{"hostname": cf.Hostname, "service": cfg.Origin, "originRequest": map[string]any{"access": access}},
+		map[string]any{"hostname": cf.Hostname, "service": cfg.Origin, "originRequest": originRequest(serverName)},
 		map[string]any{"service": "http_status:404"},
 	)
 	return json.Marshal(map[string]any{ // #nosec G101 -- credentials-file names an inherited descriptor.

@@ -16,7 +16,8 @@ poll:
 #   ssh_enabled: false
 #   team_name: "example"
 #   zone: "example.com"
-#   origin: "http://127.0.0.1:9090"
+#   origin: "https://127.0.0.1:443"
+#   server_name: "device.example.com"  # Omit for HTTP or a certificate valid for the loopback IP.
 #   cloudflared_path: "/usr/bin/cloudflared"
 #   label: "AP-4821"
 #   host: "apollo-4821.local"

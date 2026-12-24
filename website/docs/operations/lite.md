@@ -209,8 +209,22 @@ lite:
 
 Set `lite.team_name` exactly to `ACCESS_TEAM` and `lite.zone` exactly to `TUNNEL_ZONE`. Keep the bare zone
 within 211 characters for browser SSH or 212 for native SSH and web access. A mismatch causes the
-device to reject the grant. Choose the loopback IP and port of your web application. For HTTPS use a trusted certificate valid for that IP. Keep the application's
-own authentication and check its host, origin, redirect and WebSocket rules.
+device to reject the grant. Choose the loopback IP and port of your web application.
+
+If Traefik serves both Cockpit and its MQTT WebSocket, route the whole web session through Traefik.
+Replace these fields in the existing `lite` block and remove any redundant `/mqtt_private` route.
+Use the DNS name on the proxy's trusted certificate. Omit `server_name` if the certificate covers the IP.
+
+```yaml
+lite:
+  origin: https://127.0.0.1:443
+  server_name: device.example.com
+```
+
+The proxy receives the public lease hostname in the HTTP `Host` header. Check which paths it serves
+for that host, including WebSocket upgrades. Keep application authentication enabled. If the proxy
+also uses single sign-on, verify its callback URL and cookie scope for the lease hostname.
+Signing in to Cloudflare Access alone does not establish a session with the proxy.
 
 If the UI uses a separate listener for a WebSocket, add the exact path under `lite.web_routes`.
 For example, a Cockpit page on port 9090 can use an authenticated MQTT WebSocket served by a local
@@ -225,7 +239,7 @@ lite:
       server_name: device.example.com
 ```
 
-Keep the existing `lite` settings when adding the route. Restart the poller when the device is idle.
+For either configuration, restart the poller when the device is idle.
 Open a fresh web session and check for HTTP 101 on the WebSocket request. Keep the proxy's own
 authentication and rate limits in place.
 

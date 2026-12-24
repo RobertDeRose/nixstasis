@@ -92,6 +92,7 @@ A lease has one operator, device, hostname and renewable expiry. Match both Acce
 identify the owner. Reserve the device atomically and save each Cloudflare resource ID. Verify the exact
 Entra policy before publishing DNS and return only the tunnel credential for that lease.
 The connector uses a locally selected loopback service and validates the application audience.
+Allow a local TLS name per HTTPS origin while preserving the lease hostname for HTTP routing.
 Use the dedicated connector's request and stream metrics for renewal. Require a fresh authorization
 and a matching active lease. Keep the same connector and keys so renewal preserves open streams.
 The lifecycle must survive lost responses and partial creation. Remove DNS and disconnect the connector before

@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import {
 	api,
 	call,
@@ -120,25 +120,47 @@ it("keeps group web access until the signed deadline and cleans up after a scope
 	expect(await config.DB.prepare("SELECT id FROM leases").first()).toBeNull();
 });
 
-it("delivers a group action to the intended device while authorized", async () => {
+async function queueGroupAction(h: Record<string, string>) {
 	config.OPERATOR_GROUPS = { [group]: "lab" };
 	const { beat, path } = await enroll();
-	const h = await headers({ groups: [group] });
 	await call(beat, identifying, runtime);
 	const { data } = await (await call(api, undefined, undefined, h)).json<{ data: Snapshot }>();
 	const input = runInput(data, data.devices[0], quick.action);
 	expect((await call(path + "/run", input, undefined, h)).status).toBe(200);
+	return { beat, path };
+}
+
+it("delivers a group action to the intended device while authorized", async () => {
+	const { beat } = await queueGroupAction(await headers({ groups: [group] }));
 	expect(await (await call(beat, identifying, runtime)).json()).toHaveProperty("data.action");
 });
 
+it("ends action pickup when a group assertion expires before the 90-second window", async () => {
+	const exp = Math.floor(Date.now() / 1000) + 30;
+	const assertion = await signed(member, undefined, undefined, {
+		custom: { groups: [group] },
+		exp,
+	});
+	const { beat } = await queueGroupAction({ "Cf-Access-Jwt-Assertion": assertion });
+	const expires = await config.DB.prepare("SELECT expires FROM action_runs").first("expires");
+	expect(expires).toBe(exp * 1000);
+
+	const clock = vi.spyOn(Date, "now").mockReturnValue(exp * 1000 + 1);
+	try {
+		const response = await call(beat, identifying, runtime);
+		expect(response.status).toBe(200);
+		expect(await response.json()).not.toHaveProperty("data.action");
+		expect(
+			await config.DB.prepare("SELECT 1 FROM audit WHERE action='action-sent'").first(),
+		).toBeNull();
+	} finally {
+		clock.mockRestore();
+	}
+});
+
 it("withdraws group grants and cancels queued actions after the mapping is removed", async () => {
-	config.OPERATOR_GROUPS = { [group]: "lab" };
-	const { beat, path } = await enroll();
 	const h = await headers({ groups: [group] });
-	await call(beat, identifying, runtime);
-	const { data } = await (await call(api, undefined, undefined, h)).json<{ data: Snapshot }>();
-	const input = runInput(data, data.devices[0], quick.action);
-	expect((await call(path + "/run", input, undefined, h)).status).toBe(200);
+	const { beat, path } = await queueGroupAction(h);
 	expect((await call(path + "/open", {}, undefined, h)).status).toBe(200);
 	config.OPERATOR_GROUPS = {};
 	expect(await (await call(beat, identifying, runtime)).json()).toEqual({ data: { commands: [] } });

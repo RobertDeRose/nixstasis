@@ -54,7 +54,7 @@ async function signed(
 	return new SignJWT({ ...claims, email })
 		.setSubject(subject)
 		.setIssuer("https://testing.cloudflareaccess.com")
-		.setExpirationTime("1h")
+		.setExpirationTime(typeof claims.exp === "number" ? claims.exp : "1h")
 		.setProtectedHeader({ alg: "RS256" })
 		.setAudience(aud)
 		.sign(keys.privateKey);

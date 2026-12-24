@@ -2,7 +2,7 @@ import { credentialHash } from "./auth.ts";
 import { body, check, json, limit } from "./common.ts";
 import { day, onlineWindow, uuid } from "./constants.ts";
 
-/** Drop offline addresses and button events past their retry interval. */
+/** Drops offline addresses and button events past their retry interval. */
 export async function pruneIdentification(env: Env) {
 	const now = Date.now();
 	await env.DB.batch([

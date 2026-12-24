@@ -1,4 +1,12 @@
 /** @fileoverview Shared result labels for the device list, history and bulk review. */
+/**
+ * @param {import("../src/operator.ts").ActionRun} run Current report.
+ * @return {boolean} Whether progress is pending. An unconfirmed job can still hold the slot.
+ */
+export function isPending(run) {
+	return run.state === "queued" || run.state === "sent" || run.state === "running";
+}
+
 const outcomes = {
 	queued: "Waiting for device",
 	sent: "Waiting for result",
@@ -32,7 +40,7 @@ export function submissionOnly(run) {
  * @return {string} Public job feedback without script output.
  */
 export function feedback(run) {
-	const code = run.exitCode ? "Exit " + run.exitCode : "";
+	const code = run.exitCode !== undefined ? "Exit " + run.exitCode : "";
 	return [run.message, code].filter(Boolean).join(" · ");
 }
 
@@ -62,11 +70,7 @@ export function duration(run) {
  */
 export function matchesActivity(run, query, filter) {
 	const term = query.trim().toLowerCase();
-	const group = ["queued", "sent", "running"].includes(run.state)
-		? "pending"
-		: submissionOnly(run)
-			? "accepted"
-			: run.state;
+	const group = isPending(run) ? "pending" : submissionOnly(run) ? "accepted" : run.state;
 	return (
 		(!filter || group === filter) &&
 		[run.deviceName, run.mac, run.label, run.actor, feedback(run)].some((value) =>

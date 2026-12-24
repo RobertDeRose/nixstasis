@@ -1,6 +1,6 @@
 /** @fileoverview Run a device-advertised choice after an explicit selection. */
 import { updateHistory } from "./history.js";
-import { describeRun } from "./outcome.js";
+import { describeRun, isPending } from "./outcome.js";
 import { el, text } from "./dom.js";
 import { actionTarget, canRun, lockKey, name, runInput } from "./state.js";
 
@@ -37,7 +37,7 @@ export function actionStatus(device, compact = false) {
  */
 export function updateProgress(meter, device) {
 	const run = device?.run;
-	meter.hidden = !run || !["queued", "sent", "running"].includes(run.state);
+	meter.hidden = !run || !isPending(run);
 	if (!device || !run || meter.hidden) {
 		meter.removeAttribute("value");
 		meter.removeAttribute("aria-label");

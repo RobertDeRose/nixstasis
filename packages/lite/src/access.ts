@@ -3,7 +3,7 @@ import { fqdn, leaseName, uuid, validPath } from "./constants.ts";
 import type { Lease } from "./common.ts";
 
 /**
- * Resolve a web launch path from deployment configuration.
+ * Resolves a web launch path from deployment configuration.
  * @param paths Map of enrollment UUIDs to paths.
  * @param device Approved device UUID.
  * @return The configured path, the root for an unmapped device, or null for invalid configuration.
@@ -15,7 +15,7 @@ export function webPath(paths: Env["WEB_PATHS"], device: string): string | null 
 	return validPath(path) ? path : null;
 }
 
-/** Stop reading after the bounded login page or the expected application name. */
+/** Stops reading after the bounded login page or the expected application name. */
 async function namesApplication(response: Response, name: string) {
 	if (!response.body) return false;
 	const reader = response.body.getReader();
@@ -40,7 +40,7 @@ async function namesApplication(response: Response, name: string) {
 type Route = Pick<Lease, "id" | "kind" | "hostname" | "aud">;
 
 /**
- * Check the unsigned browser route without forwarding request cookies or tokens.
+ * Checks the unsigned browser route without forwarding request cookies or tokens.
  * A redirect alone can precede the Access application reaching the login service.
  * @param env Team and DNS zone for the deployment.
  * @param lease Existing reservation with the expected Access audience.

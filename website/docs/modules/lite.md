@@ -29,7 +29,8 @@ The Worker decides who can connect. The agent controls which local service the t
   stay in browser memory. The Worker also returns the operator's saved photo, if available, from
   [a profile imported into D1](../operations/lite.md#sync-a-microsoft-graph-profile).
   The browser keeps that image until it decodes a replacement for the same active account.
-  The dashboard refreshes on account, scope or Access session changes. Profile fields never grant access.
+  `dashboard/profile.js` loads the profile once per Access session. It discards replies and
+  photo callbacks after the account, scope or session changes. Profile fields never grant access.
 - `src/icons.ts` prepares the optional change to the default and dark icons in `device_icons` and
   checks the approved scope when serving either image. `src/devices.ts` executes the mutation immediately
   after the authenticated heartbeat update in one transaction so SQLite `changes()` guards the write. The device list includes only digests. The dashboard requests the current theme's image as
@@ -37,7 +38,11 @@ The Worker decides who can connect. The agent controls which local service the t
 - `src/actions.ts` validates device registrations and handles scoped requests. `migrations/0002_actions.sql`
   adds the catalog and a slot per device with a required choice type and queue time. Quick, menu and
   bulk submissions share `runInput` in `dashboard/state.js`. The Worker checks the operator guard and
-  reserves the slot only if the displayed identity and catalog revision still match. The client's `internal/lite/actions.go` runs the selected file through the
+  reserves the slot only if the displayed identity and catalog revision still match.
+  The Worker stores catalog fields in a fixed order so equivalent heartbeats preserve queued work.
+  The `consume_action_catalog` trigger clears the offer in the dispatch transaction. A timeout
+  alone cannot restore it. Only a subsequent heartbeat can advertise actions again.
+  The client's `internal/lite/actions.go` runs the selected file through the
   [shared Stary runtime](client-starlark-runtime.md) independently of the connector. One optional `quick` action appears
   as a button. The other registrations appear in the device's `Actions` menu.
 - `internal/actionjob` persists a pending request and validates local status records. A known
@@ -51,8 +56,10 @@ The Worker decides who can connect. The agent controls which local service the t
   `migrations/0009_action_feedback.sql` archives replaced
   requests. `dashboard/history.js` loads scoped history and `dashboard/outcome.js` formats results.
 - `dashboard/activity.js` reads the [Activity feed](../operations/lite.md#review-activity) only
-  while open. It verifies the operator and scope against the device list, discards superseded
-  responses and filters results locally. Both history views share the query in `src/actions.ts`.
+  while open. A change to the approved devices on the page invalidates old links and pending
+  results. Polls during a read share one follow-up refresh. The dashboard checks the operator
+  and scope before rendering and filters results locally. Both history views share the query in
+  `src/actions.ts`.
 - `dashboard/bulk.js` keeps the [bulk selection](../operations/lite.md#run-an-action-on-multiple-devices)
   separate from visit storage. `dashboard/batch.js` groups visible devices by action ID and label.
   It sends up to eight concurrent operator requests, each with the reviewed device's own revision.
@@ -101,8 +108,10 @@ The Worker decides who can connect. The agent controls which local service the t
 - The dashboard reads the [device list](../reference/lite.md#device-list) and posts [actions](../reference/lite.md#actions).
   `dashboard/access-menu.js` offers the permitted browser destinations. `dashboard/launch.js` passes
   a single selection through the new tab's session storage. The `/connect/` page consumes it before
-  requesting access and compares the email and scope with the new snapshot. The Review key
-  binds writes and connection selections to the verified Access subject, email and scope.
+  requesting access. The Review key represents the verified Access subject, email and scope.
+  The Worker checks this key on Review edits and action runs. The connection tab checks it
+  locally alongside email and scope, then posts an empty object to open web or terminal access.
+  The Worker authorizes the reservation from the current Access identity and permissions.
   Both this page and the device detail panel follow only the acknowledged
   reservation for the same operator and scope. Visiting the connection URL alone starts nothing.
   The browser obtains a short-lived [ticket](../reference/lite.md#browser-terminal) from the Worker.

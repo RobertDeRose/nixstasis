@@ -253,7 +253,7 @@ export async function decide(
 }
 
 /**
- * Let any operator set or clear the name of an approved device in their scope.
+ * Lets any operator set or clear the name of an approved device in their scope.
  * @param nameRevision Opt-in revision at edit time. A missing value permits only a Lite-only edit.
  * @param previous Override shown when editing began, empty if the device supplied the name.
  * @throws Problem for unauthorized requests, invalid input or a conflicting change.

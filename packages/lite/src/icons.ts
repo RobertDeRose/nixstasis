@@ -3,7 +3,7 @@ import { check, type Operator } from "./common.ts";
 const maxBytes = 16 * 1024;
 
 /**
- * Check the fixed PNG envelope produced by the client. Accept only 8-bit RGB or
+ * Checks the fixed PNG envelope produced by the client. Accepts only 8-bit RGB or
  * RGBA with no ancillary chunks, animation or trailing data. The browser decodes
  * the pixels and keeps the default illustration if decoding fails.
  * @param value Base64 reported by an enrolled device.
@@ -37,13 +37,13 @@ function decodeIcon(value: unknown) {
 	return offset === bytes.length - 12 ? bytes : null;
 }
 
-/** Derive the opaque URL component from the exact PNG bytes being stored. */
+/** Derives the opaque URL component from the exact PNG bytes being stored. */
 async function digest(bytes: Uint8Array<ArrayBuffer>) {
 	return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
 }
 
 /**
- * Prepare an optional icon mutation guarded by the preceding heartbeat's changes().
+ * Prepares an optional icon mutation guarded by the preceding heartbeat's changes().
  * @param id Enrollment targeted by that same statement.
  * @param value Default PNG. An empty string clears both images.
  * @param darkValue Optional dark PNG, replaced together with the default.
@@ -65,7 +65,7 @@ export async function iconChange(db: D1Database, id: string, value: unknown, dar
 		: db.prepare("DELETE FROM device_icons WHERE device_id=? AND changes()=1").bind(id);
 }
 
-/** Serve only the current image of an approved device within the operator's scope. */
+/** Serves only the current image of an approved device within the operator's scope. */
 export async function deviceIcon(env: Env, user: Operator, id: string, digest: string) {
 	const bytes =
 		await env.DB.prepare(`SELECT CASE WHEN i.digest=?3 THEN i.png ELSE i.dark_png END AS png

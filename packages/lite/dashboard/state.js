@@ -2,6 +2,7 @@
 
 import { ipLiteral } from "../src/operator.ts";
 import { minute, onlineWindow, readyWindow, leaseHost, validPath } from "../src/constants.ts";
+import { isPending } from "./outcome.js";
 import { publicKey } from "../src/keys.ts";
 
 /** @import {Action, Device, Session, Snapshot} from "../src/operator.ts" */
@@ -77,7 +78,7 @@ const SECOND = 1000;
 
 /**
  * @param {string} id Device ID.
- * @return {string}
+ * @return {string} Shared lock for access changes.
  */
 export function accessLock(id) {
 	return "access:" + id;
@@ -85,7 +86,7 @@ export function accessLock(id) {
 
 /**
  * @param {string} id Device ID.
- * @return {string}
+ * @return {string} Shared lock for enrollment and naming changes.
  */
 export function adminLock(id) {
 	return "admin:" + id;
@@ -115,15 +116,8 @@ export function lockKey(id, action) {
  * @return {boolean} Whether a registered action can be requested.
  */
 export function canRun(d) {
-	return (
-		!!d.actions &&
-		d.online &&
-		!d.pending &&
-		!d.run?.busy &&
-		d.run?.state !== "running" &&
-		d.run?.state !== "queued" &&
-		d.run?.state !== "sent"
-	);
+	if (!usable(d) || !d.actions) return false;
+	return !d.run || (!d.run.busy && !isPending(d.run));
 }
 
 /**
@@ -157,7 +151,7 @@ export function age(timestamp, now) {
 
 /**
  * @param {Device} d Listed device.
- * @return {boolean}
+ * @return {boolean} Whether the device is approved and online.
  */
 export function usable(d) {
 	return d.online && !d.pending;
@@ -165,7 +159,7 @@ export function usable(d) {
 
 /**
  * @param {Device} d Listed device.
- * @return {boolean}
+ * @return {boolean} Whether a web reservation can start.
  */
 export function canOpen(d) {
 	return usable(d) && d.web && !d.session;
@@ -202,7 +196,7 @@ export function pressed(d, now) {
 
 /**
  * @param {Device} d Listed device.
- * @return {string}
+ * @return {string} Enrollment or connectivity label.
  */
 export function deviceStatus(d) {
 	if (d.pending) return "Pending";

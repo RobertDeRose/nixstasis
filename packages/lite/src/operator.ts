@@ -1,6 +1,6 @@
 /** @fileoverview Shared operator API contract. Keep this module free of runtime dependencies. */
 
-/** Canonicalize a single IP literal without accepting hostnames, ports or forwarded lists. */
+/** Canonicalizes a single IP literal without accepting hostnames, ports or forwarded lists. */
 export function ipLiteral(value: unknown): string | null {
 	if (typeof value !== "string" || !value || value.length > 45) return null;
 	if (value.includes(":") && /^[a-f\d:.]+$/i.test(value)) {
@@ -19,7 +19,7 @@ export function ipLiteral(value: unknown): string | null {
 /** Source address and optional interface of the device's outbound Lite connection. */
 export type Uplink = { ip: string; interface?: string };
 
-/** Accept a unicast IP and a bounded interface label. Discard any unrelated heartbeat fields. */
+/** Extracts a unicast IP and a bounded interface label from the heartbeat. */
 export function parseUplink(value: unknown): Uplink | null {
 	if (!value || typeof value !== "object" || !("ip" in value)) return null;
 	const ip = ipLiteral(value.ip);
@@ -216,8 +216,9 @@ export function validDisplayName(value: unknown): value is string {
 	return validLabel(value, 64);
 }
 
-/** A missing handler leaves the display name local to the dashboard. */
+/** Rename states for devices that advertise display-name support. */
 export const NAME_SYNC_STATES = ["ready", "pending", "applied", "failed"] as const;
+/** The device's rename state, or null for a dashboard-only name. */
 export type NameSync = (typeof NAME_SYNC_STATES)[number] | null;
 
 /** Dashboard device projection. Times are server epoch milliseconds. */

@@ -77,9 +77,11 @@ export async function queueAction(
 	return id;
 }
 
-/** @return A validated catalog, or null to withdraw all choices on a missing or malformed report. */
+/** Preserves choice order while making text comparisons independent of JSON member order. */
 export function catalogJSON(input: unknown): string | null {
-	return validCatalog(input) ? JSON.stringify(input) : null;
+	if (!validCatalog(input)) return null;
+	const items = input.items.map(({ id, label, type, timeout }) => ({ id, label, type, timeout }));
+	return JSON.stringify({ revision: input.revision, items });
 }
 
 /**
@@ -129,6 +131,8 @@ export async function actionGrant(
 		.first<{ id: string; email: string; access_group: string | null }>();
 	if (!job) return;
 	const allowed = roleFor(env, job.email, job.access_group)?.scope === scope;
+	// The dispatch trigger consumes the catalog only on a successful claim.
+	// Keep the audit next to the claim so changes() still detects a lost race.
 	const [claim] = await db.batch<{ id: string; action: string; revision: string }>([
 		db
 			.prepare(`UPDATE action_runs SET state=?1,
@@ -146,7 +150,7 @@ export async function actionGrant(
 }
 
 /**
- * Accept only a matching asynchronous delivery. Duplicate final reports are
+ * Accepts only a matching asynchronous delivery. Duplicate final reports are
  * harmless. Keep the original deadline even while the board is reporting.
  */
 async function recordProgress(
@@ -247,7 +251,7 @@ function runView(row: RunRow, now: number): ActionRun {
 	return run;
 }
 
-/** Return the public catalog and most recent outcome. */
+/** Returns the current catalog and latest reported outcome. */
 export function actionView(
 	row: ActionRow,
 	now: number,
@@ -259,7 +263,7 @@ export function actionView(
 }
 
 /**
- * Read both the live slot and retained history for approved devices in this scope.
+ * Reads both the live slot and retained history for approved devices in this scope.
  * @param device Restrict the feed to one device when opening its history panel.
  * @return Newest requests first, with a stable order for simultaneous submissions.
  */
@@ -271,7 +275,7 @@ export async function actionHistory(
 	const select = (
 		source: "action_runs" | "action_history",
 	) => `SELECT ${runColumns},${source === "action_runs" ? "r.percent" : "NULL"} AS run_percent,
- r.email,r.queued_at,r.started,d.id AS device_id,d.mac,
+ r.email,r.queued_at,d.id AS device_id,d.mac,
  ${deviceName} AS device_name
  FROM ${source} r
  JOIN devices d ON d.id=r.device_id AND d.status='approved' AND d.scope=r.scope
@@ -284,7 +288,6 @@ export async function actionHistory(
 				RunRow & {
 					email: string;
 					queued_at: number;
-					started: number | null;
 					device_id: string;
 					device_name: string;
 					mac: string;
@@ -300,7 +303,7 @@ export async function actionHistory(
 			mac: row.mac,
 			actor: row.email,
 			queued: row.queued_at,
-			started: row.started,
+			started: row.run_started,
 			finished: run.state === "failed" || run.state === "succeeded" ? row.run_reported : null,
 		};
 	});

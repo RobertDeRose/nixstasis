@@ -413,7 +413,7 @@ async function terminalSecret(env: Env, id: string) {
 }
 
 /**
- * Authorize a WebSocket handshake after the browser has signed into the tunnel.
+ * Authorizes a WebSocket handshake after the browser has signed into the tunnel.
  * The short-lived ticket is never in a URL, a log or the polling snapshot.
  * @param id Lease ID, not a device ID.
  * @throws Problem if the operator no longer owns this live terminal.

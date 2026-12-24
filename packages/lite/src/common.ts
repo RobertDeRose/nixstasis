@@ -61,7 +61,7 @@ export type Operator = {
 	ssh: boolean;
 };
 
-/** Bind writes to the verified operator while allowing routine token renewal. */
+/** Binds Review edits and action requests to the operator across token renewals. */
 export function operatorKey(user: Operator) {
 	return hash(JSON.stringify([user.subject, user.scope, user.email]));
 }

@@ -141,8 +141,9 @@ Production `DB` selects `nixstasis-lite` by name. Start with a fresh database.
    already in use, confirm that the database belongs to this installation before proceeding.
 
 Check the exact name and copy its database UUID into `D1_ID`. The migrations command takes that UUID.
-Apply pending migrations before publishing the Worker. `0012_review_devices.sql` creates
-private Review lists and removes obsolete selections when a device changes scope or is revoked.
+Apply pending migrations before publishing the Worker. The dispatch trigger in
+`0015_consume_action_catalog.sql` prevents a disconnected device from offering a second
+action after a timeout.
 Use a fresh database for a new deployment. Register LED controls through
 [local actions](#register-local-actions).
 
@@ -481,8 +482,10 @@ The poller watches for the matching result until the job deadline, even across r
 relaunches the service during recovery. Check the service journal and request ID before retrying
 an unknown result. Test both success and failure on a disposable job before enabling maintenance.
 
-Actions return after the Worker accepts the final report and the poller removes the matching
-`.request` file and syncs its directory. If the result appears but the controls stay hidden, check
+Dispatch hides action controls until the device advertises actions again. A timeout alone
+does not restore them, even while the device appears online. For tracked jobs the poller waits
+for the Worker to accept the final report, then removes the matching `.request` file and syncs
+its directory. If the result appears but the controls stay hidden, check
 the poller journal for `Cannot release action request`. Verify directory permissions and storage
 health. The poller retries automatically and accepts a file that is already gone. If the ID differs,
 identify the service that owns that request before intervening. Never delete another job's request.
@@ -494,7 +497,8 @@ refreshes while open and keeps earlier results visible after a reload or a later
 retains up to ten requests per device and displays the newest 250 across the group.
 
 Choose **Failed** and search for an action such as `APT upgrade` to isolate unsuccessful runs.
-You can also search by device name, MAC address, operator, message or exit code. Choose a device
+You can also search by device name, MAC address, operator, message or exit code. Search for
+`Exit 0` to find a reported zero. Use the reported outcome to judge success. Choose a device
 name to open its details when the device is on the current device page. Other names appear as
 plain text. Each entry shows the local request time and operator. Elapsed time
 runs from dispatch until the device reports a final result.

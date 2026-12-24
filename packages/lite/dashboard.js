@@ -2,10 +2,10 @@
 
 import { macAddress } from "./src/constants.ts";
 import { bindTheme } from "./dashboard/theme.js";
-import { fetchDevices, fetchProfile, postAction, postRun } from "./dashboard/api.js";
+import { fetchDevices, postAction, postRun } from "./dashboard/api.js";
 import { bindActions, updateActions } from "./dashboard/actions.js";
 import { dispatch } from "./dashboard/batch.js";
-import { loadPhoto } from "./dashboard/graph.js";
+import { updateProfile } from "./dashboard/profile.js";
 import { bindBulk, updateBulk, trackRun } from "./dashboard/bulk.js";
 import { bindControls } from "./dashboard/controls.js";
 import { bindDialog, closeDialog, revalidateDecision } from "./dashboard/dialog.js";
@@ -14,7 +14,7 @@ import { bindSsh, updateSsh } from "./dashboard/ssh.js";
 import { announce, el, message } from "./dashboard/dom.js";
 import { deviceHash, lockKey, name, nextExpiry } from "./dashboard/state.js";
 import { editVisit, loadVisit } from "./dashboard/visit.js";
-import { render, showOperator, unavailable, updateTimes } from "./dashboard/views.js";
+import { render, unavailable, updateTimes } from "./dashboard/views.js";
 
 /** @import {Action, Device, Snapshot} from "./src/operator.ts" */
 /** @typedef {typeof getView} GetView */
@@ -33,16 +33,6 @@ const pending = new Map();
 const completed = new Set();
 /** @type {Snapshot|null} */
 let model = null;
-/** @type {import("./src/operator.ts").Profile|null} */
-let profile = null;
-const connectPhoto = el("connect-photo", HTMLButtonElement);
-
-/** Detaches the old account's photo permission action before accepting new data. */
-function clearProfile() {
-	profile = null;
-	connectPhoto.hidden = true;
-	connectPhoto.onclick = null;
-}
 /** @type {Visit|undefined} */
 let visit;
 /** @type {number|undefined} */
@@ -209,40 +199,16 @@ async function refresh() {
 			closeDialog();
 			message("error");
 		}
-		if (!model || visit !== nextVisit || model.issuedAt !== data.issuedAt) {
-			clearProfile();
-			// Refresh once per Access session without delaying device polling.
-			void fetchProfile().then((result) => {
-				if (
-					visit !== nextVisit ||
-					!model ||
-					model.issuedAt !== data.issuedAt ||
-					result?.email !== model.email ||
-					result.scope !== model.scope
-				)
-					return;
-				profile = result;
-				showOperator(model, profile);
-				void loadPhoto(
-					result,
-					connectPhoto,
-					() => profile === result,
-					() => {
-						if (model) showOperator(model, result);
-					},
-				);
-			});
-		}
 		visit = nextVisit;
 		model = data;
 		fresh = !document.hidden;
 		sentAt = sent;
-		showOperator(data, profile);
+		updateProfile(data);
 		redraw();
 	} catch (error) {
 		if (controller.signal.aborted) return;
 		model = null;
-		clearProfile();
+		updateProfile(null);
 		fresh = false;
 		updateSsh(null);
 		updateRename(null);

@@ -163,8 +163,9 @@ the capability drops the pending edit and its revision. Restoring support never 
 
 With `actions-v1`, `actions` carries a `revision` (26 uppercase base32 characters) and `items`, each
 containing `id`, `label`, `type` (`quick` or `menu`) and, for background jobs, `timeout` in seconds.
-The revision changes on startup and after each script execution. A missing or malformed catalog
-withdraws the choices. The agent omits the catalog while a script runs or a tracked request
+The revision changes on startup and after each script execution. JSON object field order has
+no effect on catalog identity. Item order, labels, types, timeouts, IDs and revision all matter.
+A missing or malformed catalog withdraws the choices. The agent omits the catalog while a script runs or a tracked request
 awaits cleanup. With `actions-v1`, the Worker still accepts feedback without a catalog and
 returns no new action. Ordinary scripts return `action_result` with the request UUID in `id` and a
 boolean `success`. Background jobs return `action_progress` using the following local contract.
@@ -360,11 +361,15 @@ A successful `run` returns a UUID in `data.runId`. The dashboard requires it to 
 submission. The request waits up to 90 seconds for pickup. The Worker rechecks the operator's scope
 at delivery. The pickup deadline must still be in the future when D1 claims the request, even if
 the heartbeat arrived earlier.
-A changed catalog, device revocation or lost scope cancels pending work. The Worker marks a selection
-sent before returning it once, with a 30-second delivery deadline. After 90 seconds without a
+A changed catalog, device revocation or lost scope cancels queued work. The Worker marks a
+selection sent and clears the device's advertised catalog in one transaction. It returns the
+selection once with a 30-second delivery deadline. After 90 seconds without a
 report the outcome is unconfirmed. A tracked job retains the device slot until its final report
 or its advertised timeout plus 90 seconds from dispatch, whichever comes first. Even after that
-reservation ends, a new request requires the device to advertise its catalog again.
+reservation ends, a new request requires the device to advertise its catalog again. If the
+dispatch response was lost, the device can advertise the same revision on a later heartbeat.
+The Worker can still record a late tracked result while that request remains in the slot and
+the device has not reported a final outcome.
 See [Register local actions](../operations/lite.md#register-local-actions) for a working example.
 
 ### Native SSH

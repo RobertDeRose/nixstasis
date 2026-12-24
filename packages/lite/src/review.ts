@@ -4,7 +4,7 @@ import { deviceListLimit, uuid } from "./constants.ts";
 import type { Review } from "./operator.ts";
 
 /**
- * Read the operator's own selections, including rows beyond the device list cutoff.
+ * Reads the operator's own selections, including rows beyond the device list cutoff.
  * @return An opaque identity guard and the currently accessible device IDs.
  */
 export async function readReview(db: D1Database, user: Operator): Promise<Review> {
@@ -18,7 +18,7 @@ export async function readReview(db: D1Database, user: Operator): Promise<Review
 }
 
 /**
- * Reconcile visibility and apply the edit atomically. Clear and Undo only touch the IDs in the
+ * Reconciles visibility and applies the edit atomically. Clear and Undo only touch the IDs in the
  * original selection, so a concurrent addition on another device survives.
  * @param input An identity guard, direction and distinct device IDs.
  * @throws Problem for a stale identity, malformed selection, changed visibility or full list.

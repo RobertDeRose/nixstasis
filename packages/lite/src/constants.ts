@@ -25,7 +25,7 @@ export const emailPattern = /^[^@\s*,]+@[^@\s*,]+$/;
 /** Lowercase DNS name with at least two nonempty labels. */
 export const fqdn = /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63}$/;
 
-/** Check a browser destination against its reservation when the deployment zone is unknown. */
+/** Checks a browser destination against its reservation when the deployment zone is unknown. */
 export function leaseHost(hostname: string, route: "web" | "ssh" | "term", id: string) {
 	const prefix = route + "-" + id + ".";
 	return (

@@ -26,7 +26,8 @@ The original plan is in the [design record](design.md).
   **Request accepted** confirms script submission and **Completed** confirms a tracked job succeeded.
 - [Background jobs](../../operations/lite.md#report-a-background-job) can report progress and final
   results. Devices shows a progress bar below each hostname while a request is pending. Tracked
-  jobs can supply a percentage. The device offers actions again after final delivery and cleanup.
+  jobs can supply a percentage. Dispatch consumes the device's advertised choices. The device
+  offers them again after final delivery and cleanup. A timeout alone leaves them unavailable.
   The device view shows recent requests, operators and elapsed time.
 - [Activity](../../operations/lite.md#review-activity) shows current and past requests across
   approved devices. Operators can filter failures and find earlier results after another action.

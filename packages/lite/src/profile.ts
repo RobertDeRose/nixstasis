@@ -2,20 +2,20 @@ import { uuid } from "./constants.ts";
 import type { Operator } from "./common.ts";
 import { type Profile, validAvatar, validLabel } from "./operator.ts";
 
-/** Keep identity text on one line, including in narrow account menus. */
+/** Keeps identity text on one line, including in narrow account menus. */
 function label(value: unknown) {
 	if (typeof value !== "string") return null;
 	const text = value.trim();
 	return validLabel(text, 128) ? text : null;
 }
 
-/** Ignore addresses returned in place of display names. */
+/** Ignores addresses returned in place of display names. */
 function displayName(value: unknown) {
 	const text = label(value);
 	return text && !text.includes("@") ? text : null;
 }
 
-/** Read only display labels from a verified Access JWT. */
+/** Reads only display labels from a verified Access JWT. */
 export function assertionName(payload: Record<string, unknown>) {
 	const custom = payload.custom as { name?: unknown; oidc_fields?: { name?: unknown } } | undefined;
 	return (
@@ -24,7 +24,7 @@ export function assertionName(payload: Record<string, unknown>) {
 }
 
 /**
- * Use only directory entries matching the current scope, never an arbitrary
+ * Uses only directory entries matching the current scope, never an arbitrary
  * membership. A Lite scope need not correspond to a directory group.
  */
 function groupName(groups: unknown, scope: string) {
@@ -44,8 +44,8 @@ function groupName(groups: unknown, scope: string) {
 }
 
 /**
- * Look up presentation fields only after operator() verified the Access assertion
- * and resolved permissions. The team URL is pinned by the verified issuer.
+ * Looks up display fields after operator() verifies the assertion and resolves permissions.
+ * The verified issuer pins the team URL.
  * @return Just the current operator's labels, even if Access is unavailable.
  */
 export async function operatorProfile(req: Request, env: Env, user: Operator): Promise<Profile> {

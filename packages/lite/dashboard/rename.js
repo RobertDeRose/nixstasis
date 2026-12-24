@@ -62,7 +62,7 @@ export function updateRename(view) {
 
 /**
  * @param {GetView} getView Current device and operator session.
- * @param {Change} change Submit a scoped rename and refresh the list.
+ * @param {Change} change Submits a rename and refreshes the list.
  */
 export function bindRename(getView, change) {
 	edit.onclick = () => {

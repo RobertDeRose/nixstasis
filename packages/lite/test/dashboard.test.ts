@@ -33,6 +33,7 @@ import {
 	quickAction,
 	visitAction,
 	connectionLine,
+	deviceHash,
 	deviceHint,
 	deviceStatus,
 	emptyMessage,
@@ -638,6 +639,8 @@ describe("bulk actions", () => {
 	});
 });
 
+vi.mock("../dashboard/views.js", () => ({ showOperator: vi.fn() }));
+
 describe("device panel handlers", () => {
 	class Control {
 		open = false;
@@ -650,8 +653,23 @@ describe("device panel handlers", () => {
 		dataset: Record<string, string> = {};
 		disabled = false;
 		add = vi.fn();
-		replaceChildren() {
+		rows: Control[] = [];
+		replaceChildren(...rows: Control[]) {
+			this.rows = rows;
 			this.value = "";
+		}
+		reset = vi.fn();
+		get content() {
+			return this;
+		}
+		cloneNode() {
+			return new Control();
+		}
+		href?: string;
+		nodes = new Map<string, Control>();
+		querySelector(selector: string) {
+			if (!this.nodes.has(selector)) this.nodes.set(selector, new Control());
+			return this.nodes.get(selector)!;
 		}
 		declare onchange: () => void;
 		hidden = false;
@@ -686,6 +704,9 @@ describe("device panel handlers", () => {
 			"HTMLAnchorElement",
 			"HTMLButtonElement",
 			"HTMLFormElement",
+			"HTMLInputElement",
+			"HTMLTemplateElement",
+			"HTMLTimeElement",
 			"HTMLSelectElement",
 			"HTMLDialogElement",
 			"HTMLDetailsElement",
@@ -716,6 +737,99 @@ describe("device panel handlers", () => {
 		panel.updateSsh(view);
 		return { view, change };
 	}
+	it("keeps profile callbacks within the Access session that started them", async () => {
+		const { updateProfile } = await import("../dashboard/profile.js");
+		const { showOperator } = await import("../dashboard/views.js");
+		const first = Promise.withResolvers<Response>();
+		const reply = (fullName: string) =>
+			Response.json({
+				data: { email: operator.email, scope: operator.scope, fullName, scopeName: null },
+			});
+		const requests = vi
+			.spyOn(globalThis, "fetch")
+			.mockReturnValueOnce(first.promise)
+			.mockResolvedValueOnce(reply("Current"));
+		try {
+			updateProfile(operator);
+			updateProfile({ ...operator, limited: true });
+			expect(requests).toHaveBeenCalledTimes(1);
+			const renewed = { ...operator, issuedAt: 200 };
+			updateProfile(renewed);
+			const latest = { ...renewed, limited: true };
+			updateProfile(latest);
+			await vi.waitFor(() =>
+				expect(showOperator).toHaveBeenLastCalledWith(
+					latest,
+					expect.objectContaining({ fullName: "Current" }),
+				),
+			);
+			first.resolve(reply("Previous"));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(showOperator).toHaveBeenLastCalledWith(
+				latest,
+				expect.objectContaining({ fullName: "Current" }),
+			);
+			expect(requests).toHaveBeenCalledTimes(2);
+		} finally {
+			updateProfile(null);
+			requests.mockRestore();
+		}
+	});
+	it("coalesces slow Activity reads and drops stale links when the page changes", async () => {
+		const { updateActivity } = await import("../dashboard/activity.js");
+		const unit = { ...device, id: crypto.randomUUID() };
+		const { view } = setup(unit);
+		const row = {
+			deviceId: unit.id,
+			deviceName: unit.name,
+			mac: unit.mac,
+			actor: operator.email,
+			id: crypto.randomUUID(),
+			label: "Service",
+			state: "succeeded",
+			type: "menu",
+			queued: 1000,
+			started: 2000,
+			finished: 3000,
+		};
+		const reply = () =>
+			Response.json({ data: { email: operator.email, scope: operator.scope, entries: [row] } });
+		const refresh = (devices: Device[]) =>
+			updateActivity({ ...view, model: { ...operator, devices } });
+		const first = Promise.withResolvers<Response>();
+		const next = Promise.withResolvers<Response>();
+		const last = Promise.withResolvers<Response>();
+		const requests = vi
+			.spyOn(globalThis, "fetch")
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(next.promise)
+			.mockReturnValueOnce(last.promise);
+		const list = control("#activity-list");
+		try {
+			refresh([unit]);
+			refresh([unit]);
+			expect(requests).toHaveBeenCalledTimes(1);
+			first.resolve(reply());
+			await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
+			expect(list.rows[0].querySelector("a").href).toBe(deviceHash(unit));
+			refresh([]);
+			refresh([]);
+			expect(list.rows).toHaveLength(0);
+			expect(requests).toHaveBeenCalledTimes(2);
+			next.resolve(reply());
+			await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(3));
+			expect(list.rows).toHaveLength(0);
+			last.resolve(reply());
+			await vi.waitFor(() => expect(list.rows).toHaveLength(1));
+			const name = list.rows[0].querySelector("a");
+			expect(name.textContent).toBe(unit.name);
+			expect(name.href).toBeUndefined();
+			expect(requests).toHaveBeenCalledTimes(3);
+		} finally {
+			updateActivity(null);
+			requests.mockRestore();
+		}
+	});
 	it("protects visit membership and requires new review when a checked catalog changes", async () => {
 		const { bindBulk, pickTarget, updateBulk } = await import("../dashboard/bulk.js");
 		const a = board("a"),
@@ -1371,7 +1485,7 @@ describe("device list launches", () => {
 
 it("validates activity and filters feedback independently of the latest device action", async () => {
 	const { validActivity } = await import("../dashboard/api.js");
-	const { duration, matchesActivity } = await import("../dashboard/outcome.js");
+	const { duration, feedback, matchesActivity } = await import("../dashboard/outcome.js");
 	const run = {
 		deviceId: crypto.randomUUID(),
 		id: crypto.randomUUID(),
@@ -1400,6 +1514,11 @@ it("validates activity and filters feedback independently of the latest device a
 	for (const q of ["apt", "WAREHOUSE", "00:11", "team@", "exit 100"])
 		expect(matchesActivity(run, q, "failed")).toBe(true);
 	expect(duration(run)).toBe("5 sec");
+	expect(feedback({ ...run, exitCode: undefined })).toBe("");
+	expect(feedback(run)).toBe("Exit 100");
+	const zero = { ...run, exitCode: 0 };
+	expect(feedback(zero)).toBe("Exit 0");
+	expect(matchesActivity(zero, "exit 0", "failed")).toBe(true);
 	expect(matchesActivity(run, "", "succeeded")).toBe(false);
 	expect(matchesActivity({ ...run, state: "running" }, "", "pending")).toBe(true);
 	expect(matchesActivity({ ...run, state: "unconfirmed", busy: true }, "", "pending")).toBe(false);

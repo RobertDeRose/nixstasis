@@ -158,7 +158,7 @@ export function pickTarget(device, include) {
 
 /**
  * @param {() => void} redraw Revalidate rows against the current snapshot.
- * @param {RunBatch} run Submit a confirmed set and reconciles it once.
+ * @param {RunBatch} run Submits the confirmed group and reconciles it once.
  */
 export function bindBulk(redraw, run) {
 	menu.onchange = () => {

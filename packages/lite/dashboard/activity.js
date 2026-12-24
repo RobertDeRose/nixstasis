@@ -26,6 +26,8 @@ let entries;
 /** @type {AbortController|undefined} */
 let pending;
 let owner = "";
+/** @type {Map<string,import("../src/operator.ts").Device>} */
+let destinations = new Map();
 
 /**
  * @param {ActivityEntry} run Retained request.
@@ -38,7 +40,7 @@ function row(run, devices) {
 	);
 	const link = child(item, "a", HTMLAnchorElement);
 	const device = devices.get(run.deviceId);
-	if (device && !device.pending) link.href = deviceHash(device);
+	if (device) link.href = deviceHash(device);
 	text(link, run.deviceName);
 	text(child(item, ".activity-action"), run.label);
 	const status = child(item, ".activity-state");
@@ -59,7 +61,6 @@ function display() {
 	el("activity-clear").hidden = !query.value && !filter.value;
 	if (!entries || !snapshot) return;
 	const visible = entries.filter((run) => matchesActivity(run, query.value, filter.value));
-	const devices = new Map(snapshot.devices.map((d) => [d.id, d]));
 	const failed = visible.filter((run) => run.state === "failed").length;
 	text(el("activity-total"), visible.length + (visible.length === 1 ? " request" : " requests"));
 	message("activity-failed", failed ? failed + " failed" : "");
@@ -77,7 +78,7 @@ function display() {
 			? focus.closest("li")?.dataset.run
 			: undefined;
 	const rows = visible.map((run) => {
-		const item = row(run, devices);
+		const item = row(run, destinations);
 		item.dataset.run = run.id;
 		return item;
 	});
@@ -107,7 +108,7 @@ filters.oninput = display;
 filters.onreset = () => requestAnimationFrame(display);
 
 /**
- * Fetches only on Activity, once per successful device refresh.
+ * Keeps device links current while coalescing polls that arrive during a feed read.
  * @param {View|null} view Active authenticated view, or null when leaving.
  */
 export function updateActivity(view) {
@@ -116,39 +117,52 @@ export function updateActivity(view) {
 		pending?.abort();
 		pending = undefined;
 		snapshot = undefined;
+		destinations = new Map();
 		owner = key;
 		filters.reset();
 		clearResults("Loading activity…");
 	}
-	if (!key || !view || snapshot === view.model || pending) return;
-	const model = view.model;
-	const changed =
-		snapshot?.devices.length !== model.devices.length ||
-		model.devices.some(
-			(d, i) => snapshot?.devices[i]?.id !== d.id || snapshot?.devices[i]?.pending !== d.pending,
-		);
-	snapshot = model;
+	if (!key || !view || snapshot === view.model) return;
+	snapshot = view.model;
+	const approved = snapshot.devices.filter((d) => !d.pending);
+	if (approved.length !== destinations.size || approved.some((d) => !destinations.has(d.id))) {
+		// Reordering the same page leaves links valid. A membership change
+		// invalidates both the visible rows and any response still in flight.
+		destinations = new Map(approved.map((d) => [d.id, d]));
+		clearResults("Loading activity…");
+	}
+	if (!pending) void refresh(snapshot);
+}
+
+/**
+ * @param {Snapshot} model Device snapshot at the start of this read.
+ * @return {Promise<void>} Resolves after processing or discarding the response.
+ */
+async function refresh(model) {
+	const page = destinations;
 	pending = new AbortController();
 	const { signal } = pending;
-	void fetchActivity(signal)
-		.then((data) => {
-			if (signal.aborted) return;
-			if (data.email !== model.email || data.scope !== model.scope)
-				throw new Error("Operator changed");
-			if (!changed && JSON.stringify(entries) === JSON.stringify(data.entries)) return;
-			entries = data.entries;
-			text(
-				el("activity-description"),
-				entries.length === activityLimit
-					? `Latest ${activityLimit} requests across your devices. Up to ${historyLimit} per device.`
-					: `Up to ${historyLimit} recent actions per device.`,
-			);
-			display();
-		})
-		.catch(() => {
-			if (!signal.aborted) clearResults("Activity unavailable. Refresh to try again.");
-		})
-		.finally(() => {
-			if (!signal.aborted) pending = undefined;
-		});
+	try {
+		const data = await fetchActivity(signal);
+		if (signal.aborted || page !== destinations) return;
+		if (data.email !== model.email || data.scope !== model.scope)
+			throw new Error("Operator changed");
+		if (JSON.stringify(entries) === JSON.stringify(data.entries)) return;
+		entries = data.entries;
+		text(
+			el("activity-description"),
+			entries.length === activityLimit
+				? `Latest ${activityLimit} requests across your devices. Up to ${historyLimit} per device.`
+				: `Up to ${historyLimit} recent actions per device.`,
+		);
+		display();
+	} catch {
+		if (!signal.aborted && page === destinations)
+			clearResults("Activity unavailable. Refresh to try again.");
+	} finally {
+		if (!signal.aborted) {
+			pending = undefined;
+			if (snapshot && snapshot !== model) void refresh(snapshot);
+		}
+	}
 }

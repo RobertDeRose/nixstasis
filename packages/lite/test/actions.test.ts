@@ -12,6 +12,8 @@ import {
 	runtime,
 	present,
 } from "./fixtures.ts";
+import { sameTarget } from "../dashboard/batch.js";
+import { canRun } from "../dashboard/state.js";
 import { historyLimit, validCatalog } from "../src/operator.ts";
 
 const revision = "A".repeat(26);
@@ -191,12 +193,89 @@ it("refuses pickup when the heartbeat starts before expiry but D1 claims too lat
 	).toBeNull();
 });
 
+it("keeps the dispatched job available for late feedback until the device offers actions again", async () => {
+	const { run, beat, selection } = await setup();
+	const timed = { ...report, actions: { revision, items: [{ ...items[0], timeout: 90 }] } };
+	await call(beat, timed, runtime);
+	const {
+		data: { runId },
+	} = await (await call(run, selection, support)).json<{ data: { runId: string } }>();
+	expect(await (await call(beat, timed, runtime)).json()).toMatchObject({
+		data: { action: { id: runId } },
+	});
+	// The 90-second job and reporting grace have elapsed, but the device still appears online.
+	await config.DB.batch([
+		config.DB.prepare("UPDATE devices SET last_seen=last_seen-181000"),
+		config.DB.prepare(
+			"UPDATE action_runs SET started=started-181000,queued_at=queued_at-181000,expires=expires-181000",
+		),
+	]);
+	const [device] = await devices(support);
+	expect(device).toMatchObject({
+		online: true,
+		actions: null,
+		run: { id: runId, state: "unconfirmed" },
+	});
+	expect(canRun(device)).toBe(false);
+	expect((await call(run, selection, support)).status).toBe(409);
+	await call(
+		beat,
+		{
+			...timed,
+			actions: undefined,
+			action_progress: { id: runId, state: "succeeded", exit_code: 0 },
+		},
+		runtime,
+	);
+	expect((await devices(support))[0]).toMatchObject({
+		actions: null,
+		run: { id: runId, state: "succeeded", exitCode: 0 },
+	});
+	expect((await call(run, selection, support)).status).toBe(409);
+	const next = { ...timed.actions, revision: "B".repeat(26) };
+	await call(beat, { ...timed, actions: next }, runtime);
+	expect((await call(run, { ...selection, revision: next.revision }, support)).status).toBe(200);
+});
+
+it("preserves equivalent catalogs across list refresh, confirmation and pickup", async () => {
+	const { run, beat, selection } = await setup();
+	const item = { ...items[0], timeout: 90 };
+	const timed = { ...report, actions: { revision, items: [item] } };
+	const reordered = {
+		...report,
+		actions: {
+			items: [{ timeout: 90, type: item.type, label: item.label, id: item.id }],
+			revision,
+		},
+	};
+	await call(beat, timed, runtime);
+	const [before] = await devices(support);
+	await call(beat, reordered, runtime);
+	expect(sameTarget(before, (await devices(support))[0])).toBe(true);
+	expect((await call(run, selection, support)).status).toBe(200);
+	expect(await (await call(beat, timed, runtime)).json()).toHaveProperty("data.action");
+});
+
+it.each([
+	{ revision: "B".repeat(26), items },
+	{ revision, items: [{ ...items[0], label: "Other label" }] },
+	{ revision, items: [{ ...items[0], timeout: 90 }] },
+])("cancels a queued choice when the catalog changes (%j)", async (changed) => {
+	const { run, beat, selection } = await setup();
+	expect((await call(run, selection, support)).status).toBe(200);
+	expect(
+		await (await call(beat, { ...report, actions: changed }, runtime)).json(),
+	).not.toHaveProperty("data.action");
+	expect((await devices(support))[0].run?.state).toBe("cancelled");
+});
+
 it("never silently retries a dropped response", async () => {
 	const { run, beat, selection } = await setup();
 	await call(run, selection, support);
 	await call(beat, report, runtime);
 	await config.DB.prepare("UPDATE action_runs SET expires=0").run();
 	expect((await devices(support))[0].run?.state).toBe("unconfirmed");
+	expect((await call(run, selection, support)).status).toBe(409);
 	expect(
 		(await (await call(beat, report, runtime)).json<{ data: object }>()).data,
 	).not.toHaveProperty("action");

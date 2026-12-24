@@ -3,7 +3,7 @@ import { encode, hmacSha256, type Device } from "./common.ts";
 import { day, onlineWindow } from "./constants.ts";
 import { ipLiteral, parseUplink } from "./operator.ts";
 
-/** Compare public addresses by a daily digest without returning them to operators. */
+/** Compares public addresses by a daily digest without returning them to operators. */
 export async function networkHint(req: Request, env: Env) {
 	const ip = ipLiteral(req.headers.get("CF-Connecting-IP"));
 	if (!ip || !env.TUNNEL_SEED) return null;
@@ -12,14 +12,14 @@ export async function networkHint(req: Request, env: Env) {
 	).toHex();
 }
 
-/** Derive a separate encryption key once per heartbeat or list request. */
+/** Derives a separate encryption key once per heartbeat or list request. */
 export async function networkKey(env: Env) {
 	if (!env.TUNNEL_SEED) return null;
 	const bytes = await hmacSha256(env.TUNNEL_SEED, "lite:uplink:v1");
 	return crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
-/** Store only the digest for clients without an uplink. Bind encrypted details to this heartbeat. */
+/** Binds encrypted details to this heartbeat. Stores only the digest without an uplink. */
 export async function sealNetwork(
 	req: Request,
 	env: Env,
@@ -41,7 +41,7 @@ export async function sealNetwork(
 	return (hint ?? "") + "." + iv.toBase64() + "." + new Uint8Array(data).toBase64();
 }
 
-/** Read only fresh approved devices after the list query enforces scope. Hints never grant access. */
+/** Reads only fresh approved devices after the list query enforces scope. Hints never grant access. */
 export async function networkView(
 	d: Pick<Device, "network" | "status" | "last_seen" | "id">,
 	key: CryptoKey | null,

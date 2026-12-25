@@ -89,13 +89,18 @@ func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client 
 		} else {
 			// The term- prefix takes one more byte than web- or ssh-.
 			if len(cfg.Zone) <= 211 {
-				s.browser.origin = cmp.Or(cfg.DashboardOrigin, client.DashboardOrigin())
+				s.browser.origin = dashboardOrigin(cfg, client)
 			}
 			s.access = sshAccess{store: store, loadHostKey: daemonHostKey, checkAuthority: authorityReady}
 		}
 	}
 	s.poll(ctx, idle, client, id)
 	return nil
+}
+
+// dashboardOrigin prefers the configured dashboard over the API origin for browser SSH.
+func dashboardOrigin(cfg config.LiteConfig, client *transport.Client) string {
+	return cmp.Or(cfg.DashboardOrigin, client.DashboardOrigin())
 }
 
 func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeatClient, id string) {

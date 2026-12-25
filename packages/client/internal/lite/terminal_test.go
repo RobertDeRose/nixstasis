@@ -48,6 +48,37 @@ func TestTerminalDashboardOrigin(t *testing.T) {
 	}
 }
 
+func TestTerminalSeparateDashboard(t *testing.T) {
+	const api, dashboard = "https://api.example.com", "https://console.example.com"
+	c, err := transport.NewClient(config.APIConfig{URL: api})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ override, want, other string }{
+		{"", api, dashboard},
+		{dashboard, dashboard, api},
+	} {
+		b := terminalBridge{ctx: t.Context(), host: "term.example.com", lease: otherLease, origin: dashboardOrigin(config.LiteConfig{DashboardOrigin: tt.override}, c)}
+		get := func(path, origin string) *httptest.ResponseRecorder {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://term.example.com"+path, nil)
+			req.Header.Set("Origin", origin)
+			rec := httptest.NewRecorder()
+			b.ServeHTTP(rec, req)
+			return rec
+		}
+		if got := get("/", "").Header().Get("Location"); got != tt.want+"/terminal/#"+otherLease {
+			t.Errorf("override %q: redirected to %q", tt.override, got)
+		}
+		// A matching origin reaches the upgrader without a WebSocket handshake.
+		if got := get("/socket", tt.want).Code; got != http.StatusBadRequest {
+			t.Errorf("override %q: rejected %s with %d", tt.override, tt.want, got)
+		}
+		if got := get("/socket", tt.other).Code; got != http.StatusNotFound {
+			t.Errorf("override %q: accepted %s with %d", tt.override, tt.other, got)
+		}
+	}
+}
+
 func TestTerminalOnlyOnLiveMatchingGrant(t *testing.T) {
 	s := sshSession()
 	defer s.stop()

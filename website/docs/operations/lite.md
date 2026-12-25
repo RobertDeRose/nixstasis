@@ -14,6 +14,7 @@ to the administrator's scope. Use separate installations if pending devices must
 3. Create a more specific application on the same host for `/api/v1/devices/*` with a
    [Bypass policy](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/) for machine requests.
    Keep that exception confined to this path. The Worker checks device credentials.
+   Skip this step if you [use a separate device API host](#use-a-separate-device-api-host).
 4. Create a dedicated Worker API token with permission to manage tunnels, Access applications and policies
    in the selected account and DNS records in the selected zone. Keep it off devices and out of the browser.
 
@@ -21,6 +22,22 @@ For full names with [generic OIDC](https://developers.cloudflare.com/cloudflare-
 request the `profile` scope and add `name` to the provider's OIDC claims in Access. Sign in again
 to refresh the profile. Until the full name is available, the dashboard shows the part of the
 verified email before `@`.
+
+### Use a separate device API host
+
+By default the dashboard and device API share a host. A separate host such as `api.example.com` removes the
+need for a Bypass policy on the dashboard. Both hosts reach the same Worker and database.
+
+1. Choose an API hostname under an active zone in the same Cloudflare account. Keep it outside every Access
+   application, including wildcards, because devices cannot follow a sign-in redirect.
+2. When you [deploy the Worker](#deploy-the-worker), list both hosts:
+   `domains: ["console.example.com", "api.example.com"],`.
+3. On each device, set `api.url` to the API host and
+   [`lite.dashboard_origin`](#open-a-browser-terminal) to the dashboard before enrollment.
+
+The API host is public. The Worker still requires device credentials for heartbeats and button events, and
+rate limits registration. The host also serves the dashboard's static files, which contain no device data.
+Operator requests without an Access assertion return HTTP 401.
 
 ### Grant a group standard access
 
@@ -208,8 +225,8 @@ lite:
   host: apollo-4821.local
 ```
 
-This example uses one host for the dashboard and device API. If yours differ, point `api.url` at the
-device API and [set the dashboard origin](#open-a-browser-terminal) before using browser SSH.
+This example uses one host for the dashboard and device API. If yours differ, see
+[Use a separate device API host](#use-a-separate-device-api-host).
 
 Set `lite.team_name` exactly to `ACCESS_TEAM` and `lite.zone` exactly to `TUNNEL_ZONE`. Keep the bare zone
 within 211 characters for browser SSH or 212 for native SSH and web access. A mismatch causes the

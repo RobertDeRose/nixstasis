@@ -87,8 +87,8 @@ func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client 
 		if err := sshauth.NewServer(liteSocket, store).Start(ipcCtx); err != nil {
 			slog.Warn("Lite SSH unavailable", "error", err)
 		} else {
-			// The term- prefix takes one more byte than web- or ssh-.
-			if len(cfg.Zone) <= 211 {
+			// Without an origin the client never offers browser SSH.
+			if len(cfg.Zone) <= maxTerminalZone {
 				s.browser.origin = dashboardOrigin(cfg, client)
 			}
 			s.access = sshAccess{store: store, loadHostKey: daemonHostKey, checkAuthority: authorityReady}

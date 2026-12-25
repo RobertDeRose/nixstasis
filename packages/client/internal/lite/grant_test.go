@@ -24,6 +24,9 @@ func TestLocalPolicy(t *testing.T) {
 		t.Error("IPv6 loopback rejected")
 	}
 	longZone := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("b", 20)
+	if maxZone != len(longZone) || maxTerminalZone != len(longZone)-1 {
+		t.Errorf("zone limits = %d and %d", maxZone, maxTerminalZone)
+	}
 	cfg.Zone = longZone
 	if err := validateLocal(cfg); err != nil {
 		t.Fatal(err)

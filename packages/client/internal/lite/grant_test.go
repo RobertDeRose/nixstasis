@@ -85,7 +85,7 @@ func TestDefaultWebServerName(t *testing.T) {
 	}
 }
 
-func TestDashboardOrigin(t *testing.T) {
+func TestDashboardOriginValidation(t *testing.T) {
 	cfg := localConfig()
 	for _, origin := range []string{"", "https://find.example.test"} {
 		cfg.DashboardOrigin = origin

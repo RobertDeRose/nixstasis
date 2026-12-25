@@ -98,9 +98,10 @@ func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client 
 	return nil
 }
 
-// dashboardOrigin prefers the configured dashboard over the API origin for browser SSH.
+// dashboardOrigin returns the origin that serves the browser SSH page. It uses
+// the API origin unless a separate dashboard is configured.
 func dashboardOrigin(cfg config.LiteConfig, client *transport.Client) string {
-	return cmp.Or(cfg.DashboardOrigin, client.DashboardOrigin())
+	return cmp.Or(cfg.DashboardOrigin, client.APIOrigin())
 }
 
 func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeatClient, id string) {

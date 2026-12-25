@@ -23,8 +23,9 @@ import (
 // ErrLiteUnavailable indicates a network failure without a new authorization decision.
 var ErrLiteUnavailable = errors.New("no response to Lite heartbeat")
 
-// DashboardOrigin returns the authenticated API origin for browser callbacks.
-func (c *Client) DashboardOrigin() string {
+// APIOrigin returns the API's HTTPS origin as browsers serialize it, with a
+// lowercase host and no default port. It returns "" for any other scheme.
+func (c *Client) APIOrigin() string {
 	u, err := url.Parse(c.baseURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return ""

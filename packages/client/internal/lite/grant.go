@@ -87,6 +87,8 @@ func validateWebRoutes(routes []config.LiteWebRoute) error {
 	return nil
 }
 
+// validDNSName reports whether name is a lowercase DNS name of at least two
+// labels and not a literal IP address.
 func validDNSName(name string) bool {
 	if len(name) > 253 || !strings.Contains(name, ".") {
 		return false

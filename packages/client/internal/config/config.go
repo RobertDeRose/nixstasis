@@ -87,6 +87,8 @@ type LiteConfig struct {
 	Enabled bool `mapstructure:"enabled"`
 	// SSHEnabled opts into the dedicated loopback SSH service.
 	SSHEnabled bool `mapstructure:"ssh_enabled"`
+	// DashboardOrigin pins the browser SSH callback and WebSocket origin when the API is separate.
+	DashboardOrigin string `mapstructure:"dashboard_origin"`
 	// TeamName is the Cloudflare Access team slug, a single lowercase DNS label.
 	TeamName string `mapstructure:"team_name"`
 	// Zone is a lowercase DNS suffix of at least two labels without a trailing dot.
@@ -160,6 +162,7 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("poll.interval", 10*time.Second)
 	v.SetDefault("lite.enabled", false)
 	v.SetDefault("lite.ssh_enabled", false)
+	v.SetDefault("lite.dashboard_origin", "")
 	v.SetDefault("lite.name_handler", "")
 	v.SetDefault("lite.label", "")
 	v.SetDefault("lite.host", "")

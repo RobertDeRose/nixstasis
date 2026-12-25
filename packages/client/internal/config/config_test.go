@@ -211,6 +211,7 @@ func TestLiteOptIn(t *testing.T) {
 lite:
   enabled: true
   ssh_enabled: true
+  dashboard_origin: https://console.example.test
   actions:
     - {id: test, label: Run test, script: /opt/test.stary, async: {status: /var/lib/nixstasis/test.json, timeout: 1h}}
     - {id: flash-leds, label: Flash LEDs, type: quick, script: /opt/flash.stary}
@@ -240,9 +241,10 @@ lite:
 		t.Errorf("identity.dark_icon_path = %q", cfg.Identity.DarkIconPath)
 	}
 	want := LiteConfig{
-		NameHandler: "/opt/name",
-		Actions:     []LiteAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary", Async: &actionjob.Config{Status: "/var/lib/nixstasis/test.json", Timeout: time.Hour}}, {ID: "flash-leds", Label: "Flash LEDs", Type: "quick", Script: "/opt/flash.stary"}},
-		Enabled:     true, SSHEnabled: true, TeamName: "example", Zone: "example.test",
+		DashboardOrigin: "https://console.example.test",
+		NameHandler:     "/opt/name",
+		Actions:         []LiteAction{{ID: "test", Label: "Run test", Script: "/opt/test.stary", Async: &actionjob.Config{Status: "/var/lib/nixstasis/test.json", Timeout: time.Hour}}, {ID: "flash-leds", Label: "Flash LEDs", Type: "quick", Script: "/opt/flash.stary"}},
+		Enabled:         true, SSHEnabled: true, TeamName: "example", Zone: "example.test",
 		Origin: "https://127.0.0.1:8443", ServerName: "proxy.example.test",
 		WebRoutes:       []LiteWebRoute{{Path: "/events", Origin: "https://127.0.0.1:443", ServerName: "unit.example.test"}},
 		CloudflaredPath: "/opt/cloudflared", Label: "Front panel", Host: "box.local",

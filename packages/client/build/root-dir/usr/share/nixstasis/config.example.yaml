@@ -14,6 +14,7 @@ poll:
 # lite:
 #   enabled: true
 #   ssh_enabled: false
+#   dashboard_origin: "https://find.example.com"  # For a separate browser SSH dashboard.
 #   team_name: "example"
 #   zone: "example.com"
 #   origin: "https://127.0.0.1:443"

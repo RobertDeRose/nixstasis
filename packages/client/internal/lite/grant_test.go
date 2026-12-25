@@ -85,6 +85,25 @@ func TestDefaultWebServerName(t *testing.T) {
 	}
 }
 
+func TestDashboardOrigin(t *testing.T) {
+	cfg := localConfig()
+	for _, origin := range []string{"", "https://find.example.test"} {
+		cfg.DashboardOrigin = origin
+		if err := validateLocal(cfg); err != nil {
+			t.Errorf("%q: %v", origin, err)
+		}
+	}
+	for _, origin := range []string{
+		"http://find.example.test", "https://*.example.test", "https://user@find.example.test",
+		"https://find.example.test/", "https://find.example.test:443", "https://find.example.test?next", "https://find.example.test#x", "https://127.0.0.1",
+	} {
+		cfg.DashboardOrigin = origin
+		if validateLocal(cfg) == nil {
+			t.Errorf("accepted %q", origin)
+		}
+	}
+}
+
 func TestWebRouteValidation(t *testing.T) {
 	cfg := localConfig()
 	r := config.LiteWebRoute{Path: "/events", Origin: "https://127.0.0.1:443", ServerName: "board.example.test"}

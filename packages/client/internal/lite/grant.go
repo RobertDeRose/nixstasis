@@ -44,6 +44,12 @@ func validateLocal(cfg config.LiteConfig) error {
 	if !filepath.IsAbs(cfg.CloudflaredPath) {
 		return errors.New("lite.cloudflared_path must be absolute")
 	}
+	if cfg.DashboardOrigin != "" {
+		host, ok := strings.CutPrefix(cfg.DashboardOrigin, "https://")
+		if !ok || !validDNSName(host) {
+			return errors.New("lite.dashboard_origin must be https:// followed by a lowercase DNS name")
+		}
+	}
 	if !label.MatchString(cfg.TeamName) {
 		return errors.New("lite.team_name must be an Access team slug")
 	}

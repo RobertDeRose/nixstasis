@@ -3,6 +3,7 @@
 package lite
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
@@ -88,7 +89,7 @@ func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client 
 		} else {
 			// The term- prefix takes one more byte than web- or ssh-.
 			if len(cfg.Zone) <= 211 {
-				s.browser.origin = client.DashboardOrigin()
+				s.browser.origin = cmp.Or(cfg.DashboardOrigin, client.DashboardOrigin())
 			}
 			s.access = sshAccess{store: store, loadHostKey: daemonHostKey, checkAuthority: authorityReady}
 		}

@@ -592,9 +592,22 @@ during the session persist.
 ### Open a browser terminal
 
 Keep the dashboard and tunnel hostnames under the same site, such as `console.example.com` and
-`term-<lease>.example.com`. Protect `/terminal/` and `/connect/` with the dashboard's Access policy. The device's
-configured server origin must match the URL technicians use to reach the dashboard. The poller
-lowercases the HTTPS host and omits the default port 443. Include any non-default port in both URLs.
+`term-<lease>.example.com`. Protect `/terminal/` and `/connect/` with the dashboard's Access policy.
+
+The device's [configuration](../reference/lite.md#device-configuration) must identify the URL technicians use to
+reach the dashboard:
+
+- **Shared host**: if the dashboard and device API share an origin, set only `api.url`. The poller lowercases the
+  HTTPS host and omits the default port 443. Include any non-default port in both URLs.
+- **Separate hosts**: keep `api.url` on the device API and set `lite.dashboard_origin` to the dashboard. The
+  dashboard must use the standard HTTPS port because the poller refuses to start if this setting includes a port.
+
+  ```yaml
+  api:
+    url: "https://api.example.com"
+  lite:
+    dashboard_origin: "https://console.example.com"
+  ```
 
 1. Choose **SSH terminal** from the list or **Open terminal** in device details. This requires SSH
    permission, a pinned key and a client advertising browser SSH. The poller creates a temporary key.

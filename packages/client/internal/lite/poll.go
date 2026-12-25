@@ -3,6 +3,7 @@
 package lite
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
@@ -86,15 +87,21 @@ func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client 
 		if err := sshauth.NewServer(liteSocket, store).Start(ipcCtx); err != nil {
 			slog.Warn("Lite SSH unavailable", "error", err)
 		} else {
-			// The term- prefix takes one more byte than web- or ssh-.
-			if len(cfg.Zone) <= 211 {
-				s.browser.origin = client.DashboardOrigin()
+			// Without an origin the client never offers browser SSH.
+			if len(cfg.Zone) <= maxTerminalZone {
+				s.browser.origin = dashboardOrigin(cfg, client)
 			}
 			s.access = sshAccess{store: store, loadHostKey: daemonHostKey, checkAuthority: authorityReady}
 		}
 	}
 	s.poll(ctx, idle, client, id)
 	return nil
+}
+
+// dashboardOrigin returns the origin that serves the browser SSH page. It uses
+// the API origin unless a separate dashboard is configured.
+func dashboardOrigin(cfg config.LiteConfig, client *transport.Client) string {
+	return cmp.Or(cfg.DashboardOrigin, client.APIOrigin())
 }
 
 func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeatClient, id string) {

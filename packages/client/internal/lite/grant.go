@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"path"
@@ -20,6 +21,11 @@ import (
 const (
 	maxLease     = 65 * time.Minute // One hour plus the Worker renewal buffer.
 	maxClockSkew = 5 * time.Second
+
+	// A zone must leave room for its longest lease hostname, <prefix>-<lease UUID>.<zone>.
+	maxDNSName      = 253
+	maxZone         = maxDNSName - len("web-00000000-0000-0000-0000-000000000000.") // Also fits ssh-.
+	maxTerminalZone = maxDNSName - len("term-00000000-0000-0000-0000-000000000000.")
 )
 
 var (
@@ -44,11 +50,17 @@ func validateLocal(cfg config.LiteConfig) error {
 	if !filepath.IsAbs(cfg.CloudflaredPath) {
 		return errors.New("lite.cloudflared_path must be absolute")
 	}
+	if cfg.DashboardOrigin != "" {
+		host, ok := strings.CutPrefix(cfg.DashboardOrigin, "https://")
+		if !ok || !validDNSName(host) {
+			return errors.New("lite.dashboard_origin must be https:// followed by a lowercase DNS name")
+		}
+	}
 	if !label.MatchString(cfg.TeamName) {
 		return errors.New("lite.team_name must be an Access team slug")
 	}
-	if len(cfg.Zone) > 212 || !validDNSName(cfg.Zone) || !zoneSuffix.MatchString(cfg.Zone) {
-		return errors.New("lite.zone must be a lowercase DNS zone of at most 212 bytes with an alphabetic suffix")
+	if len(cfg.Zone) > maxZone || !validDNSName(cfg.Zone) || !zoneSuffix.MatchString(cfg.Zone) {
+		return fmt.Errorf("lite.zone must be a lowercase DNS zone of at most %d bytes with an alphabetic suffix", maxZone)
 	}
 	if err := validateWebOrigin("lite", cfg.Origin, cfg.ServerName); err != nil {
 		return err
@@ -81,8 +93,10 @@ func validateWebRoutes(routes []config.LiteWebRoute) error {
 	return nil
 }
 
+// validDNSName reports whether name is a lowercase DNS name of at least two
+// labels and not a literal IP address.
 func validDNSName(name string) bool {
-	if len(name) > 253 || !strings.Contains(name, ".") {
+	if len(name) > maxDNSName || !strings.Contains(name, ".") {
 		return false
 	}
 	if _, err := netip.ParseAddr(name); err == nil {
@@ -149,7 +163,7 @@ func validRoute(cfg config.LiteConfig, grant transport.LiteGrant) bool {
 	}
 	cf := grant.Cloudflare
 	host, zone, ok := strings.Cut(cf.Hostname, ".")
-	if !ok || !label.MatchString(host) || zone != cfg.Zone || len(cf.Hostname) > 253 || cf.TeamName != cfg.TeamName {
+	if !ok || !label.MatchString(host) || zone != cfg.Zone || len(cf.Hostname) > maxDNSName || cf.TeamName != cfg.TeamName {
 		return false
 	}
 	secret, err := base64.StdEncoding.Strict().DecodeString(cf.TunnelSecret)

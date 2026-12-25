@@ -24,6 +24,9 @@ func TestLocalPolicy(t *testing.T) {
 		t.Error("IPv6 loopback rejected")
 	}
 	longZone := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("b", 20)
+	if maxZone != len(longZone) || maxTerminalZone != len(longZone)-1 {
+		t.Errorf("zone limits = %d and %d", maxZone, maxTerminalZone)
+	}
 	cfg.Zone = longZone
 	if err := validateLocal(cfg); err != nil {
 		t.Fatal(err)
@@ -81,6 +84,25 @@ func TestDefaultWebServerName(t *testing.T) {
 		cfg.ServerName = name
 		if validateLocal(cfg) == nil {
 			t.Errorf("accepted invalid server name %q", name)
+		}
+	}
+}
+
+func TestDashboardOriginValidation(t *testing.T) {
+	cfg := localConfig()
+	for _, origin := range []string{"", "https://find.example.test"} {
+		cfg.DashboardOrigin = origin
+		if err := validateLocal(cfg); err != nil {
+			t.Errorf("%q: %v", origin, err)
+		}
+	}
+	for _, origin := range []string{
+		"http://find.example.test", "https://*.example.test", "https://user@find.example.test",
+		"https://find.example.test/", "https://find.example.test:443", "https://find.example.test?next", "https://find.example.test#x", "https://127.0.0.1",
+	} {
+		cfg.DashboardOrigin = origin
+		if validateLocal(cfg) == nil {
+			t.Errorf("accepted %q", origin)
 		}
 	}
 }

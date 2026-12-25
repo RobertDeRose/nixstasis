@@ -21,29 +21,34 @@ import (
 )
 
 func TestTerminalDashboardOrigin(t *testing.T) {
-	const origin = "https://console.example.com"
-	for _, tt := range []struct {
-		url, origin string
-		want        int
-	}{
-		{"https://Console.Example.com", origin, http.StatusBadRequest},
-		{origin + ":443", origin, http.StatusBadRequest},
-		{origin + ":8443", origin + ":8443", http.StatusBadRequest},
-		{origin + ":8443", origin, http.StatusNotFound},
-		{origin, "https://other.example.com", http.StatusNotFound},
+	const api, dashboard = "https://api.example.com", "https://console.example.com"
+	for _, tt := range []struct{ url, override, want, other string }{
+		{"https://Console.Example.com", "", dashboard, "https://other.example.com"},
+		{dashboard + ":443", "", dashboard, dashboard + ":443"},
+		{dashboard + ":8443", "", dashboard + ":8443", dashboard},
+		{api, dashboard, dashboard, api},
 	} {
 		c, err := transport.NewClient(config.APIConfig{URL: tt.url})
 		if err != nil {
 			t.Fatal(err)
 		}
-		b := terminalBridge{ctx: t.Context(), host: "term.example.com", origin: c.DashboardOrigin()}
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://term.example.com/socket", nil)
-		req.Header.Set("Origin", tt.origin)
-		rec := httptest.NewRecorder()
-		b.ServeHTTP(rec, req)
+		b := terminalBridge{ctx: t.Context(), host: "term.example.com", lease: otherLease, origin: dashboardOrigin(config.LiteConfig{DashboardOrigin: tt.override}, c)}
+		get := func(path, origin string) *httptest.ResponseRecorder {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://term.example.com"+path, nil)
+			req.Header.Set("Origin", origin)
+			rec := httptest.NewRecorder()
+			b.ServeHTTP(rec, req)
+			return rec
+		}
+		if got := get("/", "").Header().Get("Location"); got != tt.want+"/terminal/#"+otherLease {
+			t.Errorf("URL %s, override %q: redirected to %q", tt.url, tt.override, got)
+		}
 		// A matching origin reaches the upgrader without a WebSocket handshake.
-		if rec.Code != tt.want {
-			t.Errorf("URL %s, origin %s: got %d, want %d", tt.url, tt.origin, rec.Code, tt.want)
+		if got := get("/socket", tt.want).Code; got != http.StatusBadRequest {
+			t.Errorf("URL %s, override %q: got %d for %s", tt.url, tt.override, got, tt.want)
+		}
+		if got := get("/socket", tt.other).Code; got != http.StatusNotFound {
+			t.Errorf("URL %s, override %q: got %d for %s", tt.url, tt.override, got, tt.other)
 		}
 	}
 }

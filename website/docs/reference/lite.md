@@ -71,12 +71,17 @@ The following example shows the decoded value of `OPERATORS`.
 
 ## Device configuration
 
-The client reads `/etc/nixstasis/config.yaml`. Set `api.url` to the dashboard HTTPS origin. Its default is
+The client reads `/etc/nixstasis/config.yaml`. Set `api.url` to the device API HTTPS origin. Its default is
 `https://localhost:4000`. `poll.interval` defaults to `10s`. The [polling limits](#polling-and-leases)
 also apply to explicitly configured intervals.
 
 - `lite.enabled` and `lite.ssh_enabled` both default to `false`. All Lite string fields default to empty
   except `lite.cloudflared_path`, which defaults to `/usr/bin/cloudflared` and must be absolute.
+- When the dashboard and device API have different hosts, set `lite.dashboard_origin` to the
+  dashboard HTTPS origin, for example `https://console.example.com`. Use a lowercase DNS name without
+  a port, path, query or fragment. Browser SSH redirects and WebSocket origin checks use this exact
+  origin. When omitted they use the `api.url` origin with a lowercase host and without the default
+  port 443. Devices always send credentials to `api.url`.
 - `lite.team_name` must match `ACCESS_TEAM` and `lite.zone` must match `TUNNEL_ZONE`. Use lowercase DNS
   labels of 1–63 characters with letters, digits and interior hyphens. The team is one label. The zone
   needs at least two labels and a final label of 2–63 letters. A complete hostname fits in 253

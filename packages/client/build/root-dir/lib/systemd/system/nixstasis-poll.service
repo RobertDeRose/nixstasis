@@ -17,5 +17,3 @@ ExecStart=/usr/bin/nixstasis poll
 PrivateTmp=true
 Restart=always
 RestartSec=120s
-StartLimitIntervalSec=600
-StartLimitBurst=5

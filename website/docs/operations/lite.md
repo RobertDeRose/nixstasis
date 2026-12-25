@@ -208,6 +208,9 @@ lite:
   host: apollo-4821.local
 ```
 
+This example uses one host for the dashboard and device API. If yours differ, point `api.url` at the
+device API and [set the dashboard origin](#open-a-browser-terminal) before using browser SSH.
+
 Set `lite.team_name` exactly to `ACCESS_TEAM` and `lite.zone` exactly to `TUNNEL_ZONE`. Keep the bare zone
 within 211 characters for browser SSH or 212 for native SSH and web access. A mismatch causes the
 device to reject the grant. Choose the loopback IP and port of your web application.
@@ -594,13 +597,12 @@ during the session persist.
 Keep the dashboard and tunnel hostnames under the same site, such as `console.example.com` and
 `term-<lease>.example.com`. Protect `/terminal/` and `/connect/` with the dashboard's Access policy.
 
-The device's [configuration](../reference/lite.md#device-configuration) must identify the URL technicians use to
-reach the dashboard:
+The device must know the URL technicians use to reach the dashboard:
 
-- **Shared host**: if the dashboard and device API share an origin, set only `api.url`. The poller lowercases the
-  HTTPS host and omits the default port 443. Include any non-default port in both URLs.
-- **Separate hosts**: keep `api.url` on the device API and set `lite.dashboard_origin` to the dashboard. The
-  dashboard must use the standard HTTPS port because the poller refuses to start if this setting includes a port.
+- **Shared host**: `api.url` supplies it. Include any non-default port in both URLs.
+- **Separate hosts**: keep `api.url` on the device API, set
+  [`lite.dashboard_origin`](../reference/lite.md#device-configuration) to the dashboard and restart
+  `nixstasis-poll.service`. The dashboard must use the default HTTPS port.
 
   ```yaml
   api:
@@ -668,6 +670,9 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
 - **SSH is missing on an online device.** Check the dedicated unit and [listener files](#enable-a-device)
   as the poller's service user. A restricted procfs mount such as `hidepid=2` or a systemd process
   visibility policy can hide the root-owned listener. Keep SSH disabled if the poller cannot verify it.
+- **Browser terminal opens the wrong host or never connects.** Check that `lite.dashboard_origin`, or
+  `api.url` if it is unset, matches the [dashboard URL](#open-a-browser-terminal). Correct it and
+  restart the poller.
 - **Native SSH failed.** Check `ssh -V` and `cloudflared --version`. Use the same terminal where
   you generated the key. If the session expired or you lost the key, stop access and start again.
   If host verification fails, verify the device fingerprint independently before reconnecting.

@@ -274,8 +274,8 @@ export type Profile = {
 	entraPhotos?: EntraPhotos;
 };
 
-/** Devices approved in advance for one scope. Times are server epoch milliseconds. */
-export type Expected = { scope: string; devices: { mac: string; added: number }[] };
+/** Devices approved in advance for one scope. */
+export type Expected = { scope: string; devices: { mac: string }[] };
 
 /** Saved selections for a verified Access subject and scope. */
 export type Review = { key: string; ids: string[] };

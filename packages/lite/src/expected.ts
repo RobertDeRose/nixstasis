@@ -28,20 +28,36 @@ export function findGrant(db: D1Database, mac: string, keyHash: string) {
 		.first<Grant>();
 }
 
+/** Holds while an entry is unchanged. Listing the device again replaces it. Bind {@link entryArgs}. */
+export const unchangedEntry = `EXISTS (SELECT 1 FROM expected_devices
+    WHERE mac=? AND scope=? AND key_hash=? AND actor=? AND created_at=?)`;
+
+/** Identifies the entry behind a grant for {@link unchangedEntry}. */
+export function entryArgs(mac: string, { scope, keyHash, actor, added }: Grant) {
+	return [mac, scope, keyHash, actor, added];
+}
+
+/** Uses up an entry if the preceding write in the same batch changed one row. */
+export function consumeEntry(db: D1Database, mac: string, scope: string) {
+	return db
+		.prepare("DELETE FROM expected_devices WHERE mac=? AND scope=? AND changes()=1")
+		.bind(mac, scope);
+}
+
 /** Lists the devices that administrators of this scope expect, without their keys. */
 export async function listExpected(db: D1Database, user: Operator): Promise<Expected> {
 	check(user.admin, 403, "Approver required");
 	const { results } = await db
-		.prepare("SELECT mac,created_at AS added FROM expected_devices WHERE scope=? ORDER BY mac")
+		.prepare("SELECT mac FROM expected_devices WHERE scope=? ORDER BY mac")
 		.bind(user.scope)
 		.all<Expected["devices"][number]>();
 	return { scope: user.scope, devices: results };
 }
 
 /**
- * Adds devices with one shared key, or removes them. Adding a listed device replaces its key.
+ * Adds devices with one shared key, or removes them. Adding a listed device replaces its entry.
  *
- * @param input Displayed scope, direction, distinct MACs and, when adding, the enrollment key.
+ * @param input Displayed scope, direction, MACs (repeats count once) and, when adding, the enrollment key.
  * @return The resulting list.
  * @throws Problem for missing permission, a changed scope, invalid input or a full list.
  */

@@ -323,8 +323,7 @@ export function validExpected(value) {
 		Array.isArray(value.devices) &&
 		value.devices.length <= expectedLimit &&
 		value.devices.every(
-			(/** @type {any} */ row) =>
-				typeof row?.mac === "string" && macAddress.test(row.mac) && Number.isFinite(row.added),
+			(/** @type {any} */ row) => typeof row?.mac === "string" && macAddress.test(row.mac),
 		)
 	);
 }

@@ -60,13 +60,13 @@ it("approves a listed MAC with the matching key once and lets it poll", async ()
 
 it("leaves a listed MAC pending without the matching key", async () => {
 	await add();
-	for (const enrollment_key of [undefined, "a-different-enrollment-key"]) {
+	for (const enrollment_key of ["a-different-enrollment-key", undefined]) {
 		const res = await call(registration, { ...payload, enrollment_key });
 		expect(await res.json()).toMatchObject({ data: { approval_status: "pending" } });
 		expect(await devices(admin)).toMatchObject([{ pending: true, keyed: !!enrollment_key }]);
 	}
 	expect(await expected()).toEqual([mac]);
-	// The device keeps retrying, so correcting its key completes the enrollment.
+	// Each retry replaces or clears the key, so correcting it completes the enrollment.
 	expect(await (await call(registration, keyed)).json()).toMatchObject({
 		data: { approval_status: "approved" },
 	});
@@ -83,6 +83,23 @@ it("admits the expected device when another enrollment already holds its MAC", a
 	expect(await devices(admin)).toHaveLength(1);
 	expect((await audits()).map((row) => row.action)).toEqual(["rejected", "preapproved"]);
 });
+
+it.each(["registration_token", "replacement_token"])(
+	"keeps the pending device when a request changes only its %s",
+	async (field) => {
+		await call(registration, payload);
+		const [before] = await devices(admin);
+		await add();
+		const partial = { ...keyed, [field]: "x".repeat(43) };
+		expect((await call(registration, partial)).status).toBe(403);
+		expect(await devices(admin)).toMatchObject([{ id: before.id, pending: true }]);
+		expect(await expected()).toEqual([mac]);
+		expect(await audits()).toEqual([]);
+		expect(await (await call(registration, keyed)).json()).toMatchObject({
+			data: { id: before.id, approval_status: "approved" },
+		});
+	},
+);
 
 it("never replaces an approved device or accepts its revoked credentials", async () => {
 	const { path: device, beat } = await enroll();
@@ -167,6 +184,26 @@ it("leaves the decision to the next retry when its entry is replaced during regi
 	});
 	expect(await expected()).toEqual([mac]);
 	expect(await expected(other)).toEqual([]);
+	expect(await audits()).toEqual([{ actor: "sub-" + other, action: "preapproved" }]);
+});
+
+it("credits the administrator whose entry approved the device", async () => {
+	config.OPERATORS = JSON.stringify({
+		[admin]: { scope: "lab", admin: true },
+		[other]: { scope: "lab", admin: true },
+	});
+	// Both administrators list the device in the same millisecond.
+	const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+	const batch = config.DB.batch.bind(config.DB);
+	const spy = vi.spyOn(config.DB, "batch").mockImplementationOnce(async (statements) => {
+		expect((await add({}, other)).status).toBe(200);
+		return batch(statements);
+	});
+	await add();
+	await call(registration, keyed);
+	await call(registration, keyed);
+	spy.mockRestore();
+	clock.mockRestore();
 	expect(await audits()).toEqual([{ actor: "sub-" + other, action: "preapproved" }]);
 });
 

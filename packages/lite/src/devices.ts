@@ -11,7 +11,14 @@ import {
 } from "./common.ts";
 import { actionGrant, actionView, catalogJSON, runColumns, type ActionRow } from "./actions.ts";
 import { credential, credentialHash } from "./auth.ts";
-import { enrollmentKeyHash, findGrant, type Grant } from "./expected.ts";
+import {
+	consumeEntry,
+	enrollmentKeyHash,
+	entryArgs,
+	findGrant,
+	unchangedEntry,
+	type Grant,
+} from "./expected.ts";
 import { readReview } from "./review.ts";
 import { visibleDevice, visibilityArgs } from "./visibility.ts";
 import { iconChange } from "./icons.ts";
@@ -33,6 +40,7 @@ import {
 	macAddress,
 	minute,
 	onlineWindow,
+	pairingCode,
 	uuid,
 } from "./constants.ts";
 
@@ -41,7 +49,7 @@ import {
  * A listed MAC with the matching enrollment key is approved without an administrator.
  *
  * @param req Device MAC, proposed credential, enrollment proof and optional enrollment key.
- * @return A pending enrollment or the previously approved credential.
+ * @return The pending proof, or the runtime token once approved, which this request itself can do.
  * @throws Problem when the credentials are invalid, disallowed or rate limited.
  */
 export async function register(req: Request, env: Env) {
@@ -70,11 +78,12 @@ export async function register(req: Request, env: Env) {
 	// Lock the initial proof and proposed credential together before the operator approves.
 	const insert = db
 		.prepare(`INSERT INTO devices(id,mac,name,status,proof_hash,proposed_hash,last_seen,key_hash)
-    SELECT ?1,?2,?3,'pending',?4,?5,?6,?7 WHERE NOT ${refused}
+    SELECT ?4,?1,?5,'pending',?2,?3,?6,?7
+    WHERE NOT EXISTS (SELECT 1 FROM devices WHERE mac=?1 AND status='rejected' AND ${reused})
     ON CONFLICT(mac) WHERE status!='rejected' DO UPDATE SET last_seen=excluded.last_seen,key_hash=excluded.key_hash
       WHERE status='pending' AND proof_hash=excluded.proof_hash AND proposed_hash=excluded.proposed_hash
     RETURNING id`)
-		.bind(crypto.randomUUID(), mac, name, proof, proposed, Date.now(), keyHash);
+		.bind(mac, proof, proposed, crypto.randomUUID(), name, Date.now(), keyHash);
 	const batch = await db.batch<{ id: string }>([
 		...retire,
 		insert,
@@ -97,17 +106,13 @@ export async function register(req: Request, env: Env) {
 	return json({ id: approved.id, api_token: replacement_token, approval_status: "approved" }, 201);
 }
 
-/** Holds if MAC ?2 was rejected with either presented credential, ?4 or ?5. */
-const refused = `EXISTS (SELECT 1 FROM devices WHERE mac=?2 AND status='rejected' AND
-      (proof_hash IN (?4,?5) OR proposed_hash IN (?4,?5) OR runtime_hash IN (?4,?5)))`;
-
-/** Holds while the entry that granted approval is unchanged. Listing the device again replaces it. */
-const stillExpected =
-	"EXISTS (SELECT 1 FROM expected_devices WHERE mac=?2 AND scope=?1 AND key_hash=?3 AND created_at=?6)";
+/** Holds if a row used either presented credential, ?2 or ?3. */
+const reused = "(proof_hash IN (?2,?3) OR proposed_hash IN (?2,?3) OR runtime_hash IN (?2,?3))";
 
 /**
  * Rejects another pending enrollment that holds the MAC of an expected device. It could be a
- * device without the key, or this device before it lost its saved credentials.
+ * device without the key, or this device before it lost its saved credentials. Credentials that
+ * any enrollment for this MAC has used cannot enroll as a replacement, so they retire nothing.
  *
  * @return Statements to run in the batch that enrolls the expected device, so neither happens alone.
  */
@@ -116,20 +121,21 @@ async function retireRival(
 	mac: string,
 	proof: string,
 	proposed: string,
-	{ scope, keyHash, actor, added }: Grant,
+	grant: Grant,
 ) {
+	// The answer holds until the batch: no other enrollment can use this MAC while the rival is pending.
 	const rival = await db
-		.prepare(`SELECT id FROM devices WHERE mac=? AND status='pending'
-    AND NOT (proof_hash=? AND proposed_hash=?)`)
+		.prepare(`SELECT id FROM devices WHERE mac=?1 AND status='pending'
+    AND NOT EXISTS (SELECT 1 FROM devices WHERE mac=?1 AND ${reused})`)
 		.bind(mac, proof, proposed)
 		.first<{ id: string }>();
 	if (!rival) return [];
 	return [
 		db
-			.prepare(`UPDATE devices SET status='rejected',scope=?1,key_hash=NULL
-      WHERE id=?7 AND status='pending' AND ${stillExpected} AND NOT ${refused}`)
-			.bind(scope, mac, keyHash, proof, proposed, added, rival.id),
-		audit(db, rival.id, actor, "rejected"),
+			.prepare(`UPDATE devices SET status='rejected',scope=?,key_hash=NULL
+      WHERE id=? AND status='pending' AND ${unchangedEntry}`)
+			.bind(grant.scope, rival.id, ...entryArgs(mac, grant)),
+		audit(db, rival.id, grant.actor, "rejected"),
 	];
 }
 
@@ -137,26 +143,18 @@ async function retireRival(
  * Approves the pending enrollment from the same batch and uses up its entry. Each statement
  * requires a change by the one before it, so a repeated registration keeps other entries.
  */
-function admit(
-	db: D1Database,
-	mac: string,
-	proof: string,
-	proposed: string,
-	{ scope, keyHash, actor, added }: Grant,
-) {
+function admit(db: D1Database, mac: string, proof: string, proposed: string, grant: Grant) {
 	return [
 		db
-			.prepare(`UPDATE devices SET status='approved',scope=?1,key_hash=NULL WHERE mac=?2
-      AND status='pending' AND proof_hash=?4 AND proposed_hash=?5 AND ${stillExpected} RETURNING id`)
-			.bind(scope, mac, keyHash, proof, proposed, added),
-		db
-			.prepare("DELETE FROM expected_devices WHERE mac=? AND scope=? AND changes()=1")
-			.bind(mac, scope),
+			.prepare(`UPDATE devices SET status='approved',scope=?,key_hash=NULL WHERE mac=?
+      AND status='pending' AND proof_hash=? AND proposed_hash=? AND ${unchangedEntry} RETURNING id`)
+			.bind(grant.scope, mac, proof, proposed, ...entryArgs(mac, grant)),
+		consumeEntry(db, mac, grant.scope),
 		db
 			.prepare(`INSERT INTO audit(at,device_id,actor,action)
       SELECT ?,id,?,'preapproved' FROM devices
       WHERE mac=? AND status='approved' AND proof_hash=? AND changes()=1`)
-			.bind(Date.now(), actor, mac, proof),
+			.bind(Date.now(), grant.actor, mac, proof),
 	];
 }
 
@@ -276,7 +274,7 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 async function provesDevice(env: Env, proof: string, keyHash: string | null, code: unknown) {
 	if (typeof code !== "string") return false;
 	const equal = (a: string, b: string) => crypto.subtle.timingSafeEqual(encode(a), encode(b));
-	if (/^[a-f0-9]{12}$/i.test(code)) return equal(code.toLowerCase(), proof.slice(0, 12));
+	if (pairingCode.test(code)) return equal(code.toLowerCase(), proof.slice(0, 12));
 	return (
 		!!keyHash && enrollmentKey.test(code) && equal(await enrollmentKeyHash(env, code), keyHash)
 	);
@@ -314,7 +312,7 @@ export async function decide(
 			await provesDevice(env, device.proof_hash, device.key_hash, code),
 			403,
 			device.key_hash
-				? "The enrollment key does not match this device"
+				? "The enrollment key or pairing code does not match this device"
 				: "Check the pairing code on the device",
 		);
 		check(scope === user.scope, 409, "Pairing scope changed. Check the device again.");
@@ -336,9 +334,7 @@ export async function decide(
 		audit(db, id, user.subject, approve ? "approved" : "rejected"),
 		approve
 			? // This approval fulfills any entry, which must not admit the device again after a revocation.
-				db
-					.prepare("DELETE FROM expected_devices WHERE mac=? AND scope=? AND changes()=1")
-					.bind(device.mac, user.scope)
+				consumeEntry(db, device.mac, user.scope)
 			: rejectLease(db, id, user.scope),
 	]);
 	check(updated.results.length === 1, 409, "Device state changed");

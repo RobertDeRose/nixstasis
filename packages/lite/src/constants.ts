@@ -16,6 +16,8 @@ export const macAddress = /^([a-f\d]{2}:){5}[a-f\d]{2}$/i;
 export const expectedLimit = 250;
 /** Printable ASCII secret shared by a device and the administrators who approve it. */
 export const enrollmentKey = /^[!-~]{16,128}$/;
+/** Start of a pending proof's digest, read on the device. The source also serves as an input pattern. */
+export const pairingCode = /^[a-fA-F\d]{12}$/;
 /** Canonical lowercase identifier shared by Lite devices, leases and events. */
 export const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
 /** Stable Cloudflare resource name for provisioning, login checks and cleanup. */

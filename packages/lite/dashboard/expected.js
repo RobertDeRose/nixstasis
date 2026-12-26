@@ -49,6 +49,7 @@ function close() {
 
 /** @param {Expected} expected Latest list for this scope. */
 function show({ scope, devices }) {
+	text(el("expected-scope"), scope);
 	text(el("expected-count"), devices.length ? "Waiting to register" : "No devices are waiting.");
 	list.replaceChildren(
 		...devices.map(({ mac }) => {
@@ -82,7 +83,7 @@ function show({ scope, devices }) {
 async function load(request, done) {
 	if (busy) return;
 	const current = owner;
-	busy = add.disabled = true;
+	busy = add.disabled = list.inert = true;
 	message("expected-problem");
 	try {
 		const expected = await request();
@@ -90,10 +91,11 @@ async function load(request, done) {
 		show(expected);
 		done?.();
 	} catch (error) {
-		if (owner === current)
-			message("expected-problem", error instanceof Error ? error.message : "Service unavailable");
+		if (owner !== current) return;
+		if (request === fetchExpected) text(el("expected-count"), "The list could not be loaded.");
+		message("expected-problem", error instanceof Error ? error.message : "Service unavailable");
 	} finally {
-		busy = add.disabled = false;
+		busy = add.disabled = list.inert = false;
 	}
 }
 

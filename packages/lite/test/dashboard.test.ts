@@ -653,6 +653,7 @@ describe("device panel handlers", () => {
 		}
 		dataset: Record<string, string> = {};
 		disabled = false;
+		inert = false;
 		add = vi.fn();
 		append = vi.fn();
 		rows: Control[] = [];
@@ -794,7 +795,9 @@ describe("device panel handlers", () => {
 		expected.updateExpected(view);
 		expect(control("#expect").hidden).toBe(false);
 		await control("#expect").onclick();
+		expect(control("#expected-list").inert).toBe(true);
 		await vi.waitFor(() => expect(control("#expected-add").disabled).toBe(false));
+		expect(control("#expected-list").inert).toBe(false);
 		expect(control("#expected").open).toBe(true);
 		const submit = () => control("#expected-form").onsubmit({ preventDefault: vi.fn() });
 		control("#expected-macs").value = "AA:BB:CC:DD:EE:FF aa:bb:cc:dd:ee:ff";
@@ -814,6 +817,16 @@ describe("device panel handlers", () => {
 		});
 		expected.updateExpected({ ...view, visitKey: "another operator" });
 		expect(control("#expected").open).toBe(false);
+		// The Worker's group wins over an older snapshot, and a failed read never looks like loading.
+		reply.scope = "store";
+		await control("#expect").onclick();
+		await vi.waitFor(() => expect(control("#expected-scope").textContent).toBe("store"));
+		await control("#expected-close").onclick();
+		request.mockResolvedValueOnce(Response.json({ error: "Try later" }, { status: 503 }));
+		await control("#expect").onclick();
+		await vi.waitFor(() => expect(control("#expected-problem").textContent).toBe("Try later"));
+		expect(control("#expected-count").textContent).toBe("The list could not be loaded.");
+		await control("#expected-close").onclick();
 	});
 
 	it("keeps profile callbacks within the Access session that started them", async () => {

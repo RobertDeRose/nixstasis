@@ -117,6 +117,39 @@ it("approves or rejects a pending device by its key or pairing code", async () =
 	expect((await call(`${api}/${id}/approve`, { code: key, scope: "lab" }, admin)).status).toBe(403);
 });
 
+it("keeps the pending device when a rejected enrollment for its MAC retries", async () => {
+	await call(registration, keyed);
+	const { id } = (await devices(admin))[0];
+	const reject = `${api}/${id}/reject`;
+	expect((await call(reject, { code: key, scope: "lab" }, admin)).status).toBe(200);
+	expect((await call(registration, rival)).status).toBe(201);
+	await add();
+	expect((await call(registration, keyed)).status).toBe(403);
+	expect(await devices(admin)).toMatchObject([{ pending: true }]);
+	expect(await expected()).toEqual([mac]);
+	expect((await audits()).map((row) => row.action)).toEqual(["rejected"]);
+});
+
+it("uses up only the entry that approved the device when registration repeats", async () => {
+	await call(registration, keyed);
+	// The first response was lost after approval but before the credential exchange.
+	await config.DB.exec("UPDATE devices SET status='approved',scope='store'");
+	await add();
+	expect((await call(registration, keyed)).status).toBe(201);
+	expect(await expected()).toEqual([mac]);
+	expect(await audits()).toEqual([]);
+});
+
+it("uses up the entry when an administrator approves the device by hand", async () => {
+	await call(registration, payload);
+	await add({ macs: [mac, "10:22:33:44:55:77"] });
+	const approve = `${api}/${(await devices(admin))[0].id}/approve`;
+	expect((await call(approve, { code: "000000000000", scope: "lab" }, admin)).status).toBe(403);
+	expect(await expected()).toHaveLength(2);
+	expect((await call(approve, { code: "66d34fba71f8", scope: "lab" }, admin)).status).toBe(200);
+	expect(await expected()).toEqual(["10:22:33:44:55:77"]);
+});
+
 it("restricts the list to administrators of the scope and validates edits", async () => {
 	expect((await call(path, undefined, support)).status).toBe(403);
 	expect((await add({}, support)).status).toBe(403);

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -20,6 +21,13 @@ func TestLoadEnrollmentKey(t *testing.T) {
 	}
 	if _, err := LoadEnrollmentKey(filepath.Dir(path)); err == nil {
 		t.Error("accepted a directory")
+	}
+	pipe := filepath.Join(t.TempDir(), "pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadEnrollmentKey(pipe); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Errorf("named pipe: %v; want a regular file error", err)
 	}
 
 	longest := strings.Repeat("k", 128)

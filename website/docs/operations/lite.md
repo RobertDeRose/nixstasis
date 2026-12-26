@@ -315,7 +315,8 @@ has the key and an expected MAC can enroll in that device's place, so treat the 
 
 1. Generate a key with `openssl rand -hex 32`. A key has 16 to 128 printable ASCII characters without
    spaces. Devices can share one key.
-2. Save it on the device, readable by the client and no other users:
+2. Save it on the device, readable by the client and no other users. Run this command, paste the key, press Enter and
+   then press Ctrl-D:
 
    ```bash
    sudo install -m 0640 -o root -g nixstasis /dev/stdin /etc/nixstasis/enrollment-key
@@ -334,7 +335,8 @@ Enrolled devices are unaffected.
 2. Paste up to 250 MAC addresses, enter the enrollment key and choose **Pre-approve**.
 
 Each listed device joins your group as soon as it registers with the matching key. This uses up its
-entry. A pending device that already presented the key joins on its next retry, normally within two minutes.
+entry, as does approving the device by hand. A pending device that already presented the key joins on its next retry,
+normally within two minutes.
 If another pending enrollment holds the MAC, Lite rejects it and admits the device with the key.
 An enrolled device keeps its MAC. Revoke it before pre-approving its replacement or a fresh installation.
 

@@ -66,28 +66,28 @@ export async function register(req: Request, env: Env) {
 		enrollment_key === undefined ? null : await enrollmentKeyHash(env, enrollment_key);
 	const db = env.DB;
 	const grant = keyHash && (await findGrant(db, mac, keyHash));
-	if (grant) await retireRival(db, mac, proof, proposed, grant);
+	const retire = grant ? await retireRival(db, mac, proof, proposed, grant) : [];
 	// Lock the initial proof and proposed credential together before the operator approves.
 	const insert = db
 		.prepare(`INSERT INTO devices(id,mac,name,status,proof_hash,proposed_hash,last_seen,key_hash)
-    SELECT ?1,?2,?3,'pending',?4,?5,?6,?7 WHERE NOT EXISTS (
-      SELECT 1 FROM devices WHERE mac=?2 AND status='rejected' AND
-      (proof_hash IN (?4,?5) OR proposed_hash IN (?4,?5) OR runtime_hash IN (?4,?5)))
+    SELECT ?1,?2,?3,'pending',?4,?5,?6,?7 WHERE NOT ${refused}
     ON CONFLICT(mac) WHERE status!='rejected' DO UPDATE SET last_seen=excluded.last_seen,key_hash=excluded.key_hash
       WHERE status='pending' AND proof_hash=excluded.proof_hash AND proposed_hash=excluded.proposed_hash
     RETURNING id`)
 		.bind(crypto.randomUUID(), mac, name, proof, proposed, Date.now(), keyHash);
-	const [{ results }, admitted] = await db.batch<{ id: string }>([
+	const batch = await db.batch<{ id: string }>([
+		...retire,
 		insert,
 		...(grant ? admit(db, mac, proof, proposed, grant) : []),
 	]);
-	const device = results[0];
+	const [inserted, admitted] = batch.slice(retire.length);
+	const device = inserted.results[0];
 	if (device && !admitted?.results.length)
 		return json({ id: device.id, registration_token, approval_status: "pending" }, 201);
 	// Repeating the proposed token after a lost response is safe. A prior proof alone
 	// cannot rotate or recover the committed runtime credential.
 	const approved = await db
-		.prepare(`UPDATE devices SET runtime_hash=?1,proof_hash=NULL,proposed_hash=NULL,key_hash=NULL
+		.prepare(`UPDATE devices SET runtime_hash=?1,proof_hash=NULL,proposed_hash=NULL
     WHERE mac=?2 AND status='approved' AND
     ((runtime_hash IS NULL AND proof_hash=?3 AND proposed_hash=?1) OR runtime_hash=?1)
     RETURNING id`)
@@ -97,13 +97,19 @@ export async function register(req: Request, env: Env) {
 	return json({ id: approved.id, api_token: replacement_token, approval_status: "approved" }, 201);
 }
 
+/** Holds if MAC ?2 was rejected with either presented credential, ?4 or ?5. */
+const refused = `EXISTS (SELECT 1 FROM devices WHERE mac=?2 AND status='rejected' AND
+      (proof_hash IN (?4,?5) OR proposed_hash IN (?4,?5) OR runtime_hash IN (?4,?5)))`;
+
 /** Holds while the entry that granted approval still exists with the same key. */
 const stillExpected =
-	"EXISTS (SELECT 1 FROM expected_devices WHERE mac=?1 AND scope=?2 AND key_hash=?3)";
+	"EXISTS (SELECT 1 FROM expected_devices WHERE mac=?2 AND scope=?1 AND key_hash=?3)";
 
 /**
  * Rejects another pending enrollment that holds the MAC of an expected device. It could be a
  * device without the key, or this device before it lost its saved credentials.
+ *
+ * @return Statements to run in the batch that enrolls the expected device, so neither happens alone.
  */
 async function retireRival(
 	db: D1Database,
@@ -117,17 +123,20 @@ async function retireRival(
     AND NOT (proof_hash=? AND proposed_hash=?)`)
 		.bind(mac, proof, proposed)
 		.first<{ id: string }>();
-	if (!rival) return;
-	await db.batch([
+	if (!rival) return [];
+	return [
 		db
-			.prepare(`UPDATE devices SET status='rejected',scope=?2
-      WHERE id=?4 AND mac=?1 AND status='pending' AND ${stillExpected}`)
-			.bind(mac, scope, keyHash, rival.id),
+			.prepare(`UPDATE devices SET status='rejected',scope=?1,key_hash=NULL
+      WHERE id=?6 AND status='pending' AND ${stillExpected} AND NOT ${refused}`)
+			.bind(scope, mac, keyHash, proof, proposed, rival.id),
 		audit(db, rival.id, actor, "rejected"),
-	]);
+	];
 }
 
-/** Approves the pending enrollment from the same batch and uses up its entry. */
+/**
+ * Approves the pending enrollment from the same batch and uses up its entry. Each statement
+ * requires a change by the one before it, so a repeated registration keeps other entries.
+ */
 function admit(
 	db: D1Database,
 	mac: string,
@@ -137,18 +146,17 @@ function admit(
 ) {
 	return [
 		db
-			.prepare(`UPDATE devices SET status='approved',scope=?2 WHERE mac=?1 AND status='pending'
-      AND proof_hash=?4 AND proposed_hash=?5 AND ${stillExpected} RETURNING id`)
-			.bind(mac, scope, keyHash, proof, proposed),
+			.prepare(`UPDATE devices SET status='approved',scope=?1,key_hash=NULL WHERE mac=?2
+      AND status='pending' AND proof_hash=?4 AND proposed_hash=?5 AND ${stillExpected} RETURNING id`)
+			.bind(scope, mac, keyHash, proof, proposed),
+		db
+			.prepare("DELETE FROM expected_devices WHERE mac=? AND scope=? AND changes()=1")
+			.bind(mac, scope),
 		db
 			.prepare(`INSERT INTO audit(at,device_id,actor,action)
       SELECT ?,id,?,'preapproved' FROM devices
       WHERE mac=? AND status='approved' AND proof_hash=? AND changes()=1`)
 			.bind(Date.now(), actor, mac, proof),
-		db
-			.prepare(`DELETE FROM expected_devices WHERE mac=?1 AND scope=?2 AND key_hash=?3
-      AND EXISTS (SELECT 1 FROM devices WHERE mac=?1 AND status='approved' AND proof_hash=?4)`)
-			.bind(mac, scope, keyHash, proof),
 	];
 }
 
@@ -316,20 +324,25 @@ export async function decide(
 	const change = approve
 		? db
 				.prepare(
-					"UPDATE devices SET status='approved',scope=? WHERE id=? AND status='pending' AND proof_hash=? RETURNING id",
+					"UPDATE devices SET status='approved',scope=?,key_hash=NULL WHERE id=? AND status='pending' AND proof_hash=? RETURNING id",
 				)
 				.bind(user.scope, id, device.proof_hash)
 		: db
-				.prepare(`UPDATE devices SET status='rejected',scope=?1,web=0,network=NULL,action_catalog=NULL,
+				.prepare(`UPDATE devices SET status='rejected',scope=?1,key_hash=NULL,web=0,network=NULL,action_catalog=NULL,
       ssh_host=NULL,ssh_pin=NULL,terminal_key=NULL,active_id=NULL WHERE id=?2 AND status=?3 AND (status='pending' OR scope=?1) RETURNING id`)
 				.bind(user.scope, id, device.status);
 	const [updated, , closing] = await db.batch<{ id: string }>([
 		change,
 		audit(db, id, user.subject, approve ? "approved" : "rejected"),
-		...(approve ? [] : [rejectLease(db, id, user.scope)]),
+		approve
+			? // This approval fulfills any entry, which must not admit the device again after a revocation.
+				db
+					.prepare("DELETE FROM expected_devices WHERE mac=? AND scope=? AND changes()=1")
+					.bind(device.mac, user.scope)
+			: rejectLease(db, id, user.scope),
 	]);
 	check(updated.results.length === 1, 409, "Device state changed");
-	const lease = closing?.results[0];
+	const lease = closing.results[0];
 	if (lease) await cleanup(env, lease.id);
 }
 

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 // enrollmentKeyPattern matches the keys that the Lite Worker accepts.
@@ -23,7 +24,9 @@ func LoadEnrollmentKey(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", errors.New("enrollment key needs an absolute path")
 	}
-	file, err := os.Open(path) // #nosec G304 -- only the local administrator supplies this path.
+	// Without O_NONBLOCK, opening a named pipe would wait for a writer before the type check.
+	// #nosec G304 -- only the local administrator supplies this path.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}

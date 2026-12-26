@@ -11,7 +11,7 @@ import { canRevoke, name } from "./state.js";
 const confirm = el("confirm", HTMLButtonElement);
 const code = el("code", HTMLInputElement);
 const dialog = el("decision", HTMLDialogElement);
-/** @type {{action: DecisionAction, scope:string, d: Pick<Device,"id"|"mac"|"pending"> & {displayName: string}}|undefined} */
+/** @type {{action: DecisionAction, scope:string, d: Pick<Device,"id"|"mac"|"pending"|"keyed"> & {displayName: string}}|undefined} */
 let decision;
 
 /**
@@ -30,10 +30,16 @@ export function ask(action, d, scope) {
 			mac: d.mac,
 			displayName: name(d),
 			pending: d.pending,
+			keyed: d.keyed,
 		},
 	};
 	el("confirm-form", HTMLFormElement).reset();
 	code.disabled = el("pair").hidden = !pairing;
+	code.type = d.keyed ? "password" : "text";
+	code.placeholder = d.keyed ? "" : "12 hexadecimal digits";
+	code.pattern = d.keyed ? "[!-~]{12,128}" : "[a-fA-F0-9]{12}";
+	const proof = d.keyed ? "enrollment key" : "code from the device";
+	text(el("code-label"), d.keyed ? "Enrollment key or pairing code" : "Device pairing code");
 	confirm.disabled = false;
 	message("problem");
 	const title = { approve: "Approve", reject: "Reject", revoke: "Revoke" }[action];
@@ -41,11 +47,11 @@ export function ask(action, d, scope) {
 	text(
 		el("details"),
 		action === "approve"
-			? "Verify " + d.mac + " and enter the code from the device to add it to " + scope + "."
+			? "Verify " + d.mac + " and enter the " + proof + " to add it to " + scope + "."
 			: "This revokes the current credentials for " +
 					d.mac +
 					" and ends any remote session." +
-					(pairing ? " Enter the code from the device." : ""),
+					(pairing ? " Enter the " + proof + "." : ""),
 	);
 	text(confirm, title);
 	dialog.showModal();
@@ -68,6 +74,7 @@ export function revalidateDecision({ model, fresh }) {
 	if (
 		!current ||
 		current.pending !== d.pending ||
+		current.keyed !== d.keyed ||
 		current.mac !== d.mac ||
 		name(current) !== d.displayName ||
 		!model.admin ||

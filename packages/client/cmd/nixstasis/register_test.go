@@ -50,6 +50,9 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 				if want := "door-020000000001"; body["product_name"] != want || schema["product"] != want {
 					t.Errorf("product_name = %v, schema product = %v, want %q", body["product_name"], schema["product"], want)
 				}
+				if _, sent := body["enrollment_key"]; sent {
+					t.Error("sent an enrollment key that was not configured")
+				}
 				token, ok := body["replacement_token"].(string)
 				if !ok || token == "" {
 					t.Error("missing prepared runtime token")
@@ -293,6 +296,9 @@ func TestLiteRegistrationRetryAfterSaveFailure(t *testing.T) {
 		if body["registration_token"] != pair.Token || body["replacement_token"] != pair.ReplacementToken {
 			t.Error("Lite changed the approved pair")
 		}
+		if body["enrollment_key"] != "enrollment-key-example" || body["product_name"] != "door-020000000001" {
+			t.Errorf("enrollment_key = %v, product_name = %v", body["enrollment_key"], body["product_name"])
+		}
 		w.WriteHeader(http.StatusCreated)
 		if err := json.MarshalWrite(w, map[string]any{"data": map[string]string{"id": uuid, "api_token": pair.ReplacementToken}}); err != nil {
 			t.Error(err)
@@ -303,7 +309,7 @@ func TestLiteRegistrationRetryAfterSaveFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runRegisterWithClient(client, true, "atom", detectMAC(firstMAC)); err == nil || !strings.Contains(err.Error(), "failed to save credentials") {
+	if err := runRegisterWithClient(client, true, "door", "enrollment-key-example", detectMAC(firstMAC)); err == nil || !strings.Contains(err.Error(), "failed to save credentials") {
 		t.Fatalf("expected identity save failure, got %v", err)
 	}
 	saved, err := recoveryStore.LoadEnrollment()
@@ -313,7 +319,7 @@ func TestLiteRegistrationRetryAfterSaveFailure(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := runRegisterWithClient(client, true, "atom", detectMAC(otherMAC)); err != nil {
+	if err := runRegisterWithClient(client, true, "door", "enrollment-key-example", detectMAC(otherMAC)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := runtimeStore.Load()

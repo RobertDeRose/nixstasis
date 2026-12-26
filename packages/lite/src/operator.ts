@@ -236,6 +236,8 @@ export type Device = {
 	lastSeen: number;
 	pressedAt: number | null;
 	pending: boolean;
+	/** Whether a pending device presented an enrollment key. */
+	keyed: boolean;
 	online: boolean;
 	/** Device-reported source of the last Lite connection, hidden when offline. */
 	uplink: Uplink | null;
@@ -271,6 +273,9 @@ export type Profile = {
 	/** Refresh the saved photo from this directory for the current page only. */
 	entraPhotos?: EntraPhotos;
 };
+
+/** Devices approved in advance for one scope. Times are server epoch milliseconds. */
+export type Expected = { scope: string; devices: { mac: string; added: number }[] };
 
 /** Saved selections for a verified Access subject and scope. */
 export type Review = { key: string; ids: string[] };

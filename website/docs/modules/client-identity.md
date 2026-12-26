@@ -16,6 +16,7 @@ Works out who the device is, and keeps its registration secrets and runtime cred
 - `GetPrimaryIP` and `GenerateDeviceName` fill in the rest of the device's details. The name combines
   [`identity.name_prefix`](../operations/client-installation.md#point-the-client-at-the-server) with the MAC.
 - `LoadIcon` checks a local PNG and removes metadata for the [Lite dashboard](../operations/lite.md#set-a-device-icon).
+- `LoadEnrollmentKey` reads the optional [Lite enrollment key](../operations/lite.md#set-an-enrollment-key).
 - `NewToken` generates the registration proof and the proposed runtime token.
 - `Store` loads and saves credentials: `LoadEnrollment`, `Enrollment.Prepare` and `SaveEnrollment` for registration state, `Load` and `Save`
   for the UUID and runtime token, and `Remove` to clear state.

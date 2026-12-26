@@ -306,14 +306,50 @@ send credentials from the previous installation to the new endpoint.
    check `/etc/nixstasis/id` even with environment overrides. Use separate default paths with these
    units or adjust the units for your actual identity path and reload systemd.
 5. Start the path unit and registration service, or run `nixstasis register` manually. Complete
-   approval on the target installation before polling. For Lite, verify the new pairing code below.
+   approval on the target installation before polling. For Lite, follow [Enroll and approve](#enroll-and-approve).
+
+### Set an enrollment key
+
+An enrollment key lets an administrator approve a device without reading its pairing code. Anyone who
+has the key and an expected MAC can enroll in that device's place, so treat the key as a secret.
+
+1. Generate a key with `openssl rand -hex 32`. A key has 16 to 128 printable ASCII characters without
+   spaces. Devices can share one key.
+2. Save it on the device, readable by the client and no other users:
+
+   ```bash
+   sudo install -m 0640 -o root -g nixstasis /dev/stdin /etc/nixstasis/enrollment-key
+   ```
+
+3. Set `lite.enrollment_key_path: /etc/nixstasis/enrollment-key` in `/etc/nixstasis/config.yaml`.
+
+The client reads the file only during registration and sends the key to `api.url`. If the file is
+missing, enrollment uses the pairing code. An invalid or world-accessible file stops registration.
+To change the key, replace the file and pre-approve the waiting devices again with the new key.
+Enrolled devices are unaffected.
+
+### Pre-approve devices
+
+1. As an administrator, choose **Pre-approve…** on **Devices**.
+2. Paste up to 250 MAC addresses, enter the enrollment key and choose **Pre-approve**.
+
+Each listed device joins your group as soon as it registers with the matching key. This uses up its
+entry. A pending device that already presented the key joins on its next retry, normally within two minutes.
+If another pending enrollment holds the MAC, Lite rejects it and admits the device with the key.
+An enrolled device keeps its MAC. Revoke it before pre-approving its replacement or a fresh installation.
+
+Entries do not expire. Choose **Remove** to withdraw one. Entries stay valid if the administrator who
+added them loses access, so review the list when an administrator leaves.
 
 ### Enroll and approve
 
+Skip step 2 for a [pre-approved device](#pre-approve-devices).
+
 1. Start `nixstasis-registration.service` if needed. It runs `nixstasis register`. Keep the pending
    `/etc/nixstasis/registration` file private and intact across retries.
-2. Run `sudo -u nixstasis nixstasis pairing-code` locally. An administrator matches the MAC in the
-   dashboard, enters the twelve hexadecimal digits and selects **Approve**. Verify factory identity
+2. An administrator matches the MAC in the dashboard, selects **Approve** and enters the
+   [enrollment key](#set-an-enrollment-key). For a device without a key, run
+   `sudo -u nixstasis nixstasis pairing-code` locally and enter the twelve hexadecimal digits. Verify factory identity
    separately when required. If the list is limited, choose **All devices** and type the full MAC
    (for example, `aa:bb:cc:dd:ee:ff`) into **Search devices** to find a pending enrollment
    outside the displayed list.
@@ -698,6 +734,7 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   Directory changes alone do not update claims already issued. Removing an individual entry alone
   can leave standard access through a group. If a bad map disabled access, correct and republish it.
   Request fresh leases for withdrawn sessions. Rotate `TUNNEL_SEED` only after closing all leases.
+  Rotation also invalidates every pre-approval, so add those devices again.
 - **A device stays reserved.** Use the following read-only queries in the bound D1 database. Correlate
   the device and lease IDs with [audit events](../reference/lite.md#audit-events).
 
@@ -716,6 +753,7 @@ disappears and `closed` appears in the audit log.
 ### Recover an abandoned pending enrollment
 
 If a device loses its pending file and code, a retry with new secrets cannot claim that MAC.
+If the device has an enrollment key, [pre-approve it](#pre-approve-devices) instead of using this procedure.
 Only a trusted database administrator should retire the abandoned row. Never approve by MAC alone.
 
 1. Stop registration on the device. Verify physical ownership, the MAC and the installation

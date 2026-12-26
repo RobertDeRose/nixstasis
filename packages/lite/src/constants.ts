@@ -12,6 +12,10 @@ export const onlineWindow = 6 * minute;
 export const readyWindow = 30_000;
 /** Colon-separated hardware address used for enrollment and pending lookup. */
 export const macAddress = /^([a-f\d]{2}:){5}[a-f\d]{2}$/i;
+/** Devices that each scope can pre-approve at once. */
+export const expectedLimit = 250;
+/** Printable ASCII secret shared by a device and the administrators who approve it. */
+export const enrollmentKey = /^[!-~]{16,128}$/;
 /** Canonical lowercase identifier shared by Lite devices, leases and events. */
 export const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
 /** Stable Cloudflare resource name for provisioning, login checks and cleanup. */

@@ -347,10 +347,10 @@ sequenceDiagram
     participant Admin as Administrator
     participant Tech as Technician
     participant CF as Cloudflare
-    Device->>Worker: Register MAC, proof and proposed token
+    Device->>Worker: Register MAC, proof, proposed token and optional enrollment key
     Worker->>DB: Save pending enrollment and credential hashes
     Worker-->>Device: Pending enrollment
-    Admin->>Worker: Approve with local pairing code
+    Admin->>Worker: Approve with enrollment key or pairing code
     Worker->>DB: Assign scope
     Device->>Worker: Retry registration with the saved pair
     Worker-->>Device: Device ID and approved token
@@ -375,7 +375,8 @@ sequenceDiagram
     Worker->>DB: Release reservation after cleanup
 ```
 
-1. An administrator verifies the MAC and pairing code. The client retries with its saved secrets and
+1. An administrator verifies the MAC and the enrollment key or pairing code. A
+   [pre-approved device](operations/lite.md#pre-approve-devices) skips this step. The client retries with its saved secrets and
    begins [Lite heartbeats](reference/lite.md#heartbeat) after approval.
 2. The Worker checks the technician's scope and permissions. SSH also requires a pinned device key and
    a temporary public key. Only the owner receives connection details once the device confirms readiness

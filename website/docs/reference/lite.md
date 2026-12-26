@@ -103,6 +103,8 @@ also apply to explicitly configured intervals.
 - `lite.label` and `lite.host` are optional display values. The Go client accepts them and the Worker ignores
   malformed values. Both start with an ASCII letter or digit. Labels allow up to 48 characters including
   letters, digits, spaces, underscores, dots and hyphens. Hosts allow up to 127 letters, digits, dots and hyphens.
+- `lite.enrollment_key_path` defaults to an empty string. An absolute path names the private file with the
+  [enrollment key](../operations/lite.md#set-an-enrollment-key).
 - `lite.name_handler` defaults to an empty string. An absolute executable path enables the
   [device name handler](#device-name-handler).
 - `lite.actions` defaults to an empty list. Register up to 12 local files with an absolute `.stary`
@@ -134,13 +136,17 @@ override or `lite.label`. [**Device name**](../operations/lite.md#identify-a-dev
 the device has no `lite.host`, and is hidden when it matches the title. The Worker ignores the shared client's
 `schema_definition` and `metadata`.
 
+An optional `enrollment_key` holds 16 to 128 printable ASCII characters without spaces. The Worker stores
+only an HMAC of the key derived from `TUNNEL_SEED`.
+
+- A [pre-approved](#pre-approved-devices) MAC with the matching key is approved in the same request.
 - Pending registration returns HTTP 201 with `id`, `approval_status: "pending"` and `registration_token`.
   The pairing code is the first 12 hexadecimal digits of the proof's SHA-256 digest.
 - Approval assigns the administrator's scope. Retry with the same MAC and credentials to receive HTTP 201
   with `id`, `approval_status: "approved"` and `api_token` equal to the proposal. A committed token can only
   be recovered by proposing that same token. See [Client Identity](../modules/client-identity.md).
 - Rejection retains both pending hashes and blocks reuse of either credential for that MAC.
-  Successful token exchange clears those hashes. Revocation after exchange blocks reuse of the
+  Successful token exchange clears those hashes and the key digest. Revocation after exchange blocks reuse of the
   retained runtime token. Both decisions set `rejected`. See [lost proof recovery](../operations/lite.md#recover-an-abandoned-pending-enrollment).
 
 ### Heartbeat
@@ -287,8 +293,9 @@ Clear and Undo use the same operations. Each valid edit first removes selections
 longer see under the current role, then checks capacity in the same transaction. A device beyond the
 page cutoff remains eligible. Review membership grants no device access.
 
-Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `lastSeen`, `online`, `web`, `failed`,
-`pressedAt` and `sharedIp`. The last field is true only when the device and operator share a known
+Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `keyed`, `lastSeen`, `online`, `web`, `failed`,
+`pressedAt` and `sharedIp`. `keyed` is true for a pending device that presented an enrollment key.
+`sharedIp` is true only when the device and operator share a known
 public IP. An address match grants no access. The following fields can be null.
 
 - `uplink` contains the approved device's last reported `ip` and optional `interface`. Only operators
@@ -318,6 +325,19 @@ public IP. An address match grants no access. The following fields can be null.
   `hostKey` is the pinned OpenSSH Ed25519 public key. Otherwise `sshConnection` is null.
   Both SSH variants require SSH permission. The optional `terminalUrl` is absent for other sessions.
 
+### Pre-approved devices
+
+Only administrators can use this list. It is separate for each scope and holds up to 250 devices.
+`GET /api/operator/expected` returns `scope` and `devices` in `data`. Each device has `mac` and `added`
+(epoch milliseconds). The response never includes keys.
+
+`POST /api/operator/expected` requires a matching `Origin` and `X-Lite-Action: 1`. It accepts `scope` from the
+displayed snapshot, `add` (boolean) and `macs` (1–250 addresses). When adding, also send the
+enrollment `key`. Adding a listed device replaces its key. Success returns the updated list. A changed
+scope or full list returns HTTP 409.
+
+If two scopes list the same MAC and key, the older entry wins. An entry never replaces an approved device.
+
 ### Actions
 
 `POST /api/operator/devices/{id}/{action}` requires a matching `Origin` and `X-Lite-Action: 1`. Send
@@ -332,7 +352,7 @@ scope or enrollment state has changed. A rejection with pairing fields cannot re
 
 | Action     | Body field                         | Preconditions and effect                                                                                                                |
 |------------|------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
-| `approve`  | `code`, `scope`                    | Administrator matches the pending device's pairing code and assigns the displayed scope.                                                |
+| `approve`  | `code`, `scope`                    | Administrator supplies the pending device's pairing code or enrollment key and assigns the displayed scope.                             |
 | `reject`   | `code`, `scope` if pending         | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
 | `rename`   | `name`, `previous`, `nameRevision` | Any operator can change or clear the name of an approved device in their scope.                                                         |
 | `run`      | Six fields below                   | Request one advertised action on an online device in scope. Only one request can be pending per device.                                 |
@@ -469,7 +489,7 @@ D1 `audit` rows contain `id`, `at`, `device_id`, `actor` (Access subject or `sys
 `lease_id`. The last field holds the lease UUID for access, the corresponding request UUID for a
 custom action, or null for enrollment, renaming and pinning.
 
-- Enrollment and pinning record `approved`, `rejected` (including revocation) and `ssh-host-pinned`.
+- Enrollment and pinning record `approved`, `preapproved` (the actor is the administrator who listed the device), `rejected` (including revocation) and `ssh-host-pinned`.
 - Setting or clearing a display name records `renamed`.
 - Custom actions record `action:<id>` at submission and `action-sent` at dispatch. If the requester
   loses scope before pickup, the delivery check records `action-cancelled`. The database trigger

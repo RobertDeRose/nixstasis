@@ -124,8 +124,9 @@ The Worker decides who can connect. The agent controls which local service the t
 
 ## Boundaries
 
-- An administrator matches the pending code and assigns the device to their scope. Approval binds the proposed
-  runtime token. A retry cannot substitute another token. Subsequent device requests require the runtime credential.
+- An administrator supplies the pairing code or enrollment key and assigns the device to their scope.
+  Approval binds the proposed runtime token. A retry cannot substitute another token. Subsequent
+  device requests require the runtime credential.
 - Operator actions require a verified Access identity and an individual or group role under the
   [operator map rules](../reference/lite.md#operator-map). Writes require a matching origin
   and `X-Lite-Action: 1`. Administrators can pin host keys. Opening SSH also requires explicit `ssh` permission.

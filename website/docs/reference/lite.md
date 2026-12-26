@@ -137,7 +137,7 @@ the device has no `lite.host`, and is hidden when it matches the title. The Work
 `schema_definition` and `metadata`.
 
 An optional `enrollment_key` holds 16 to 128 printable ASCII characters without spaces. The Worker stores
-only an HMAC of the key derived from `TUNNEL_SEED`.
+only an HMAC of the key derived from `TUNNEL_SEED` and clears it on approval or rejection.
 
 - A [pre-approved](#pre-approved-devices) MAC with the matching key is approved in the same request.
 - Pending registration returns HTTP 201 with `id`, `approval_status: "pending"` and `registration_token`.
@@ -146,7 +146,7 @@ only an HMAC of the key derived from `TUNNEL_SEED`.
   with `id`, `approval_status: "approved"` and `api_token` equal to the proposal. A committed token can only
   be recovered by proposing that same token. See [Client Identity](../modules/client-identity.md).
 - Rejection retains both pending hashes and blocks reuse of either credential for that MAC.
-  Successful token exchange clears those hashes and the key digest. Revocation after exchange blocks reuse of the
+  Successful token exchange clears those hashes. Revocation after exchange blocks reuse of the
   retained runtime token. Both decisions set `rejected`. See [lost proof recovery](../operations/lite.md#recover-an-abandoned-pending-enrollment).
 
 ### Heartbeat

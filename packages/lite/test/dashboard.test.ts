@@ -741,7 +741,7 @@ describe("device panel handlers", () => {
 		panel.updateSsh(view);
 		return { view, change };
 	}
-	it("asks for the key only when the pending device presented one and closes if that changes", async () => {
+	it("asks for the key only when the pending device presented one and blocks confirmation if that changes", async () => {
 		const dialog = await import("../dashboard/dialog.js");
 		const pending = { ...device, pending: true };
 		const view = (d: Device): View => ({
@@ -761,6 +761,17 @@ describe("device panel handlers", () => {
 		const keyed = { ...pending, keyed: true };
 		dialog.ask("approve", keyed, "lab");
 		expect(control("#code-label").textContent).toBe("Enrollment key or pairing code");
+		expect(control("#details").textContent).toContain("enter the enrollment key or pairing code");
+		// Browsers compile the pattern attribute with the v flag.
+		const { pattern } = control("#code") as Control & { pattern: string };
+		const accepted = new RegExp("^(?:" + pattern + ")$", "v");
+		const entries = [
+			"66D34fba71f8",
+			"correct-horse-battery-staple",
+			"ABCDEFGHIJKL",
+			"123456789012345",
+		];
+		expect(entries.map((entry) => accepted.test(entry))).toEqual([true, true, false, false]);
 		expect(dialog.revalidateDecision(view(keyed))).toMatchObject({ action: "approve" });
 		expect(dialog.revalidateDecision(view(pending))).toBeUndefined();
 		expect(control("#confirm").disabled).toBe(true);
@@ -769,7 +780,7 @@ describe("device panel handlers", () => {
 
 	it("submits distinct MACs with the key and drops both when the dialog closes", async () => {
 		vi.stubGlobal("location", { hash: "#devices" });
-		const reply = { scope: "lab", devices: [{ mac: "aa:bb:cc:dd:ee:ff", added: 1 }] };
+		const reply = { scope: "lab", devices: [{ mac: "aa:bb:cc:dd:ee:ff" }] };
 		const request = vi.fn(async (_path: string, _options: RequestInit) =>
 			Response.json({ data: reply }),
 		);
@@ -806,8 +817,25 @@ describe("device panel handlers", () => {
 		expect(control("#expected-problem").textContent).toContain("16 to 128");
 		expect(request).toHaveBeenCalledTimes(1);
 		control("#expected-key").value = "correct-horse-battery-staple";
+		// Returning to the tab makes the dashboard stale until it refreshes.
+		view.fresh = false;
+		expected.updateExpected(view);
+		expect(control("#expected-add").disabled).toBe(true);
+		expect(control("#expected-list").inert).toBe(true);
 		submit();
+		expect(request).toHaveBeenCalledTimes(1);
+		view.fresh = true;
+		expected.updateExpected(view);
+		expect(control("#expected-list").inert).toBe(false);
+		submit();
+		// A reply that arrives while the dashboard is stale must not unlock the form.
+		view.fresh = false;
+		expected.updateExpected(view);
 		await vi.waitFor(() => expect(control("#expected-form").reset).toHaveBeenCalled());
+		expect(control("#expected-add").disabled).toBe(true);
+		view.fresh = true;
+		expected.updateExpected(view);
+		expect(control("#expected-add").disabled).toBe(false);
 		const { body } = request.mock.calls[1][1];
 		expect(typeof body === "string" && JSON.parse(body)).toEqual({
 			scope: "lab",

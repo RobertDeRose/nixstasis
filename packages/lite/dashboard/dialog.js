@@ -1,5 +1,6 @@
 /** @fileoverview Confirm administrative changes to device enrollment. */
 
+import { enrollmentKey, pairingCode } from "../src/constants.ts";
 import { el, message, text } from "./dom.js";
 import { canRevoke, name } from "./state.js";
 
@@ -37,8 +38,8 @@ export function ask(action, d, scope) {
 	code.disabled = el("pair").hidden = !pairing;
 	code.type = d.keyed ? "password" : "text";
 	code.placeholder = d.keyed ? "" : "12 hexadecimal digits";
-	code.pattern = d.keyed ? "[!-~]{12,128}" : "[a-fA-F0-9]{12}";
-	const proof = d.keyed ? "enrollment key" : "code from the device";
+	code.pattern = d.keyed ? pairingCode.source + "|" + enrollmentKey.source : pairingCode.source;
+	const proof = d.keyed ? "enrollment key or pairing code" : "code from the device";
 	text(el("code-label"), d.keyed ? "Enrollment key or pairing code" : "Device pairing code");
 	confirm.disabled = false;
 	message("problem");

@@ -20,6 +20,8 @@ let owner;
 /** Group shown in the dialog, which every edit names. */
 let scope = "";
 let busy = false;
+/** Whether the dashboard is waiting for a current snapshot, which blocks edits. */
+let stale = true;
 
 /**
  * Splits pasted MAC addresses on whitespace, commas or semicolons.
@@ -37,8 +39,15 @@ export function parseMacs(value) {
 /** @param {View|null} view Latest state. Closes the dialog when the operator changes. */
 export function updateExpected(view) {
 	open.hidden = !view?.model.admin || location.hash.startsWith("#review");
-	open.disabled = !view?.fresh;
+	stale = !view?.fresh;
+	open.disabled = stale;
+	lock();
 	if (owner && (owner !== view?.visitKey || !view.model.admin)) close();
+}
+
+/** Blocks edits during a request and until a stale dashboard refreshes. Keeps the entered text. */
+function lock() {
+	add.disabled = list.inert = busy || stale;
 }
 
 /** Clears the key as soon as the dialog closes. */
@@ -89,9 +98,10 @@ function show({ scope: current, devices }) {
  * @param {(() => void)=} done Runs after a confirmed edit.
  */
 async function load(request, done) {
-	if (busy) return;
+	if (busy || stale) return;
 	const current = owner;
-	busy = add.disabled = list.inert = true;
+	busy = true;
+	lock();
 	message("expected-problem");
 	try {
 		const expected = await request();
@@ -103,7 +113,8 @@ async function load(request, done) {
 		if (request === fetchExpected) text(el("expected-count"), "The list could not be loaded.");
 		message("expected-problem", error instanceof Error ? error.message : "Service unavailable");
 	} finally {
-		busy = add.disabled = list.inert = false;
+		busy = false;
+		lock();
 	}
 }
 

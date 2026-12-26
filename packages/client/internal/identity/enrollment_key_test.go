@@ -44,6 +44,7 @@ func TestLoadEnrollmentKey(t *testing.T) {
 		{content: longest + "k", mode: 0o600},
 		{content: "two words are not a key", mode: 0o600},
 		{content: key + "\n" + key, mode: 0o600},
+		{content: key + strings.Repeat("\n", maxEnrollmentKeyBytes) + key, mode: 0o600},
 	} {
 		if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
 			t.Fatal(err)

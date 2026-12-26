@@ -11,6 +11,9 @@ import (
 	"syscall"
 )
 
+// maxEnrollmentKeyBytes bounds the key file, leaving room for line endings after the longest key.
+const maxEnrollmentKeyBytes = 256
+
 // enrollmentKeyPattern matches the keys that the Lite Worker accepts.
 var enrollmentKeyPattern = regexp.MustCompile(`^[\x21-\x7e]{16,128}$`)
 
@@ -44,12 +47,12 @@ func LoadEnrollmentKey(path string) (string, error) {
 	if info.Mode().Perm()&0o007 != 0 {
 		return "", errors.New("enrollment key must not be accessible to other users")
 	}
-	data, err := io.ReadAll(io.LimitReader(file, 256))
+	data, err := io.ReadAll(io.LimitReader(file, maxEnrollmentKeyBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read enrollment key: %w", err)
 	}
 	key := strings.TrimRight(string(data), "\r\n")
-	if !enrollmentKeyPattern.MatchString(key) {
+	if len(data) > maxEnrollmentKeyBytes || !enrollmentKeyPattern.MatchString(key) {
 		return "", errors.New("enrollment key must be 16 to 128 printable ASCII characters without spaces")
 	}
 	return key, nil

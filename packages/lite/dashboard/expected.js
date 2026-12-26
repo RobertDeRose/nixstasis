@@ -151,6 +151,7 @@ export function bindExpected(getView) {
 			message("expected-problem", problem);
 			return;
 		}
+		const entered = [macs.value, key.value];
 		void load(
 			() =>
 				editExpected({
@@ -162,6 +163,8 @@ export function bindExpected(getView) {
 			() => {
 				const count = parsed.macs.length;
 				announce(count + (count === 1 ? " device" : " devices") + " pre-approved.");
+				// Keep anything entered for the next batch while this request ran.
+				if (macs.value !== entered[0] || key.value !== entered[1]) return;
 				form.reset();
 				macs.focus();
 			},

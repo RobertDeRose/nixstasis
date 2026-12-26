@@ -843,6 +843,13 @@ describe("device panel handlers", () => {
 			macs: ["aa:bb:cc:dd:ee:ff"],
 			key: "correct-horse-battery-staple",
 		});
+		// The next batch can be entered while this one is saved.
+		control("#expected-form").reset.mockClear();
+		submit();
+		control("#expected-macs").value = "11:22:33:44:55:66";
+		await vi.waitFor(() => expect(control("#expected-add").disabled).toBe(false));
+		expect(request).toHaveBeenCalledTimes(3);
+		expect(control("#expected-form").reset).not.toHaveBeenCalled();
 		expected.updateExpected({ ...view, visitKey: "another operator" });
 		expect(control("#expected").open).toBe(false);
 		// The Worker's group wins over an older snapshot, and a failed read never looks like loading.

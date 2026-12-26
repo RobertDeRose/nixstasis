@@ -95,7 +95,8 @@ See [Native SSH](lite.md#native-ssh) for the optional dedicated daemon and host 
 
 ## Point the client at the server
 
-Set these in `/etc/nixstasis/config.yaml`, or with the matching environment variable:
+Set these in `/etc/nixstasis/config.yaml`, or with the matching environment variable. The environment variable takes
+precedence unless it is empty.
 
 - **`api.url`** (`NIXSTASIS_API_URL`): the server's HTTPS address, such as `https://nixstasis.<base-domain>`. The default
   is `https://localhost:4000`. It cannot include a username or password, a query string, or a fragment, and an invalid

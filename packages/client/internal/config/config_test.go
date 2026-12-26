@@ -255,6 +255,47 @@ lite:
 	}
 }
 
+// TestLoadEmptySections checks that a section with nothing under it behaves as if it were omitted.
+func TestLoadEmptySections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("NIXSTASIS_CONFIG_FILE", path)
+	load := func(content string) (*Config, error) {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load()
+	}
+	const empty = "api:\n  # url: https://file.example\nidentity:\nlite: null\nlog: {}\nfrp:\n  server_port: 7001\n"
+
+	for _, name := range []string{"API_URL", "IDENTITY_INTERFACE", "IDENTITY_NAME_PREFIX", "LITE_ENABLED", "LITE_CLOUDFLARED_PATH", "LOG_LEVEL", "FRP_SERVER_ADDR", "FRP_SERVER_PORT"} {
+		t.Setenv("NIXSTASIS_"+name, "")
+	}
+	cfg, err := load(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.API.URL != "https://localhost:4000" || cfg.Lite.CloudflaredPath != "/usr/bin/cloudflared" || cfg.Log.Level != "info" || cfg.FRP.ServerPort != 7001 {
+		t.Errorf("defaults below empty sections = %+v", cfg)
+	}
+
+	t.Setenv("NIXSTASIS_API_URL", "https://env.example")
+	t.Setenv("NIXSTASIS_IDENTITY_INTERFACE", "eth9")
+	t.Setenv("NIXSTASIS_LITE_ENABLED", "true")
+	t.Setenv("NIXSTASIS_LOG_LEVEL", "debug")
+	t.Setenv("NIXSTASIS_FRP_SERVER_ADDR", "frps.env.example")
+	cfg, err = load(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.API.URL != "https://env.example" || cfg.Identity.Interface != "eth9" || !cfg.Lite.Enabled || cfg.Log.Level != "debug" || cfg.FRP.ServerAddr != "frps.env.example" || cfg.FRP.ServerPort != 7001 {
+		t.Errorf("environment below empty sections = %+v", cfg)
+	}
+
+	if _, err := load("api: https://file.example\n"); err == nil {
+		t.Error("Load accepted text in place of the api section")
+	}
+}
+
 // TestLoadNamePrefix checks the default, the order of sources and values that Load must reject.
 func TestLoadNamePrefix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")

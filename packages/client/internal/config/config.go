@@ -238,6 +238,9 @@ func Load() (*Config, error) {
 			return nil, err
 		}
 	}
+	if err := openEmptySections(v); err != nil {
+		return nil, err
+	}
 
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
@@ -251,6 +254,19 @@ func Load() (*Config, error) {
 
 	NormalizeFRPConfig(&cfg.FRP)
 	return &cfg, nil
+}
+
+// openEmptySections makes a section with nothing under it behave as if it were omitted.
+// YAML reads such a section as null, and Viper then uses its defaults without checking the environment.
+func openEmptySections(v *viper.Viper) error {
+	sections := map[string]any{}
+	for _, key := range v.AllKeys() {
+		// AllKeys lists single settings, so a key that returns a map is an empty section with defaults.
+		if _, ok := v.Get(key).(map[string]any); ok {
+			sections[key] = map[string]any{}
+		}
+	}
+	return v.MergeConfigMap(sections)
 }
 
 // resolveNamePrefix returns the prefix from the environment, the config file or the default, in that order.

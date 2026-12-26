@@ -210,7 +210,8 @@ func TestPollOnceStartsFRPWithSelectedRouteProfile(t *testing.T) {
 	}}
 	frpManager := &fakeFRPController{}
 	cfg := &config.Config{
-		Scripts: config.ScriptsConfig{Dir: t.TempDir()},
+		Identity: config.IdentityConfig{NamePrefix: "ckp"},
+		Scripts:  config.ScriptsConfig{Dir: t.TempDir()},
 		FRP: config.FRPConfig{
 			ServerAddr: "frps.example",
 			Profiles: map[string]config.FRPRouteProfile{
@@ -229,8 +230,14 @@ func TestPollOnceStartsFRPWithSelectedRouteProfile(t *testing.T) {
 	if got := client.payload.Device.Identity.MACAddress; got != "02:00:00:00:00:01" {
 		t.Fatalf("heartbeat MAC = %q, want %q", got, "02:00:00:00:00:01")
 	}
+	if got := client.payload.Device.Identity.Name; got != "ckp-020000000001" {
+		t.Fatalf("heartbeat name = %q, want the configured prefix", got)
+	}
 	if frpManager.startCalls != 1 {
 		t.Fatalf("start calls = %d, want 1", frpManager.startCalls)
+	}
+	if got := frpManager.startedConfig.Name; got != "atom-device1" {
+		t.Fatalf("FRP name = %q, want the fixed atom- prefix", got)
 	}
 	if frpManager.startedConfig.SelectedProfileName != "bootstrap" || frpManager.startedConfig.SelectedProfileVersion != 1 {
 		t.Fatalf("selected profile = %q/%d", frpManager.startedConfig.SelectedProfileName, frpManager.startedConfig.SelectedProfileVersion)

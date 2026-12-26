@@ -137,9 +137,12 @@ the device has no `lite.host`, and is hidden when it matches the title. The Work
 `schema_definition` and `metadata`.
 
 An optional `enrollment_key` holds 16 to 128 printable ASCII characters without spaces. The Worker stores
-only an HMAC of the key derived from `TUNNEL_SEED` and clears it on approval or rejection.
+only an HMAC of the key derived from `TUNNEL_SEED` and clears it on approval or rejection. Send the key
+with every retry while the device is pending. Each retry replaces the stored digest, or clears it if the
+key is omitted.
 
 - A [pre-approved](#pre-approved-devices) MAC with the matching key is approved in the same request.
+  If its entry changes during the request, the device can stay pending until the next retry.
 - Pending registration returns HTTP 201 with `id`, `approval_status: "pending"` and `registration_token`.
   The pairing code is the first 12 hexadecimal digits of the proof's SHA-256 digest.
 - Approval assigns the administrator's scope. Retry with the same MAC and credentials to receive HTTP 201

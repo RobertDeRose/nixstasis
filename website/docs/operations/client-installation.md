@@ -112,8 +112,17 @@ Set these in `/etc/nixstasis/config.yaml`, or with the matching environment vari
   client with an error.
 - **`identity.name_prefix`** (`NIXSTASIS_IDENTITY_NAME_PREFIX`): the device registers with this prefix, a hyphen and its
   MAC without colons, such as `atom-001122334455`. The default is `atom`. Use 1 to 32 letters, digits, `_`, `.` or `-`,
-  starting with a letter or digit. Any other value stops the client with an error. The names of Full remote access
-  routes always start with `atom-`.
+  starting with a letter or digit. Any other value stops the client with an error. In YAML, quote a prefix that reads as
+  a number or boolean, such as `"0012"`. The names of Full remote access routes always start with `atom-`.
+
+  Set the prefix before the device first registers. Later changes depend on the control plane:
+
+  - **Full** stores the new name when the device
+    [registers again](secret-rotation.md#device-runtime-tokens). The name is also the device's product name, which alert
+    rules, schemas and reports match exactly. Until you point them at the new name, existing alert rules no longer run
+    for the device and existing reports omit it, including its earlier telemetry.
+  - **Lite** keeps the name from the first registration until you
+    [reset the device identity](lite.md#reset-the-device-identity).
 
 The client always checks the server's certificate and hostname. If your server uses a private CA, either add its
 public certificate to the device's OS trust store, or point Go's `SSL_CERT_FILE` at a PEM bundle. The packaged systemd

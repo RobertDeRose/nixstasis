@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -251,5 +252,37 @@ lite:
 	}
 	if !reflect.DeepEqual(cfg.Lite, want) {
 		t.Errorf("Lite config = %+v", cfg.Lite)
+	}
+}
+
+// TestLoadNamePrefix checks the default, an override and names that the Lite Worker would discard.
+func TestLoadNamePrefix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("NIXSTASIS_CONFIG_FILE", path)
+	load := func(content string) (string, error) {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load()
+		if err != nil {
+			return "", err
+		}
+		return cfg.Identity.NamePrefix, nil
+	}
+
+	longest := strings.Repeat("a", 32)
+	for content, want := range map[string]string{
+		"identity: {interface: eth0}":              "atom",
+		"identity: {name_prefix: ckp}":             "ckp",
+		"identity: {name_prefix: " + longest + "}": longest,
+	} {
+		if got, err := load(content); err != nil || got != want {
+			t.Errorf("Load(%q) prefix = %q, %v; want %q", content, got, err, want)
+		}
+	}
+	for _, prefix := range []string{"", "-ckp", "front door", "ckp/1", "ckp\\n", longest + "a"} {
+		if _, err := load(`identity: {name_prefix: "` + prefix + `"}`); err == nil || !strings.Contains(err.Error(), "identity.name_prefix") {
+			t.Errorf("Load accepted name prefix %q: %v", prefix, err)
+		}
 	}
 }

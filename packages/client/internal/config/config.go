@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -22,7 +23,11 @@ const (
 	defaultFRPCConfig         = "/usr/share/nixstasis/frpc.toml"
 	defaultSSHAuthoritySocket = "/run/nixstasis/ssh-authority.sock"
 	defaultCommandPolicyPath  = "/etc/nixstasis/command-policy.json"
+	defaultNamePrefix         = "atom"
 )
+
+// namePrefix keeps the prefix, a hyphen and the MAC within the 64 characters the Lite Worker accepts.
+var namePrefix = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,31}$`)
 
 // Config holds the top-level configuration structure.
 type Config struct {
@@ -51,6 +56,9 @@ type IdentityConfig struct {
 	// Interface names the network interface whose MAC identifies the device.
 	// Empty detects the interface that routes to api.url, retrying with backoff.
 	Interface string `mapstructure:"interface"`
+	// NamePrefix starts the reported device name, <prefix>-<mac>. It does not affect Full remote access names.
+	// It must match [a-zA-Z0-9][a-zA-Z0-9_.-]{0,31}.
+	NamePrefix string `mapstructure:"name_prefix"`
 }
 
 // PollConfig holds configuration for the polling loop.
@@ -158,6 +166,7 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("api.url", "https://localhost:4000")
 	v.SetDefault("api.allow_loopback_http", false)
 	v.SetDefault("identity.interface", "")
+	v.SetDefault("identity.name_prefix", defaultNamePrefix)
 	v.SetDefault("identity.icon_path", "")
 	v.SetDefault("identity.dark_icon_path", "")
 	v.SetDefault("poll.interval", 10*time.Second)
@@ -231,6 +240,9 @@ func Load() (*Config, error) {
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, err
+	}
+	if !namePrefix.MatchString(cfg.Identity.NamePrefix) {
+		return nil, fmt.Errorf("identity.name_prefix %q must match %s", cfg.Identity.NamePrefix, namePrefix)
 	}
 
 	NormalizeFRPConfig(&cfg.FRP)

@@ -20,7 +20,6 @@ import (
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/commandpolicy"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/commands"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
-	"github.com/RobertDeRose/nixstasis/packages/client/internal/identity"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/telemetry"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/transport"
@@ -178,7 +177,7 @@ func TestRuntimeFRPConfigDerivesDeviceIdentityAndPreservesOtherConfiguredValues(
 
 	got := runtimeFRPConfig(base, "11111111-2222-3333-4444-555555555555")
 
-	wantName := identity.GenerateDeviceName("11111111-2222-3333-4444-555555555555")
+	wantName := "atom-11111111222233334444555555555555"
 	if got.Name != wantName {
 		t.Fatalf("runtimeFRPConfig() name = %q, want device-bound %q", got.Name, wantName)
 	}
@@ -556,7 +555,7 @@ func TestRuntimeFRPConfigFallsBackToGeneratedDeviceIDNameOnly(t *testing.T) {
 	uuid := "11111111-2222-3333-4444-555555555555"
 
 	got := runtimeFRPConfig(base, uuid)
-	want := identity.GenerateDeviceName(uuid)
+	want := "atom-11111111222233334444555555555555"
 
 	if got.Name != want {
 		t.Fatalf("runtimeFRPConfig() name = %q, want %q", got.Name, want)

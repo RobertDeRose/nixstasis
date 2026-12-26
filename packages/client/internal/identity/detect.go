@@ -97,8 +97,8 @@ func getIPFromInterfaces() (string, error) {
 	return "", errors.New("no valid IP address found")
 }
 
-// GenerateDeviceName creates the atom-<normalized-id> name.
-func GenerateDeviceName(id string) string {
+// GenerateDeviceName creates the <prefix>-<normalized-id> name.
+func GenerateDeviceName(prefix, id string) string {
 	var builder strings.Builder
 	for _, char := range id {
 		switch {
@@ -111,5 +111,5 @@ func GenerateDeviceName(id string) string {
 		}
 	}
 
-	return "atom-" + builder.String()
+	return prefix + "-" + builder.String()
 }

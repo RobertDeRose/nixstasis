@@ -127,7 +127,9 @@ Device requests use POST under `/api/v1/devices/`. Heartbeats and button events 
 `register` accepts `mac_address` (six colon-separated hexadecimal pairs), `registration_token` (proof)
 and `replacement_token` (proposed runtime token). Use two distinct 43-character unpadded base64url strings.
 An optional `product_name` matching `^[A-Za-z0-9_.-]{1,64}$` supplies the device name. Otherwise the Worker
-uses the lowercase MAC. It ignores the shared client's `schema_definition` and `metadata`.
+uses the lowercase MAC. The client builds this name from
+[`identity.name_prefix`](../operations/client-installation.md#point-the-client-at-the-server). The dashboard shows it until
+a heartbeat supplies `lite.label`. The Worker ignores the shared client's `schema_definition` and `metadata`.
 
 - Pending registration returns HTTP 201 with `id`, `approval_status: "pending"` and `registration_token`.
   The pairing code is the first 12 hexadecimal digits of the proof's SHA-256 digest.

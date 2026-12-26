@@ -46,6 +46,10 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
+				mac, _ := body["mac_address"].(string)
+				if want := "door-" + strings.ReplaceAll(mac, ":", ""); body["product_name"] != want {
+					t.Errorf("product_name = %v, want %q", body["product_name"], want)
+				}
 				token, ok := body["replacement_token"].(string)
 				if !ok || token == "" {
 					t.Error("missing prepared runtime token")
@@ -64,7 +68,7 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := runRegisterWithClient(client, false, func(string) (string, error) { return identity.GetPrimaryMAC(identityInterface) }); err != nil {
+			if err := runRegisterWithClient(client, false, "door", func(string) (string, error) { return identity.GetPrimaryMAC(identityInterface) }); err != nil {
 				t.Fatal(err)
 			}
 			credentials, err := identity.NewStore(identityPath).Load()
@@ -317,7 +321,7 @@ func TestLiteRegistrationRetryAfterSaveFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runRegisterWithClient(client, true, detectMAC(firstMAC)); err == nil || !strings.Contains(err.Error(), "failed to save credentials") {
+	if err := runRegisterWithClient(client, true, "atom", detectMAC(firstMAC)); err == nil || !strings.Contains(err.Error(), "failed to save credentials") {
 		t.Fatalf("expected identity save failure, got %v", err)
 	}
 	saved, err := recoveryStore.LoadEnrollment()
@@ -327,7 +331,7 @@ func TestLiteRegistrationRetryAfterSaveFailure(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := runRegisterWithClient(client, true, detectMAC(otherMAC)); err != nil {
+	if err := runRegisterWithClient(client, true, "atom", detectMAC(otherMAC)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := runtimeStore.Load()

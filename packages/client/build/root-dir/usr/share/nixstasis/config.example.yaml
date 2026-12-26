@@ -5,6 +5,8 @@ identity:
   # Interface whose MAC identifies the device. Empty detects the interface that
   # routes to api.url, retrying with exponential backoff until one exists.
   interface: ""
+  # The device registers as <name_prefix>-<mac>.
+  name_prefix: "atom"
 
 poll:
   interval: 30s

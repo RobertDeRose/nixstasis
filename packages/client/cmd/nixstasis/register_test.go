@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json/v2"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,10 +18,8 @@ import (
 // TestSuccessfulRegistrationRetainsRuntimeCredentials verifies that enrollment
 // saves the exchanged device UUID and runtime token. A separate enrollment-proof
 // file is removed, but a shared proof/identity path must retain the new credentials.
-// The test uses a local server and skips hosts without a usable MAC address.
+// The test uses a local server and a saved MAC, so it does not depend on host interfaces.
 func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
-	identityInterface := testIdentityInterface(t)
-
 	const uuid = "550e8400-e29b-41d4-a716-446655440000"
 	for _, name := range []string{"separate paths", "shared path", "lexical alias"} {
 		t.Run(name, func(t *testing.T) {
@@ -38,6 +35,9 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 			}
 			t.Setenv("NIXSTASIS_IDENTITY_PATH", identityPath)
 			t.Setenv("NIXSTASIS_REGISTRATION_PATH", registrationPath)
+			if err := identity.NewStore(registrationPath).SaveEnrollment(identity.Enrollment{Token: identity.NewToken(), MACAddress: firstMAC}); err != nil {
+				t.Fatal(err)
+			}
 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]any
@@ -46,9 +46,8 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				mac, _ := body["mac_address"].(string)
 				schema, _ := body["schema_definition"].(map[string]any)
-				if want := "door-" + strings.ReplaceAll(mac, ":", ""); body["product_name"] != want || schema["product"] != want {
+				if want := "door-020000000001"; body["product_name"] != want || schema["product"] != want {
 					t.Errorf("product_name = %v, schema product = %v, want %q", body["product_name"], schema["product"], want)
 				}
 				token, ok := body["replacement_token"].(string)
@@ -66,7 +65,7 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 			defer server.Close()
 			cfg := &config.Config{
 				API:      config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true},
-				Identity: config.IdentityConfig{Interface: identityInterface, NamePrefix: "door"},
+				Identity: config.IdentityConfig{NamePrefix: "door"},
 			}
 			if err := runRegister(cfg); err != nil {
 				t.Fatal(err)
@@ -75,8 +74,8 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 			if err != nil {
 				t.Fatalf("runtime identity was removed: %v", err)
 			}
-			if credentials.MACAddress == "" {
-				t.Fatal("registered MAC was not saved with the runtime credentials")
+			if credentials.MACAddress != firstMAC {
+				t.Fatalf("saved MAC = %q, want %q", credentials.MACAddress, firstMAC)
 			}
 			if credentials.UUID != uuid || len(credentials.Token) != 43 {
 				t.Fatal("runtime credentials were not persisted")
@@ -231,23 +230,6 @@ func TestPrepareRegistrationRejectsInvalidStatePath(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected invalid registration state path to stop registration")
 	}
-}
-
-// testIdentityInterface returns an up, non-loopback host interface with a MAC,
-// skipping the test when the host has none.
-func testIdentityInterface(t *testing.T) string {
-	t.Helper()
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		t.Skipf("list network interfaces: %v", err)
-	}
-	for _, iface := range interfaces {
-		if iface.Flags&net.FlagLoopback == 0 && iface.Flags&net.FlagUp != 0 && len(iface.HardwareAddr) > 0 {
-			return iface.Name
-		}
-	}
-	t.Skip("registration requires a network interface with a MAC address")
-	return ""
 }
 
 const (

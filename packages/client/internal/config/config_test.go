@@ -277,6 +277,7 @@ func TestLoadNamePrefix(t *testing.T) {
 		"identity: {interface: eth0}":              "atom",
 		"identity: {name_prefix: ckp}":             "ckp",
 		`identity: {name_prefix: "0012"}`:          "0012",
+		`identity.name_prefix: "0012"`:             "0012",
 		"identity: {name_prefix: " + longest + "}": longest,
 	} {
 		if got, err := load(content); err != nil || got != want {
@@ -289,16 +290,18 @@ func TestLoadNamePrefix(t *testing.T) {
 		}
 	}
 	for _, value := range []string{"0012", "+123", "1.10", "true", "null", ""} {
-		if got, err := load("identity:\n  name_prefix: " + value); err == nil || !strings.Contains(err.Error(), "identity.name_prefix") {
-			t.Errorf("Load accepted unquoted name prefix %q as %q: %v", value, got, err)
+		for _, key := range []string{"identity:\n  name_prefix: ", "identity.name_prefix: "} {
+			if got, err := load(key + value); err == nil || !strings.Contains(err.Error(), "identity.name_prefix") {
+				t.Errorf("Load(%q) prefix = %q, %v; want an error", key+value, got, err)
+			}
 		}
 	}
 
 	// The environment takes precedence over the file and is always text.
-	for value, prefix := range map[string]string{"12": "ckp", "null": "0012"} {
-		t.Setenv("NIXSTASIS_IDENTITY_NAME_PREFIX", prefix)
-		if got, err := load("identity: {name_prefix: " + value + "}"); err != nil || got != prefix {
-			t.Errorf("Load(%s) with environment prefix %q = %q, %v", value, prefix, got, err)
+	t.Setenv("NIXSTASIS_IDENTITY_NAME_PREFIX", "0012")
+	for _, content := range []string{"", "identity:", "identity: {name_prefix: 12}", "identity: {name_prefix: null}"} {
+		if got, err := load(content); err != nil || got != "0012" {
+			t.Errorf("Load(%q) with environment prefix 0012 = %q, %v", content, got, err)
 		}
 	}
 	t.Setenv("NIXSTASIS_IDENTITY_NAME_PREFIX", "front door")

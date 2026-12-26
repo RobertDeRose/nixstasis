@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -159,6 +160,7 @@ type LogConfig struct {
 
 // setDefaults creates a fresh Viper instance with defaults for every
 // configuration section, including automatic identity interface detection.
+// resolveNamePrefix supplies the default for identity.name_prefix.
 func setDefaults() *viper.Viper {
 	v := viper.New()
 
@@ -166,7 +168,6 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("api.url", "https://localhost:4000")
 	v.SetDefault("api.allow_loopback_http", false)
 	v.SetDefault("identity.interface", "")
-	v.SetDefault("identity.name_prefix", defaultNamePrefix)
 	v.SetDefault("identity.icon_path", "")
 	v.SetDefault("identity.dark_icon_path", "")
 	v.SetDefault("poll.interval", 10*time.Second)
@@ -205,6 +206,7 @@ func GetDefaultConfig() (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal default config: %w", err)
 	}
+	cfg.Identity.NamePrefix = defaultNamePrefix
 
 	NormalizeFRPConfig(&cfg.FRP)
 	return &cfg, nil
@@ -241,19 +243,32 @@ func Load() (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, err
 	}
-	// Check the YAML value itself: Unmarshal turns 0012 into "10", and Viper replaces null with the default.
-	if section, ok := v.Get("identity").(map[string]any); ok && os.Getenv("NIXSTASIS_IDENTITY_NAME_PREFIX") == "" {
-		value, set := section["name_prefix"]
-		if _, text := value.(string); set && !text {
-			return nil, errors.New("identity.name_prefix must be text: quote numbers and booleans, or omit it to use the default")
-		}
+	prefix, err := resolveNamePrefix(v)
+	if err != nil {
+		return nil, err
 	}
-	if !namePrefix.MatchString(cfg.Identity.NamePrefix) {
-		return nil, fmt.Errorf("identity.name_prefix %q must match %s", cfg.Identity.NamePrefix, namePrefix)
-	}
+	cfg.Identity.NamePrefix = prefix
 
 	NormalizeFRPConfig(&cfg.FRP)
 	return &cfg, nil
+}
+
+// resolveNamePrefix returns the prefix from the environment, the config file or the default, in that order.
+// A Viper default would hide a blank YAML value, and Unmarshal would turn 0012 into "10".
+func resolveNamePrefix(v *viper.Viper) (string, error) {
+	const key = "identity.name_prefix"
+	value := v.Get(key)
+	if value == nil && !slices.Contains(v.AllKeys(), key) {
+		return defaultNamePrefix, nil
+	}
+	prefix, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("%s must be text: quote numbers and booleans, or omit it to use the default", key)
+	}
+	if !namePrefix.MatchString(prefix) {
+		return "", fmt.Errorf("%s %q must match %s", key, prefix, namePrefix)
+	}
+	return prefix, nil
 }
 
 // IdentityPath returns the canonical identity file path.

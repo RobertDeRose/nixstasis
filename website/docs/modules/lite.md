@@ -97,6 +97,10 @@ The Worker decides who can connect. The agent controls which local service the t
 
 ## Entry points
 
+- `src/expected.ts` owns pre-approved devices, enrollment key digests and the rules for matching and using up
+  an entry. D1 keeps the entries in `expected_devices` and a pending device's key digest in
+  `devices.key_hash`. `register` in `src/devices.ts` approves a listed device and removes its entry in one
+  transaction. `dashboard/expected.js` edits the list and blocks changes while the dashboard is stale.
 - [Client CLI](client-cli.md) uses `nixstasis register` for enrollment. `nixstasis pairing-code` reads the
   pending proof locally. With `lite.enabled`, `nixstasis poll` enters `lite.Run` before periodic script discovery or
   command handling. A local button handler invokes `nixstasis button-pressed`.
@@ -122,8 +126,9 @@ The Worker decides who can connect. The agent controls which local service the t
 
 ## Boundaries
 
-- An administrator matches the pending code and assigns the device to their scope. Approval binds the proposed
-  runtime token. A retry cannot substitute another token. Subsequent device requests require the runtime credential.
+- An administrator supplies the pairing code or enrollment key and assigns the device to their scope.
+  Approval binds the proposed runtime token. A retry cannot substitute another token. Subsequent
+  device requests require the runtime credential.
 - Operator actions require a verified Access identity and an individual or group role under the
   [operator map rules](../reference/lite.md#operator-map). Writes require a matching origin
   and `X-Lite-Action: 1`. Administrators can pin host keys. Opening SSH also requires explicit `ssh` permission.

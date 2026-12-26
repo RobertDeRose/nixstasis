@@ -1,6 +1,6 @@
 /** @fileoverview Same-origin dashboard requests and operator response validation. */
 
-import { deviceListLimit, uuid } from "../src/constants.ts";
+import { deviceListLimit, expectedLimit, macAddress, uuid } from "../src/constants.ts";
 import {
 	activityLimit,
 	historyLimit,
@@ -66,7 +66,9 @@ function validDevice(d) {
 		(!d.iconHash && d.darkIconHash !== null) ||
 		!Number.isFinite(d.lastSeen) ||
 		!(d.pressedAt === null || Number.isFinite(d.pressedAt)) ||
-		![d.online, d.pending, d.sharedIp, d.web, d.failed].every((v) => typeof v === "boolean")
+		![d.online, d.pending, d.keyed, d.sharedIp, d.web, d.failed].every(
+			(v) => typeof v === "boolean",
+		)
 	)
 		return false;
 	const { session, ssh } = d;
@@ -308,6 +310,42 @@ export function postReview(key, add, ids) {
 			body: JSON.stringify({ key, add, ids }),
 		},
 		validReviewEdit,
+	);
+}
+
+/**
+ * @param {any} value Untrusted list of pre-approved devices.
+ * @return {value is import("../src/operator.ts").Expected} Whether every row can be shown and removed.
+ */
+export function validExpected(value) {
+	return (
+		typeof value?.scope === "string" &&
+		Array.isArray(value.devices) &&
+		value.devices.length <= expectedLimit &&
+		value.devices.every(
+			(/** @type {any} */ row) => typeof row?.mac === "string" && macAddress.test(row.mac),
+		)
+	);
+}
+
+/** @return {Promise<import("../src/operator.ts").Expected>} Devices waiting to register in this scope. */
+export function fetchExpected() {
+	return request("/expected", {}, validExpected);
+}
+
+/**
+ * @param {{scope:string, add:boolean, macs:string[], key?:string}} edit Devices to add or remove.
+ * @return {Promise<import("../src/operator.ts").Expected>} The list after the edit.
+ */
+export function editExpected(edit) {
+	return request(
+		"/expected",
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json", "X-Lite-Action": "1" },
+			body: JSON.stringify(edit),
+		},
+		validExpected,
 	);
 }
 

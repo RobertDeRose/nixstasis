@@ -25,6 +25,8 @@ export type Device = {
 	proof_hash: string | null;
 	proposed_hash: string | null;
 	runtime_hash: string | null;
+	/** Keyed digest of the enrollment key from the latest pending registration. */
+	key_hash: string | null;
 	last_seen: number;
 	/** Capability flags from the latest heartbeat, encoded as 0 or 1. */
 	web: number;

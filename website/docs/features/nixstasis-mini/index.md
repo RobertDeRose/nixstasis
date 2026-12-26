@@ -6,7 +6,8 @@ The original plan is in the [design record](design.md).
 
 ## What changed for users
 
-- An administrator checks the MAC and the device's pairing code before admitting it to their scope.
+- An administrator checks the MAC and the device's enrollment key or pairing code before admitting it to
+  their scope. They can also [pre-approve devices](../../operations/lite.md#pre-approve-devices) by MAC and key.
 - A device can supply a [custom icon](../../operations/lite.md#set-a-device-icon) and an optional
   dark theme version. Operators can set a shared display name or restore the reported name for
   approved devices in their scope. An optional local handler can apply edits on the device
@@ -48,6 +49,9 @@ even if polling stalls.
 
 ## Differences from the design
 
+The design approves every device by its pairing code. An enrollment key can replace that code and allows
+approval before the device registers.
+
 The dashboard extends the detail menu to device rows and offers bulk actions from Review as well
 as Devices. The implementation also makes the following failure and access rules explicit.
 
@@ -68,7 +72,7 @@ native SSH and recovery. See the [Lite reference](../../reference/lite.md) for b
 ## Not included
 
 Lite omits remote script installation, provisioning and the Full command queue. A pairing code proves possession of
-the pending enrollment. Device integrations handle factory identity verification and button debouncing.
+the pending enrollment. An enrollment key shared by several devices does not identify one of them. Device integrations handle factory identity verification and button debouncing.
 
 ## Tests
 

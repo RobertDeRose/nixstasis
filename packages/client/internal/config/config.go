@@ -112,6 +112,9 @@ type LiteConfig struct {
 	WebRoutes []LiteWebRoute `mapstructure:"web_routes"`
 	// CloudflaredPath is the absolute path to the cloudflared executable.
 	CloudflaredPath string `mapstructure:"cloudflared_path"`
+	// EnrollmentKeyPath optionally names a private local file with the key that approves this device.
+	// Without the file, an administrator needs the pairing code.
+	EnrollmentKeyPath string `mapstructure:"enrollment_key_path"`
 	// Label is optional display text. The Worker stores null unless it matches [a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}.
 	Label string `mapstructure:"label"`
 	// Host is an optional display name. The Worker stores null unless it matches [a-zA-Z0-9][a-zA-Z0-9.-]{0,126}.
@@ -175,6 +178,7 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("lite.ssh_enabled", false)
 	v.SetDefault("lite.dashboard_origin", "")
 	v.SetDefault("lite.name_handler", "")
+	v.SetDefault("lite.enrollment_key_path", "")
 	v.SetDefault("lite.label", "")
 	v.SetDefault("lite.host", "")
 	v.SetDefault("lite.team_name", "")

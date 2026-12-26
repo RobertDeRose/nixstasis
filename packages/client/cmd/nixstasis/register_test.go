@@ -47,8 +47,9 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 					return
 				}
 				mac, _ := body["mac_address"].(string)
-				if want := "door-" + strings.ReplaceAll(mac, ":", ""); body["product_name"] != want {
-					t.Errorf("product_name = %v, want %q", body["product_name"], want)
+				schema, _ := body["schema_definition"].(map[string]any)
+				if want := "door-" + strings.ReplaceAll(mac, ":", ""); body["product_name"] != want || schema["product"] != want {
+					t.Errorf("product_name = %v, schema product = %v, want %q", body["product_name"], schema["product"], want)
 				}
 				token, ok := body["replacement_token"].(string)
 				if !ok || token == "" {
@@ -63,12 +64,11 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			client, err := transport.NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
-			if err != nil {
-				t.Fatal(err)
+			cfg := &config.Config{
+				API:      config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true},
+				Identity: config.IdentityConfig{Interface: identityInterface, NamePrefix: "door"},
 			}
-
-			if err := runRegisterWithClient(client, false, "door", func(string) (string, error) { return identity.GetPrimaryMAC(identityInterface) }); err != nil {
+			if err := runRegister(cfg); err != nil {
 				t.Fatal(err)
 			}
 			credentials, err := identity.NewStore(identityPath).Load()

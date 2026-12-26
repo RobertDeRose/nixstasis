@@ -112,8 +112,9 @@ Set these in `/etc/nixstasis/config.yaml`, or with the matching environment vari
   client with an error.
 - **`identity.name_prefix`** (`NIXSTASIS_IDENTITY_NAME_PREFIX`): the device registers with this prefix, a hyphen and its
   MAC without colons, such as `atom-001122334455`. The default is `atom`. Use 1 to 32 letters, digits, `_`, `.` or `-`,
-  starting with a letter or digit. Any other value stops the client with an error. In YAML, quote a prefix that reads as
-  a number or boolean, such as `"0012"`. The names of Full remote access routes always start with `atom-`.
+  starting with a letter or digit. Any other value stops the client with an error. In YAML, a blank value is also an
+  error, and a prefix that reads as a number or boolean needs quotes, such as `"0012"`. The names of Full remote access
+  routes always start with `atom-`.
 
   Set the prefix before the device first registers. Later changes depend on the control plane:
 

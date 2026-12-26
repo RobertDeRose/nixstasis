@@ -241,9 +241,12 @@ func Load() (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, err
 	}
-	// Unmarshal rewrites unquoted YAML numbers and booleans, for example 0012 becomes "10".
-	if _, ok := v.Get("identity.name_prefix").(string); !ok {
-		return nil, errors.New("identity.name_prefix must be a string; quote numbers and booleans")
+	// Check the YAML value itself: Unmarshal turns 0012 into "10", and Viper replaces null with the default.
+	if section, ok := v.Get("identity").(map[string]any); ok && os.Getenv("NIXSTASIS_IDENTITY_NAME_PREFIX") == "" {
+		value, set := section["name_prefix"]
+		if _, text := value.(string); set && !text {
+			return nil, errors.New("identity.name_prefix must be text: quote numbers and booleans, or omit it to use the default")
+		}
 	}
 	if !namePrefix.MatchString(cfg.Identity.NamePrefix) {
 		return nil, fmt.Errorf("identity.name_prefix %q must match %s", cfg.Identity.NamePrefix, namePrefix)

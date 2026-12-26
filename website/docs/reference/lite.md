@@ -30,16 +30,16 @@ apply to Lite. The [Full device API](openapi/index.md) runs on Phoenix.
 
 All other bindings are secrets with string values.
 
-| Secret                           | Value                                                                                                          |
-|----------------------------------|----------------------------------------------------------------------------------------------------------------|
-| `ACCESS_TEAM`                    | Access team slug, for example `example` in `example.cloudflareaccess.com`.                                     |
-| `ACCESS_AUD`                     | Dashboard Access application audience, 64 lowercase hexadecimal digits.                                        |
-| `OPERATORS`                      | JSON text containing the [operator map](#operator-map).                                                        |
-| `CF_ACCOUNT_ID` and `CF_ZONE_ID` | Cloudflare account and DNS zone IDs, each 32 hexadecimal digits.                                               |
-| `CF_IDP_ID`                      | Entra identity provider ID in Access, a lowercase UUID or 32 hexadecimal digits.                               |
-| `CF_API_TOKEN`                   | Worker token for account tunnels, Access applications and policies, and DNS records in the zone.               |
-| `TUNNEL_ZONE`                    | Bare lowercase DNS zone, for example `example.com`. See [device configuration](#device-configuration).         |
-| `TUNNEL_SEED`                    | 32 random bytes as 64 lowercase hexadecimal digits, used for per-lease secrets and the address encryption key. |
+| Secret                           | Value                                                                                                                                  |
+|----------------------------------|----------------------------------------------------------------------------------------------------------------------------------------|
+| `ACCESS_TEAM`                    | Access team slug, for example `example` in `example.cloudflareaccess.com`.                                                             |
+| `ACCESS_AUD`                     | Dashboard Access application audience, 64 lowercase hexadecimal digits.                                                                |
+| `OPERATORS`                      | JSON text containing the [operator map](#operator-map).                                                                                |
+| `CF_ACCOUNT_ID` and `CF_ZONE_ID` | Cloudflare account and DNS zone IDs, each 32 hexadecimal digits.                                                                       |
+| `CF_IDP_ID`                      | Entra identity provider ID in Access, a lowercase UUID or 32 hexadecimal digits.                                                       |
+| `CF_API_TOKEN`                   | Worker token for account tunnels, Access applications and policies, and DNS records in the zone.                                       |
+| `TUNNEL_ZONE`                    | Bare lowercase DNS zone, for example `example.com`. See [device configuration](#device-configuration).                                 |
+| `TUNNEL_SEED`                    | 32 random bytes as 64 lowercase hexadecimal digits, used for per-lease secrets, the address encryption key and enrollment key digests. |
 
 ### Operator map
 
@@ -145,6 +145,7 @@ key is omitted.
   If its entry changes during the request, the device can stay pending until the next retry.
 - Pending registration returns HTTP 201 with `id`, `approval_status: "pending"` and `registration_token`.
   The pairing code is the first 12 hexadecimal digits of the proof's SHA-256 digest.
+  Keep both credentials for every retry. Changing only one returns HTTP 403 and leaves the enrollment pending.
 - Approval assigns the administrator's scope. Retry with the same MAC and credentials to receive HTTP 201
   with `id`, `approval_status: "approved"` and `api_token` equal to the proposal. A committed token can only
   be recovered by proposing that same token. See [Client Identity](../modules/client-identity.md).
@@ -331,15 +332,17 @@ public IP. An address match grants no access. The following fields can be null.
 ### Pre-approved devices
 
 Only administrators can use this list. It is separate for each scope and holds up to 250 devices.
-`GET /api/operator/expected` returns `scope` and `devices` in `data`. Each device has `mac` and `added`
-(epoch milliseconds). The response never includes keys.
+`GET /api/operator/expected` returns `scope` and `devices` in `data`. Each device has a `mac`.
+The response never includes keys.
 
 `POST /api/operator/expected` requires a matching `Origin` and `X-Lite-Action: 1`. It accepts `scope` from the
-displayed snapshot, `add` (boolean) and `macs` (1–250 addresses). When adding, also send the
-enrollment `key`. Adding a listed device replaces its key. Success returns the updated list. A changed
-scope or full list returns HTTP 409.
+displayed list, `add` (boolean) and `macs` (1–250 addresses). When adding, also send the
+enrollment `key`. Adding a listed device replaces its key and administrator and makes it the newest entry.
+Success returns the updated list. HTTP 409 means that the scope changed or that the list would exceed
+250 different devices.
 
-If two scopes list the same MAC and key, the older entry wins. An entry never replaces an approved device.
+If two scopes list the same MAC and key, the older entry wins. Approving a device by hand uses up only the
+entry in the administrator's own scope. An entry never replaces an approved device.
 
 ### Actions
 

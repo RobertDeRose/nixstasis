@@ -97,8 +97,10 @@ The Worker decides who can connect. The agent controls which local service the t
 
 ## Entry points
 
-- `src/expected.ts` owns pre-approved devices and enrollment key digests. `register` in `src/devices.ts`
-  approves a listed device and removes its entry in one transaction.
+- `src/expected.ts` owns pre-approved devices, enrollment key digests and the rules for matching and using up
+  an entry. D1 keeps the entries in `expected_devices` and a pending device's key digest in
+  `devices.key_hash`. `register` in `src/devices.ts` approves a listed device and removes its entry in one
+  transaction. `dashboard/expected.js` edits the list and blocks changes while the dashboard is stale.
 - [Client CLI](client-cli.md) uses `nixstasis register` for enrollment. `nixstasis pairing-code` reads the
   pending proof locally. With `lite.enabled`, `nixstasis poll` enters `lite.Run` before periodic script discovery or
   command handling. A local button handler invokes `nixstasis button-pressed`.

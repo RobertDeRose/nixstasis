@@ -348,12 +348,17 @@ sequenceDiagram
     participant Tech as Technician
     participant CF as Cloudflare
     Device->>Worker: Register MAC, proof, proposed token and optional enrollment key
-    Worker->>DB: Save pending enrollment and credential hashes
-    Worker-->>Device: Pending enrollment
-    Admin->>Worker: Approve with enrollment key or pairing code
-    Worker->>DB: Assign scope
-    Device->>Worker: Retry registration with the saved pair
-    Worker-->>Device: Device ID and approved token
+    alt Pre-approved MAC with the matching key
+        Worker->>DB: Save approved enrollment, assign scope and use up the entry
+        Worker-->>Device: Device ID and approved token
+    else Approval needed
+        Worker->>DB: Save pending enrollment and credential hashes
+        Worker-->>Device: Pending enrollment
+        Admin->>Worker: Approve with enrollment key or pairing code
+        Worker->>DB: Assign scope
+        Device->>Worker: Retry registration with the saved pair
+        Worker-->>Device: Device ID and approved token
+    end
     Device->>Worker: Heartbeat with capabilities
     Tech->>Worker: Request web or SSH access
     Worker->>DB: Reserve the device
@@ -375,9 +380,10 @@ sequenceDiagram
     Worker->>DB: Release reservation after cleanup
 ```
 
-1. An administrator verifies the MAC and the enrollment key or pairing code. A
-   [pre-approved device](operations/lite.md#pre-approve-devices) skips this step. The client retries with its saved secrets and
-   begins [Lite heartbeats](reference/lite.md#heartbeat) after approval.
+1. A [pre-approved device](operations/lite.md#pre-approve-devices) normally receives its token from its first
+   request. Otherwise an administrator verifies the MAC and the enrollment key or pairing code, and the
+   client retries with its saved secrets. The client begins [Lite heartbeats](reference/lite.md#heartbeat)
+   after approval.
 2. The Worker checks the technician's scope and permissions. SSH also requires a pinned device key and
    a temporary public key. Only the owner receives connection details once the device confirms readiness
    and the Worker verifies the Access sign-in route for the configured path.

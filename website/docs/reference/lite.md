@@ -131,7 +131,8 @@ uses the lowercase MAC. The client builds this name from
 [`identity.name_prefix`](../operations/client-installation.md#point-the-client-at-the-server). The Worker stores the name
 from the first request, and retries do not change it. The dashboard title shows it when the device has no display name
 override or `lite.label`. [**Device name**](../operations/lite.md#identify-a-device-and-open-its-web-ui) shows it when
-the device has no `lite.host`. The Worker ignores the shared client's `schema_definition` and `metadata`.
+the device has no `lite.host`, and is hidden when it matches the title. The Worker ignores the shared client's
+`schema_definition` and `metadata`.
 
 - Pending registration returns HTTP 201 with `id`, `approval_status: "pending"` and `registration_token`.
   The pairing code is the first 12 hexadecimal digits of the proof's SHA-256 digest.

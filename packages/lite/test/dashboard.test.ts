@@ -821,6 +821,12 @@ describe("device panel handlers", () => {
 		reply.scope = "store";
 		await control("#expect").onclick();
 		await vi.waitFor(() => expect(control("#expected-scope").textContent).toBe("store"));
+		await vi.waitFor(() => expect(control("#expected-add").disabled).toBe(false));
+		control("#expected-macs").value = "aa:bb:cc:dd:ee:ff";
+		control("#expected-key").value = "correct-horse-battery-staple";
+		submit();
+		expect(request.mock.lastCall?.[1].body).toContain('"scope":"store"');
+		await vi.waitFor(() => expect(control("#expected-add").disabled).toBe(false));
 		await control("#expected-close").onclick();
 		request.mockResolvedValueOnce(Response.json({ error: "Try later" }, { status: 503 }));
 		await control("#expect").onclick();

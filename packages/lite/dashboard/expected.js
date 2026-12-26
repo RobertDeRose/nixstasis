@@ -17,6 +17,8 @@ const add = el("expected-add", HTMLButtonElement);
 const list = el("expected-list", HTMLUListElement);
 /** Operator and scope that opened the dialog. A change closes it. @type {string|undefined} */
 let owner;
+/** Group shown in the dialog, which every edit names. */
+let scope = "";
 let busy = false;
 
 /**
@@ -47,9 +49,15 @@ function close() {
 	list.replaceChildren();
 }
 
-/** @param {Expected} expected Latest list for this scope. */
-function show({ scope, devices }) {
+/** @param {string} next Group to display and edit. */
+function showScope(next) {
+	scope = next;
 	text(el("expected-scope"), scope);
+}
+
+/** @param {Expected} expected Latest list and its group, which can be newer than the dashboard's. */
+function show({ scope: current, devices }) {
+	showScope(current);
 	text(el("expected-count"), devices.length ? "Waiting to register" : "No devices are waiting.");
 	list.replaceChildren(
 		...devices.map(({ mac }) => {
@@ -105,7 +113,7 @@ export function bindExpected(getView) {
 		const view = getView();
 		if (!view?.fresh || !view.model.admin || busy) return;
 		owner = view.visitKey;
-		text(el("expected-scope"), view.model.scope);
+		showScope(view.model.scope);
 		text(el("expected-count"), "Loading…");
 		dialog.showModal();
 		macs.focus();
@@ -135,7 +143,7 @@ export function bindExpected(getView) {
 		void load(
 			() =>
 				editExpected({
-					scope: view.model.scope,
+					scope,
 					add: true,
 					macs: parsed.macs,
 					key: key.value,

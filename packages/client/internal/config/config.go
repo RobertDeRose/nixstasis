@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,7 +24,11 @@ const (
 	defaultFRPCConfig         = "/usr/share/nixstasis/frpc.toml"
 	defaultSSHAuthoritySocket = "/run/nixstasis/ssh-authority.sock"
 	defaultCommandPolicyPath  = "/etc/nixstasis/command-policy.json"
+	defaultNamePrefix         = "atom"
 )
+
+// namePrefix keeps the prefix, a hyphen and the MAC within the 64 characters the Lite Worker accepts.
+var namePrefix = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,31}$`)
 
 // Config holds the top-level configuration structure.
 type Config struct {
@@ -51,6 +57,9 @@ type IdentityConfig struct {
 	// Interface names the network interface whose MAC identifies the device.
 	// Empty detects the interface that routes to api.url, retrying with backoff.
 	Interface string `mapstructure:"interface"`
+	// NamePrefix starts the reported device name, <prefix>-<mac>. It does not affect Full remote access names.
+	// It must match [a-zA-Z0-9][a-zA-Z0-9_.-]{0,31}.
+	NamePrefix string `mapstructure:"-"` // Load reads name_prefix with resolveNamePrefix.
 }
 
 // PollConfig holds configuration for the polling loop.
@@ -151,6 +160,7 @@ type LogConfig struct {
 
 // setDefaults creates a fresh Viper instance with defaults for every
 // configuration section, including automatic identity interface detection.
+// resolveNamePrefix supplies the default for identity.name_prefix.
 func setDefaults() *viper.Viper {
 	v := viper.New()
 
@@ -196,6 +206,7 @@ func GetDefaultConfig() (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal default config: %w", err)
 	}
+	cfg.Identity.NamePrefix = defaultNamePrefix
 
 	NormalizeFRPConfig(&cfg.FRP)
 	return &cfg, nil
@@ -227,14 +238,53 @@ func Load() (*Config, error) {
 			return nil, err
 		}
 	}
+	if err := openEmptySections(v); err != nil {
+		return nil, err
+	}
 
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, err
 	}
+	prefix, err := resolveNamePrefix(v)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Identity.NamePrefix = prefix
 
 	NormalizeFRPConfig(&cfg.FRP)
 	return &cfg, nil
+}
+
+// openEmptySections makes a section with nothing under it behave as if it were omitted.
+// YAML reads such a section as null, and Viper then uses its defaults without checking the environment.
+func openEmptySections(v *viper.Viper) error {
+	sections := map[string]any{}
+	for _, key := range v.AllKeys() {
+		// AllKeys lists single settings, so a key that returns a map is an empty section with defaults.
+		if _, ok := v.Get(key).(map[string]any); ok {
+			sections[key] = map[string]any{}
+		}
+	}
+	return v.MergeConfigMap(sections)
+}
+
+// resolveNamePrefix returns the prefix from the environment, the config file or the default, in that order.
+// A Viper default would hide a blank YAML value, and Unmarshal would turn 0012 into "10".
+func resolveNamePrefix(v *viper.Viper) (string, error) {
+	const key = "identity.name_prefix"
+	value := v.Get(key)
+	if value == nil && !slices.Contains(v.AllKeys(), key) {
+		return defaultNamePrefix, nil
+	}
+	prefix, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("%s must be text: quote numbers, booleans and dates, or omit it to use the default", key)
+	}
+	if !namePrefix.MatchString(prefix) {
+		return "", fmt.Errorf("%s %q must match %s", key, prefix, namePrefix)
+	}
+	return prefix, nil
 }
 
 // IdentityPath returns the canonical identity file path.

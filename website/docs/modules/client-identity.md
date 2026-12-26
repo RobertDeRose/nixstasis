@@ -13,7 +13,8 @@ Works out who the device is, and keeps its registration secrets and runtime cred
 
 - `ResolveMAC` settles which MAC identifies the device. It uses `ResolveInterface` and `DetectServerInterface` to pick
   the network interface, and `GetPrimaryMAC` to read that interface's MAC.
-- `GetPrimaryIP` and `GenerateDeviceName` fill in the rest of the device's details.
+- `GetPrimaryIP` and `GenerateDeviceName` fill in the rest of the device's details. The name combines
+  [`identity.name_prefix`](../operations/client-installation.md#point-the-client-at-the-server) with the MAC.
 - `LoadIcon` checks a local PNG and removes metadata for the [Lite dashboard](../operations/lite.md#set-a-device-icon).
 - `NewToken` generates the registration proof and the proposed runtime token.
 - `Store` loads and saves credentials: `LoadEnrollment`, `Enrollment.Prepare` and `SaveEnrollment` for registration state, `Load` and `Save`

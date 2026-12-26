@@ -321,7 +321,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, client pollClient, runtim
 		UUID:       uuid,
 		MACAddress: mac,
 		IPAddress:  ip,
-		Name:       identity.GenerateDeviceName(mac),
+		Name:       identity.GenerateDeviceName(cfg.Identity.NamePrefix, mac),
 	}
 
 	scripts, err := script.DiscoverScripts(cfg.Scripts.Dir)
@@ -495,7 +495,8 @@ func runtimeFRPConfig(base config.FRPConfig, uuid string) config.FRPConfig {
 	frpConfig.AuthToken = ""
 	// Remote-access identity is derived from the registered device ID so a
 	// local configuration override cannot claim another device namespace.
-	frpConfig.Name = identity.GenerateDeviceName(uuid)
+	// The server and gateways require the fixed prefix.
+	frpConfig.Name = identity.GenerateDeviceName("atom", uuid)
 	return frpConfig
 }
 

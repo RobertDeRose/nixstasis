@@ -25,7 +25,7 @@ reports tunnel state back in heartbeats.
 
 The poller derives the FRP name from the registered device UUID by removing hyphens, lowercasing the
 hexadecimal digits and prefixing `atom-`. The default HTTP subdomain is `atom-<normalized-device-id>.<base-domain>`.
-The poller ignores `frp.name`. Route names inside a profile still identify individual proxies.
+FRP naming ignores `frp.name` and `identity.name_prefix`. Route names inside a profile still identify individual proxies.
 
 ## Boundaries
 

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -251,5 +252,100 @@ lite:
 	}
 	if !reflect.DeepEqual(cfg.Lite, want) {
 		t.Errorf("Lite config = %+v", cfg.Lite)
+	}
+}
+
+// TestLoadEmptySections checks that a section with nothing under it behaves as if it were omitted.
+func TestLoadEmptySections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("NIXSTASIS_CONFIG_FILE", path)
+	load := func(content string) (*Config, error) {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load()
+	}
+	const empty = "api:\n  # url: https://file.example\nidentity:\nlite: null\nlog: {}\nfrp:\n  server_port: 7001\n"
+
+	for _, name := range []string{"API_URL", "IDENTITY_INTERFACE", "IDENTITY_NAME_PREFIX", "LITE_ENABLED", "LITE_CLOUDFLARED_PATH", "LOG_LEVEL", "FRP_SERVER_ADDR", "FRP_SERVER_PORT"} {
+		t.Setenv("NIXSTASIS_"+name, "")
+	}
+	cfg, err := load(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.API.URL != "https://localhost:4000" || cfg.Lite.CloudflaredPath != "/usr/bin/cloudflared" || cfg.Log.Level != "info" || cfg.FRP.ServerPort != 7001 {
+		t.Errorf("defaults below empty sections = %+v", cfg)
+	}
+
+	t.Setenv("NIXSTASIS_API_URL", "https://env.example")
+	t.Setenv("NIXSTASIS_IDENTITY_INTERFACE", "eth9")
+	t.Setenv("NIXSTASIS_LITE_ENABLED", "true")
+	t.Setenv("NIXSTASIS_LOG_LEVEL", "debug")
+	t.Setenv("NIXSTASIS_FRP_SERVER_ADDR", "frps.env.example")
+	cfg, err = load(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.API.URL != "https://env.example" || cfg.Identity.Interface != "eth9" || !cfg.Lite.Enabled || cfg.Log.Level != "debug" || cfg.FRP.ServerAddr != "frps.env.example" || cfg.FRP.ServerPort != 7001 {
+		t.Errorf("environment below empty sections = %+v", cfg)
+	}
+
+	if _, err := load("api: https://file.example\n"); err == nil {
+		t.Error("Load accepted text in place of the api section")
+	}
+}
+
+// TestLoadNamePrefix checks the default, the order of sources and values that Load must reject.
+func TestLoadNamePrefix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("NIXSTASIS_CONFIG_FILE", path)
+	t.Setenv("NIXSTASIS_IDENTITY_NAME_PREFIX", "")
+	load := func(content string) (string, error) {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load()
+		if err != nil {
+			return "", err
+		}
+		return cfg.Identity.NamePrefix, nil
+	}
+
+	longest := strings.Repeat("a", 32)
+	for content, want := range map[string]string{
+		"identity: {interface: eth0}":              "atom",
+		"identity: {name_prefix: ckp}":             "ckp",
+		`identity: {name_prefix: "0012"}`:          "0012",
+		`identity.name_prefix: "0012"`:             "0012",
+		"identity: {name_prefix: " + longest + "}": longest,
+	} {
+		if got, err := load(content); err != nil || got != want {
+			t.Errorf("Load(%q) prefix = %q, %v; want %q", content, got, err, want)
+		}
+	}
+	for _, prefix := range []string{"", "-ckp", "front door", "ckp/1", "ckp\\n", longest + "a"} {
+		if _, err := load(`identity: {name_prefix: "` + prefix + `"}`); err == nil || !strings.Contains(err.Error(), "identity.name_prefix") {
+			t.Errorf("Load accepted name prefix %q: %v", prefix, err)
+		}
+	}
+	for _, value := range []string{"0012", "+123", "1.10", "true", "2026-12-26", "[ckp]", "null", ""} {
+		for _, key := range []string{"identity:\n  name_prefix: ", "identity.name_prefix: "} {
+			if got, err := load(key + value); err == nil || !strings.Contains(err.Error(), "identity.name_prefix must be text") {
+				t.Errorf("Load(%q) prefix = %q, %v; want an error", key+value, got, err)
+			}
+		}
+	}
+
+	// The environment takes precedence over the file and is always text.
+	t.Setenv("NIXSTASIS_IDENTITY_NAME_PREFIX", "0012")
+	for _, content := range []string{"", "identity:", "identity: {name_prefix: 12}", "identity: {name_prefix: null}"} {
+		if got, err := load(content); err != nil || got != "0012" {
+			t.Errorf("Load(%q) with environment prefix 0012 = %q, %v", content, got, err)
+		}
+	}
+	t.Setenv("NIXSTASIS_IDENTITY_NAME_PREFIX", "front door")
+	if _, err := load("identity: {name_prefix: ckp}"); err == nil || !strings.Contains(err.Error(), "identity.name_prefix") {
+		t.Errorf("Load accepted an invalid environment name prefix: %v", err)
 	}
 }

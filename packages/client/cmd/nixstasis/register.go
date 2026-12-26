@@ -38,14 +38,15 @@ func runRegister(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return runRegisterWithClient(client, cfg.Lite.Enabled, func(saved string) (string, error) {
+	return runRegisterWithClient(client, cfg.Lite.Enabled, cfg.Identity.NamePrefix, func(saved string) (string, error) {
 		return identity.ResolveMAC(context.Background(), cfg.Identity.Interface, saved, cfg.API.URL)
 	})
 }
 
 // runRegisterWithClient registers with the MAC from resolveMAC, which receives
 // the MAC saved by an interrupted enrollment or an existing runtime identity.
-func runRegisterWithClient(client *transport.Client, liteMode bool, resolveMAC func(saved string) (string, error)) error {
+// The reported device name combines namePrefix with that MAC.
+func runRegisterWithClient(client *transport.Client, liteMode bool, namePrefix string, resolveMAC func(saved string) (string, error)) error {
 	slog.Info("Starting registration process")
 
 	// Load any proof from an interrupted enrollment or an existing runtime
@@ -69,7 +70,7 @@ func runRegisterWithClient(client *transport.Client, liteMode bool, resolveMAC f
 	id := identity.DeviceIdentity{
 		MACAddress: mac,
 		IPAddress:  ip,
-		Name:       identity.GenerateDeviceName(mac),
+		Name:       identity.GenerateDeviceName(namePrefix, mac),
 	}
 	slog.Info("Device identity detected", "name", id.Name, "mac", mac, "ip", ip)
 

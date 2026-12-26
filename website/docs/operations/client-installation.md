@@ -95,7 +95,8 @@ See [Native SSH](lite.md#native-ssh) for the optional dedicated daemon and host 
 
 ## Point the client at the server
 
-Set these in `/etc/nixstasis/config.yaml`, or with the matching environment variable:
+Set these in `/etc/nixstasis/config.yaml`, or with the matching environment variable. The environment variable takes
+precedence unless it is empty.
 
 - **`api.url`** (`NIXSTASIS_API_URL`): the server's HTTPS address, such as `https://nixstasis.<base-domain>`. The default
   is `https://localhost:4000`. It cannot include a username or password, a query string, or a fragment, and an invalid
@@ -110,6 +111,21 @@ Set these in `/etc/nixstasis/config.yaml`, or with the matching environment vari
   Leave it empty to use the interface that routes to the server. Set it when that interface has no MAC, for example
   when the route to the server goes through a VPN tunnel. A named interface that is missing, or has no MAC, stops the
   client with an error.
+- **`identity.name_prefix`** (`NIXSTASIS_IDENTITY_NAME_PREFIX`): the device registers with this prefix, a hyphen and its
+  MAC without colons, such as `atom-001122334455`. The default is `atom`. Use 1 to 32 ASCII letters, digits, `_`, `.` or
+  `-`, starting with a letter or digit. Any other value stops the client with an error. Quote the prefix in YAML, as in
+  `"0012"`, because a blank value or an unquoted number, boolean or date is also an error. The names of Full remote
+  access routes always start with `atom-`.
+
+  Set the prefix before the device first registers. Later changes depend on the control plane:
+
+  - **Full** stores the new name when the device
+    [registers again](secret-rotation.md#device-runtime-tokens). Heartbeats report it once the poller restarts. The name
+    is also the device's product name, which alert rules, schemas and reports match exactly. Until you point them at the
+    new name, alert rules for the old name no longer run for the device, and reports for the old name omit it, including
+    its earlier telemetry. All-schema reports still include it.
+  - **Lite** keeps the name from the first registration until you
+    [reset the device identity](lite.md#reset-the-device-identity).
 
 The client always checks the server's certificate and hostname. If your server uses a private CA, either add its
 public certificate to the device's OS trust store, or point Go's `SSL_CERT_FILE` at a PEM bundle. The packaged systemd

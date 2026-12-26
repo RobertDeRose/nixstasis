@@ -255,10 +255,12 @@ lite:
 	}
 }
 
-// TestLoadNamePrefix checks the default, an override and names that the Lite Worker would discard.
+// TestLoadNamePrefix checks the default, overrides, names that the Lite Worker would discard and YAML values that
+// are not strings.
 func TestLoadNamePrefix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	t.Setenv("NIXSTASIS_CONFIG_FILE", path)
+	t.Setenv("NIXSTASIS_IDENTITY_NAME_PREFIX", "")
 	load := func(content string) (string, error) {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -274,6 +276,7 @@ func TestLoadNamePrefix(t *testing.T) {
 	for content, want := range map[string]string{
 		"identity: {interface: eth0}":              "atom",
 		"identity: {name_prefix: ckp}":             "ckp",
+		`identity: {name_prefix: "0012"}`:          "0012",
 		"identity: {name_prefix: " + longest + "}": longest,
 	} {
 		if got, err := load(content); err != nil || got != want {
@@ -284,5 +287,22 @@ func TestLoadNamePrefix(t *testing.T) {
 		if _, err := load(`identity: {name_prefix: "` + prefix + `"}`); err == nil || !strings.Contains(err.Error(), "identity.name_prefix") {
 			t.Errorf("Load accepted name prefix %q: %v", prefix, err)
 		}
+	}
+	for _, value := range []string{"0012", "+123", "1.10", "true"} {
+		if got, err := load("identity: {name_prefix: " + value + "}"); err == nil || !strings.Contains(err.Error(), "identity.name_prefix") {
+			t.Errorf("Load accepted unquoted name prefix %s as %q: %v", value, got, err)
+		}
+	}
+
+	// The environment takes precedence over the file and is always text.
+	for _, prefix := range []string{"ckp", "0012"} {
+		t.Setenv("NIXSTASIS_IDENTITY_NAME_PREFIX", prefix)
+		if got, err := load("identity: {name_prefix: 12}"); err != nil || got != prefix {
+			t.Errorf("Load with environment prefix %q = %q, %v", prefix, got, err)
+		}
+	}
+	t.Setenv("NIXSTASIS_IDENTITY_NAME_PREFIX", "front door")
+	if _, err := load("identity: {name_prefix: ckp}"); err == nil || !strings.Contains(err.Error(), "identity.name_prefix") {
+		t.Errorf("Load accepted an invalid environment name prefix: %v", err)
 	}
 }

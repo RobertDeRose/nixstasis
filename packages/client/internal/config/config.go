@@ -241,6 +241,10 @@ func Load() (*Config, error) {
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, err
 	}
+	// Unmarshal rewrites unquoted YAML numbers and booleans, for example 0012 becomes "10".
+	if _, ok := v.Get("identity.name_prefix").(string); !ok {
+		return nil, errors.New("identity.name_prefix must be a string; quote numbers and booleans")
+	}
 	if !namePrefix.MatchString(cfg.Identity.NamePrefix) {
 		return nil, fmt.Errorf("identity.name_prefix %q must match %s", cfg.Identity.NamePrefix, namePrefix)
 	}

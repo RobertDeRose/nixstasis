@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import {
 	admin,
 	api,
@@ -138,6 +138,36 @@ it("uses up only the entry that approved the device when registration repeats", 
 	expect((await call(registration, keyed)).status).toBe(201);
 	expect(await expected()).toEqual([mac]);
 	expect(await audits()).toEqual([]);
+});
+
+it("leaves the decision to the next retry when its entry is replaced during registration", async () => {
+	config.OPERATORS = JSON.stringify({
+		[admin]: { scope: "lab", admin: true },
+		[other]: { scope: "store", admin: true },
+	});
+	await add();
+	await add({ scope: "store" }, other);
+	await config.DB.exec(
+		"UPDATE expected_devices SET created_at=CASE scope WHEN 'lab' THEN 1 ELSE 2 END",
+	);
+	const batch = config.DB.batch.bind(config.DB);
+	const spy = vi.spyOn(config.DB, "batch").mockImplementationOnce(async (statements) => {
+		// Registration already read the lab entry. Listing the device again makes store's the oldest.
+		expect((await add()).status).toBe(200);
+		return batch(statements);
+	});
+	expect(await (await call(registration, keyed)).json()).toMatchObject({
+		data: { approval_status: "pending" },
+	});
+	spy.mockRestore();
+	expect(await expected()).toEqual([mac]);
+	expect(await expected(other)).toEqual([mac]);
+	expect(await (await call(registration, keyed)).json()).toMatchObject({
+		data: { approval_status: "approved" },
+	});
+	expect(await expected()).toEqual([mac]);
+	expect(await expected(other)).toEqual([]);
+	expect(await audits()).toEqual([{ actor: "sub-" + other, action: "preapproved" }]);
 });
 
 it("uses up the entry when an administrator approves the device by hand", async () => {

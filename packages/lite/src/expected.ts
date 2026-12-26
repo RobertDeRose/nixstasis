@@ -3,7 +3,7 @@ import { enrollmentKey, expectedLimit, macAddress } from "./constants.ts";
 import type { Expected } from "./operator.ts";
 
 /** A listed device whose key matched, with the administrator who listed it. */
-export type Grant = { scope: string; actor: string; keyHash: string };
+export type Grant = { scope: string; actor: string; keyHash: string; added: number };
 
 /**
  * Digests an enrollment key with the deployment seed, so a database copy alone cannot test guesses.
@@ -22,7 +22,7 @@ export async function enrollmentKeyHash(env: Env, key: unknown) {
 /** Finds the oldest entry for this MAC and key. Two scopes can expect the same device. */
 export function findGrant(db: D1Database, mac: string, keyHash: string) {
 	return db
-		.prepare(`SELECT scope,actor,key_hash AS keyHash FROM expected_devices
+		.prepare(`SELECT scope,actor,key_hash AS keyHash,created_at AS added FROM expected_devices
     WHERE mac=? AND key_hash=? ORDER BY created_at,scope LIMIT 1`)
 		.bind(mac, keyHash)
 		.first<Grant>();

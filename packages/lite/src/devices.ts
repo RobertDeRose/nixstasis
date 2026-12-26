@@ -101,9 +101,9 @@ export async function register(req: Request, env: Env) {
 const refused = `EXISTS (SELECT 1 FROM devices WHERE mac=?2 AND status='rejected' AND
       (proof_hash IN (?4,?5) OR proposed_hash IN (?4,?5) OR runtime_hash IN (?4,?5)))`;
 
-/** Holds while the entry that granted approval still exists with the same key. */
+/** Holds while the entry that granted approval is unchanged. Listing the device again replaces it. */
 const stillExpected =
-	"EXISTS (SELECT 1 FROM expected_devices WHERE mac=?2 AND scope=?1 AND key_hash=?3)";
+	"EXISTS (SELECT 1 FROM expected_devices WHERE mac=?2 AND scope=?1 AND key_hash=?3 AND created_at=?6)";
 
 /**
  * Rejects another pending enrollment that holds the MAC of an expected device. It could be a
@@ -116,7 +116,7 @@ async function retireRival(
 	mac: string,
 	proof: string,
 	proposed: string,
-	{ scope, keyHash, actor }: Grant,
+	{ scope, keyHash, actor, added }: Grant,
 ) {
 	const rival = await db
 		.prepare(`SELECT id FROM devices WHERE mac=? AND status='pending'
@@ -127,8 +127,8 @@ async function retireRival(
 	return [
 		db
 			.prepare(`UPDATE devices SET status='rejected',scope=?1,key_hash=NULL
-      WHERE id=?6 AND status='pending' AND ${stillExpected} AND NOT ${refused}`)
-			.bind(scope, mac, keyHash, proof, proposed, rival.id),
+      WHERE id=?7 AND status='pending' AND ${stillExpected} AND NOT ${refused}`)
+			.bind(scope, mac, keyHash, proof, proposed, added, rival.id),
 		audit(db, rival.id, actor, "rejected"),
 	];
 }
@@ -142,13 +142,13 @@ function admit(
 	mac: string,
 	proof: string,
 	proposed: string,
-	{ scope, keyHash, actor }: Grant,
+	{ scope, keyHash, actor, added }: Grant,
 ) {
 	return [
 		db
 			.prepare(`UPDATE devices SET status='approved',scope=?1,key_hash=NULL WHERE mac=?2
       AND status='pending' AND proof_hash=?4 AND proposed_hash=?5 AND ${stillExpected} RETURNING id`)
-			.bind(scope, mac, keyHash, proof, proposed),
+			.bind(scope, mac, keyHash, proof, proposed, added),
 		db
 			.prepare("DELETE FROM expected_devices WHERE mac=? AND scope=? AND changes()=1")
 			.bind(mac, scope),

@@ -50,6 +50,9 @@ func TestSuccessfulRegistrationRetainsRuntimeCredentials(t *testing.T) {
 				if want := "door-020000000001"; body["product_name"] != want || schema["product"] != want {
 					t.Errorf("product_name = %v, schema product = %v, want %q", body["product_name"], schema["product"], want)
 				}
+				if _, sent := body["enrollment_key"]; sent {
+					t.Error("sent an enrollment key that was not configured")
+				}
 				token, ok := body["replacement_token"].(string)
 				if !ok || token == "" {
 					t.Error("missing prepared runtime token")
@@ -267,10 +270,16 @@ func TestPrepareRegistrationReusesRuntimeIdentityMAC(t *testing.T) {
 }
 
 // TestLiteRegistrationRetryAfterSaveFailure checks the persisted pair across
-// an interrupted identity write, a restart and explicit re-registration.
+// an interrupted identity write, a restart and explicit re-registration. The first
+// attempt starts from the configuration, so it also checks that the key file is sent.
 func TestLiteRegistrationRetryAfterSaveFailure(t *testing.T) {
 	const uuid = "550e8400-e29b-41d4-a716-446655440000"
+	const key = "enrollment-key-example"
 	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "enrollment-key")
+	if err := os.WriteFile(keyPath, []byte(key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "id")
 	retry := filepath.Join(dir, "registration")
 	t.Setenv("NIXSTASIS_IDENTITY_PATH", path)
@@ -293,17 +302,21 @@ func TestLiteRegistrationRetryAfterSaveFailure(t *testing.T) {
 		if body["registration_token"] != pair.Token || body["replacement_token"] != pair.ReplacementToken {
 			t.Error("Lite changed the approved pair")
 		}
+		if body["enrollment_key"] != key || body["product_name"] != "door-020000000001" {
+			t.Errorf("enrollment_key = %v, product_name = %v", body["enrollment_key"], body["product_name"])
+		}
 		w.WriteHeader(http.StatusCreated)
 		if err := json.MarshalWrite(w, map[string]any{"data": map[string]string{"id": uuid, "api_token": pair.ReplacementToken}}); err != nil {
 			t.Error(err)
 		}
 	}))
 	defer server.Close()
-	client, err := transport.NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
-	if err != nil {
-		t.Fatal(err)
+	cfg := &config.Config{
+		API:      config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true},
+		Identity: config.IdentityConfig{NamePrefix: "door"},
+		Lite:     config.LiteConfig{Enabled: true, EnrollmentKeyPath: keyPath},
 	}
-	if err := runRegisterWithClient(client, true, "atom", detectMAC(firstMAC)); err == nil || !strings.Contains(err.Error(), "failed to save credentials") {
+	if err := runRegister(cfg); err == nil || !strings.Contains(err.Error(), "failed to save credentials") {
 		t.Fatalf("expected identity save failure, got %v", err)
 	}
 	saved, err := recoveryStore.LoadEnrollment()
@@ -313,7 +326,11 @@ func TestLiteRegistrationRetryAfterSaveFailure(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := runRegisterWithClient(client, true, "atom", detectMAC(otherMAC)); err != nil {
+	client, err := transport.NewClient(cfg.API)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runRegisterWithClient(client, true, "door", key, detectMAC(otherMAC)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := runtimeStore.Load()

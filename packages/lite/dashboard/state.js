@@ -222,7 +222,7 @@ export function rowStatus(d, now) {
  */
 export function deviceHint(d, now, confirmed = false) {
 	if (pressed(d, now)) return "Button pressed · " + age(d.pressedAt, now);
-	if (d.pending) return "Waiting for pairing approval.";
+	if (d.pending) return "Waiting for approval.";
 	if (confirmed) return "Added for review.";
 	return "";
 }

@@ -214,7 +214,8 @@ type DeviceCredentials struct {
 
 // RegisterDeviceCredentials registers the device and returns approved runtime credentials when available.
 // Callers must persist the proof (first token) before initial registration and
-// the proposed replacement (second token) before an approved exchange.
+// the proposed replacement (second token) before an approved exchange. The optional
+// third token is the Lite enrollment key.
 func (c *Client) RegisterDeviceCredentials(
 	ctx context.Context,
 	id identity.DeviceIdentity,
@@ -230,6 +231,9 @@ func (c *Client) RegisterDeviceCredentials(
 	}
 	if len(registrationTokens) > 1 && registrationTokens[1] != "" {
 		reqBody["replacement_token"] = registrationTokens[1]
+	}
+	if len(registrationTokens) > 2 && registrationTokens[2] != "" {
+		reqBody["enrollment_key"] = registrationTokens[2]
 	}
 
 	if id.Name != "" {

@@ -9,6 +9,7 @@ import { updateProfile } from "./dashboard/profile.js";
 import { bindBulk, updateBulk, trackRun } from "./dashboard/bulk.js";
 import { bindControls } from "./dashboard/controls.js";
 import { bindDialog, closeDialog, revalidateDecision } from "./dashboard/dialog.js";
+import { bindExpected, updateExpected } from "./dashboard/expected.js";
 import { bindRename, updateRename } from "./dashboard/rename.js";
 import { bindSsh, updateSsh } from "./dashboard/ssh.js";
 import { announce, el, message } from "./dashboard/dom.js";
@@ -77,6 +78,7 @@ function redraw() {
 	updateRename(view);
 	updateSsh(view);
 	updateActions(view);
+	updateExpected(view);
 	revalidateDecision(view);
 }
 
@@ -213,6 +215,7 @@ async function refresh() {
 		updateSsh(null);
 		updateRename(null);
 		updateActions(null);
+		updateExpected(null);
 		updateBulk(null);
 		closeDialog();
 		unavailable(error instanceof Error ? error.message : "Service unavailable");
@@ -241,6 +244,7 @@ bindTheme((next) => {
 	redraw();
 });
 bindDialog(getView, change);
+bindExpected(getView);
 bindSsh(getView, change);
 bindRename(getView, change);
 bindActions(getView, change);

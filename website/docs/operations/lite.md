@@ -295,30 +295,76 @@ Use this procedure after rejection or revocation and when switching between Full
 changing installations. A saved identity skips packaged registration. A saved enrollment can
 send credentials from the previous installation to the new endpoint.
 
-1. Stop access and retire the old enrollment at its original control plane. Preserve the pending code
-   until rejection. If the pending proof is gone, follow [abandoned enrollment recovery](#recover-an-abandoned-pending-enrollment).
+1. Stop access and retire the old enrollment at its original control plane. In Lite, also remove any unused
+   [pre-approval](#pre-approve-devices) for the device. Preserve the pending code
+   or Lite enrollment key until rejection. If you have neither, follow
+   [abandoned enrollment recovery](#recover-an-abandoned-pending-enrollment).
 2. Stop `nixstasis-poll.path`, `nixstasis-poll.service` and `nixstasis-registration.service`.
    For an unmanaged installation stop both client commands.
 3. Confirm the paths in the service environment. Securely remove the retired identity
    (`NIXSTASIS_IDENTITY_PATH`, default `/etc/nixstasis/id`) and enrollment
    (`NIXSTASIS_REGISTRATION_PATH`, default `/etc/nixstasis/registration`). Clear a shared file once.
-4. Set the new endpoint and mode. The packaged registration condition and poll path watcher both
+4. When moving to another Lite installation, first clear `lite.enrollment_key_path` or replace the file
+   with that installation's key. Otherwise registration sends the old key to the new endpoint.
+   Set the new endpoint and mode. The packaged registration condition and poll path watcher both
    check `/etc/nixstasis/id` even with environment overrides. Use separate default paths with these
    units or adjust the units for your actual identity path and reload systemd.
 5. Start the path unit and registration service, or run `nixstasis register` manually. Complete
-   approval on the target installation before polling. For Lite, verify the new pairing code below.
+   approval on the target installation before polling. For Lite, follow [Enroll and approve](#enroll-and-approve).
+
+### Set an enrollment key
+
+An enrollment key lets an administrator approve a device without reading its pairing code. Anyone who
+has the key and an expected MAC can enroll in that device's place, so treat the key as a secret.
+
+1. Generate a key with `openssl rand -hex 32`. A key has 16 to 128 printable ASCII characters without
+   spaces. Devices can share one key.
+2. Set `lite.enrollment_key_path: /etc/nixstasis/enrollment-key` in `/etc/nixstasis/config.yaml`.
+3. On a new device, install the package now. It creates the `nixstasis` group that the next step needs.
+   Until the file exists, registration uses the pairing code.
+4. Save the key on the device, readable by the client and no other users. Run this command, paste the key,
+   press Enter and then press Ctrl-D:
+
+   ```bash
+   sudo install -m 0640 -o root -g nixstasis /dev/stdin /etc/nixstasis/enrollment-key
+   ```
+
+5. If the device is not enrolled yet, run `sudo systemctl restart nixstasis-registration.service`.
+
+The client reads the file once each time registration starts and sends the key to `api.url`. If the file is
+missing, enrollment uses the pairing code. An invalid or world-accessible file stops registration.
+Use a regular file of up to 256 bytes that holds only the key and optional line endings after it.
+To change the key, replace the file, restart registration on the waiting devices and pre-approve them
+again with the new key. Enrolled devices are unaffected.
+
+### Pre-approve devices
+
+1. As an administrator, choose **Pre-approve…** on **Devices**.
+2. Paste up to 250 MAC addresses, enter the enrollment key and choose **Pre-approve**.
+
+Each listed device joins your group as soon as it registers with the matching key. This uses up its
+entry, as does approving the device by hand. A pending device that already presented the key joins on its next retry,
+normally within two minutes.
+If another pending enrollment holds the MAC, Lite rejects it and admits the device with the key.
+An enrolled device keeps its MAC. Revoke it before pre-approving its replacement or a fresh installation.
+
+Entries do not expire. Choose **Remove** to withdraw one. Entries stay valid if the administrator who
+added them loses access, so review the list when an administrator leaves.
 
 ### Enroll and approve
 
+A [pre-approved device](#pre-approve-devices) is normally approved by its first request, so skip step 2.
+
 1. Start `nixstasis-registration.service` if needed. It runs `nixstasis register`. Keep the pending
    `/etc/nixstasis/registration` file private and intact across retries.
-2. Run `sudo -u nixstasis nixstasis pairing-code` locally. An administrator matches the MAC in the
-   dashboard, enters the twelve hexadecimal digits and selects **Approve**. Verify factory identity
-   separately when required. If the list is limited, choose **All devices** and type the full MAC
-   (for example, `aa:bb:cc:dd:ee:ff`) into **Search devices** to find a pending enrollment
-   outside the displayed list.
-3. Let registration retry with the same MAC and secrets. The client saves its approved UUID and token
-   in `/etc/nixstasis/id`. Keep this file private. The packaged `nixstasis-poll.path` starts
+2. An administrator matches the MAC in the dashboard, selects **Approve** and enters the device's
+   [enrollment key](#set-an-enrollment-key) or pairing code. The pairing code works for every pending
+   device and is the only option without a key. To read its twelve hexadecimal digits, run
+   `sudo -u nixstasis nixstasis pairing-code` locally. Verify factory identity separately when
+   required. If the list is limited, choose **All devices** and type the full MAC (for example,
+   `aa:bb:cc:dd:ee:ff`) into **Search devices** to find a pending enrollment outside the displayed list.
+3. Let a pending device retry registration with the same MAC and secrets. Once approved, the client saves
+   its UUID and token in `/etc/nixstasis/id`. Keep this file private. The packaged `nixstasis-poll.path` starts
    `nixstasis-poll.service` when the identity appears. Keep registration and identity in separate
    files for automatic startup. The watcher checks file existence, so a shared path can trigger
    polling before approval and prevent registration from restarting.
@@ -675,7 +721,7 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
 
 - **Registration stalls.** Check `journalctl -u nixstasis-registration.service` for the original MAC,
   endpoint or persistence error. Restore the correct interface and file permissions before retrying.
-  **Reject** requires the pending code. If the proof was lost, use the
+  **Reject** requires the pairing code or the device's enrollment key. If you have neither, use the
   [pending enrollment recovery procedure](#recover-an-abandoned-pending-enrollment).
   **Revoke device** withdraws an approved enrollment. After rejection or revocation,
   [reset the device identity](#reset-the-device-identity).
@@ -698,6 +744,8 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   Directory changes alone do not update claims already issued. Removing an individual entry alone
   can leave standard access through a group. If a bad map disabled access, correct and republish it.
   Request fresh leases for withdrawn sessions. Rotate `TUNNEL_SEED` only after closing all leases.
+  Rotation also invalidates every pre-approval, so add those devices again. An enrollment key can
+  approve a pending device again after its next registration retry. Its pairing code keeps working.
 - **A device stays reserved.** Use the following read-only queries in the bound D1 database. Correlate
   the device and lease IDs with [audit events](../reference/lite.md#audit-events).
 
@@ -716,6 +764,7 @@ disappears and `closed` appears in the audit log.
 ### Recover an abandoned pending enrollment
 
 If a device loses its pending file and code, a retry with new secrets cannot claim that MAC.
+If the device has an enrollment key, [pre-approve it](#pre-approve-devices) instead of using this procedure.
 Only a trusted database administrator should retire the abandoned row. Never approve by MAC alone.
 
 1. Stop registration on the device. Verify physical ownership, the MAC and the installation
@@ -730,7 +779,7 @@ Only a trusted database administrator should retire the abandoned row. Never app
 ```js
 const [retired] = await db.batch([
   db.prepare(
-    "UPDATE devices SET status='rejected' WHERE id=? AND mac=? AND last_seen=? " +
+    "UPDATE devices SET status='rejected',key_hash=NULL WHERE id=? AND mac=? AND last_seen=? " +
     "AND status='pending' AND runtime_hash IS NULL RETURNING id"
   ).bind(id, mac, lastSeen),
   db.prepare(

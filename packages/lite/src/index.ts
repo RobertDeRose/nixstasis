@@ -1,5 +1,6 @@
 import { actionHistory, queueAction } from "./actions.ts";
 import { deviceIcon } from "./icons.ts";
+import { editExpected, listExpected } from "./expected.ts";
 import { operatorProfile } from "./profile.ts";
 import { editReview } from "./review.ts";
 import { operator } from "./auth.ts";
@@ -26,6 +27,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	if (path === "/api/operator/profile" && req.method === "GET")
 		return json(await operatorProfile(req, env, user));
 	if (path === "/api/operator/devices" && req.method === "GET") return listDevices(env, user, req);
+	if (path === "/api/operator/expected" && req.method === "GET")
+		return json(await listExpected(env.DB, user));
 	if (req.method === "GET") {
 		if (path === "/api/operator/activity")
 			return json({
@@ -45,6 +48,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		"Use the dashboard to change access",
 	);
 	if (path === "/api/operator/review") return json(await editReview(env.DB, user, await body(req)));
+	if (path === "/api/operator/expected")
+		return json(await editExpected(env, user, await body(req)));
 	const action = path.match(/^\/api\/operator\/devices\/([^/]+)\/([^/]+)$/);
 	check(action && uuid.test(action[1]), 404, "Not found");
 	const [, id, operation] = action;

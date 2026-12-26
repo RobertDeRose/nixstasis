@@ -38,15 +38,24 @@ func runRegister(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return runRegisterWithClient(client, cfg.Lite.Enabled, cfg.Identity.NamePrefix, func(saved string) (string, error) {
+	// Full approves devices in its own dashboard and never needs this key.
+	enrollmentKey := ""
+	if cfg.Lite.Enabled {
+		if enrollmentKey, err = identity.LoadEnrollmentKey(cfg.Lite.EnrollmentKeyPath); err != nil {
+			return err
+		}
+		slog.Info("Lite enrollment", "enrollment_key", enrollmentKey != "")
+	}
+	return runRegisterWithClient(client, cfg.Lite.Enabled, cfg.Identity.NamePrefix, enrollmentKey, func(saved string) (string, error) {
 		return identity.ResolveMAC(context.Background(), cfg.Identity.Interface, saved, cfg.API.URL)
 	})
 }
 
 // runRegisterWithClient registers with the MAC from resolveMAC, which receives
 // the MAC saved by an interrupted enrollment or an existing runtime identity.
-// The reported device name combines namePrefix with that MAC.
-func runRegisterWithClient(client *transport.Client, liteMode bool, namePrefix string, resolveMAC func(saved string) (string, error)) error {
+// The reported device name combines namePrefix with that MAC. A nonempty enrollmentKey
+// lets Lite approve the device without its pairing code.
+func runRegisterWithClient(client *transport.Client, liteMode bool, namePrefix, enrollmentKey string, resolveMAC func(saved string) (string, error)) error {
 	slog.Info("Starting registration process")
 
 	// Load any proof from an interrupted enrollment or an existing runtime
@@ -81,7 +90,7 @@ func runRegisterWithClient(client *transport.Client, liteMode bool, namePrefix s
 	maxDelay := 30 * time.Second
 
 	for i := range maxRetries {
-		credentials, err = client.RegisterDeviceCredentials(context.Background(), id, enrollment.Token, enrollment.ReplacementToken)
+		credentials, err = client.RegisterDeviceCredentials(context.Background(), id, enrollment.Token, enrollment.ReplacementToken, enrollmentKey)
 		if err == nil {
 			break
 		}

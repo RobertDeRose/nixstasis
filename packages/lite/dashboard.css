@@ -415,7 +415,7 @@ nav a[aria-current] {
 #filters {
 	display: contents;
 }
-#device-tools :is(input, select, .button) {
+#device-tools :is(input, select, .button, #expect) {
 	height: 2.5rem;
 }
 #device-tools select {
@@ -915,6 +915,28 @@ dialog {
 	width: min(27rem, 92vw);
 	padding: 1.5rem;
 }
+#expected textarea {
+	display: block;
+	width: 100%;
+	margin: 8px 0 14px;
+	font-family: ui-monospace, monospace;
+	font-size: 1rem;
+	resize: vertical;
+}
+#expected h3 {
+	margin-top: 1.25rem;
+	font-size: 0.875rem;
+}
+#expected-list {
+	max-height: 30dvh;
+	overflow-y: auto;
+}
+#expected-list li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0.25rem 0;
+}
 dialog::backdrop {
 	background: #0008;
 }
@@ -935,6 +957,7 @@ dialog input {
 }
 #error,
 #ssh-problem,
+#expected-problem,
 #problem {
 	background: color-mix(in oklab, var(--color-error) 6%, var(--color-base-100));
 	color: var(--color-error);

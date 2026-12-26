@@ -22,6 +22,7 @@ poll:
 #   origin: "https://127.0.0.1:443"
 #   server_name: "device.example.com"  # Omit for HTTP or a certificate valid for the loopback IP.
 #   cloudflared_path: "/usr/bin/cloudflared"
+#   enrollment_key_path: "/etc/nixstasis/enrollment-key"  # Optional. Allows approval without the pairing code.
 #   label: "AP-4821"
 #   host: "apollo-4821.local"
 #   actions:

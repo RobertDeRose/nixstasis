@@ -72,6 +72,7 @@ const device: Device = {
 	uplink: null,
 	sharedIp: false,
 	pending: false,
+	keyed: false,
 	failed: false,
 	actions: null,
 	run: null,
@@ -196,7 +197,7 @@ describe("identification", () => {
 		expect(deviceHint(pending, 60_999)).toBe("Button pressed · 59 sec ago");
 		expect(deviceStatus(pending)).toBe("Pending");
 		expect(rowStatus(pending, 61_000)).toBe("Pending");
-		expect(deviceHint(pending, 61_000)).toBe("Waiting for pairing approval.");
+		expect(deviceHint(pending, 61_000)).toBe("Waiting for approval.");
 		expect(rowStatus({ ...pending, pending: false }, 61_000)).toBe("Shared public IP");
 		expect(rowStatus({ ...pending, pending: false, online: false }, 61_000)).toBe("Offline");
 	});
@@ -652,7 +653,9 @@ describe("device panel handlers", () => {
 		}
 		dataset: Record<string, string> = {};
 		disabled = false;
+		inert = false;
 		add = vi.fn();
+		append = vi.fn();
 		rows: Control[] = [];
 		replaceChildren(...rows: Control[]) {
 			this.rows = rows;
@@ -710,6 +713,7 @@ describe("device panel handlers", () => {
 			"HTMLSelectElement",
 			"HTMLDialogElement",
 			"HTMLDetailsElement",
+			"HTMLUListElement",
 			"Option",
 		])
 			vi.stubGlobal(type, Control);
@@ -737,6 +741,135 @@ describe("device panel handlers", () => {
 		panel.updateSsh(view);
 		return { view, change };
 	}
+	it("asks for the key only when the pending device presented one and blocks confirmation if that changes", async () => {
+		const dialog = await import("../dashboard/dialog.js");
+		const pending = { ...device, pending: true };
+		const view = (d: Device): View => ({
+			dark: false,
+			selected: undefined,
+			model: { ...operator, admin: true, devices: [d] },
+			pending: new Map(),
+			fresh: true,
+			now: 1000,
+			found: new Set(),
+			visitKey: "visit",
+		});
+		dialog.ask("approve", pending, "lab");
+		expect(control("#code-label").textContent).toBe("Device pairing code");
+		expect(control("#details").textContent).toContain("enter the code from the device");
+		dialog.closeDialog();
+		const keyed = { ...pending, keyed: true };
+		dialog.ask("approve", keyed, "lab");
+		expect(control("#code-label").textContent).toBe("Enrollment key or pairing code");
+		expect(control("#details").textContent).toContain("enter the enrollment key or pairing code");
+		// Browsers compile the pattern attribute with the v flag.
+		const { pattern } = control("#code") as Control & { pattern: string };
+		const accepted = new RegExp("^(?:" + pattern + ")$", "v");
+		const entries = [
+			"66D34fba71f8",
+			"correct-horse-battery-staple",
+			"ABCDEFGHIJKL",
+			"123456789012345",
+		];
+		expect(entries.map((entry) => accepted.test(entry))).toEqual([true, true, false, false]);
+		expect(dialog.revalidateDecision(view(keyed))).toMatchObject({ action: "approve" });
+		expect(dialog.revalidateDecision(view(pending))).toBeUndefined();
+		expect(control("#confirm").disabled).toBe(true);
+		dialog.closeDialog();
+	});
+
+	it("submits distinct MACs with the key and drops both when the dialog closes", async () => {
+		vi.stubGlobal("location", { hash: "#devices" });
+		const reply = { scope: "lab", devices: [{ mac: "aa:bb:cc:dd:ee:ff" }] };
+		const request = vi.fn(async (_path: string, _options: RequestInit) =>
+			Response.json({ data: reply }),
+		);
+		vi.stubGlobal("fetch", request);
+		const expected = await import("../dashboard/expected.js");
+		expect(expected.parseMacs("AA:BB:CC:DD:EE:FF, aa:bb:cc:dd:ee:ff\n10:22")).toEqual({
+			macs: ["aa:bb:cc:dd:ee:ff", "10:22"],
+			invalid: "10:22",
+		});
+		const view: View = {
+			dark: false,
+			selected: undefined,
+			model: { ...operator, admin: true },
+			pending: new Map(),
+			fresh: true,
+			now: 1000,
+			found: new Set(),
+			visitKey: "visit",
+		};
+		expected.bindExpected(() => view);
+		expected.updateExpected({ ...view, model: operator });
+		expect(control("#expect").hidden).toBe(true);
+		expected.updateExpected(view);
+		expect(control("#expect").hidden).toBe(false);
+		await control("#expect").onclick();
+		expect(control("#expected-list").inert).toBe(true);
+		await vi.waitFor(() => expect(control("#expected-add").disabled).toBe(false));
+		expect(control("#expected-list").inert).toBe(false);
+		expect(control("#expected").open).toBe(true);
+		const submit = () => control("#expected-form").onsubmit({ preventDefault: vi.fn() });
+		control("#expected-macs").value = "AA:BB:CC:DD:EE:FF aa:bb:cc:dd:ee:ff";
+		control("#expected-key").value = "short";
+		submit();
+		expect(control("#expected-problem").textContent).toContain("16 to 128");
+		expect(request).toHaveBeenCalledTimes(1);
+		control("#expected-key").value = "correct-horse-battery-staple";
+		// Returning to the tab makes the dashboard stale until it refreshes.
+		view.fresh = false;
+		expected.updateExpected(view);
+		expect(control("#expected-add").disabled).toBe(true);
+		expect(control("#expected-list").inert).toBe(true);
+		submit();
+		expect(request).toHaveBeenCalledTimes(1);
+		view.fresh = true;
+		expected.updateExpected(view);
+		expect(control("#expected-list").inert).toBe(false);
+		submit();
+		// A reply that arrives while the dashboard is stale must not unlock the form.
+		view.fresh = false;
+		expected.updateExpected(view);
+		await vi.waitFor(() => expect(control("#expected-form").reset).toHaveBeenCalled());
+		expect(control("#expected-add").disabled).toBe(true);
+		view.fresh = true;
+		expected.updateExpected(view);
+		expect(control("#expected-add").disabled).toBe(false);
+		const { body } = request.mock.calls[1][1];
+		expect(typeof body === "string" && JSON.parse(body)).toEqual({
+			scope: "lab",
+			add: true,
+			macs: ["aa:bb:cc:dd:ee:ff"],
+			key: "correct-horse-battery-staple",
+		});
+		// The next batch can be entered while this one is saved.
+		control("#expected-form").reset.mockClear();
+		submit();
+		control("#expected-macs").value = "11:22:33:44:55:66";
+		await vi.waitFor(() => expect(control("#expected-add").disabled).toBe(false));
+		expect(request).toHaveBeenCalledTimes(3);
+		expect(control("#expected-form").reset).not.toHaveBeenCalled();
+		expected.updateExpected({ ...view, visitKey: "another operator" });
+		expect(control("#expected").open).toBe(false);
+		// The Worker's group wins over an older snapshot, and a failed read never looks like loading.
+		reply.scope = "store";
+		await control("#expect").onclick();
+		await vi.waitFor(() => expect(control("#expected-scope").textContent).toBe("store"));
+		await vi.waitFor(() => expect(control("#expected-add").disabled).toBe(false));
+		control("#expected-macs").value = "aa:bb:cc:dd:ee:ff";
+		control("#expected-key").value = "correct-horse-battery-staple";
+		submit();
+		expect(request.mock.lastCall?.[1].body).toContain('"scope":"store"');
+		await vi.waitFor(() => expect(control("#expected-add").disabled).toBe(false));
+		await control("#expected-close").onclick();
+		request.mockResolvedValueOnce(Response.json({ error: "Try later" }, { status: 503 }));
+		await control("#expect").onclick();
+		await vi.waitFor(() => expect(control("#expected-problem").textContent).toBe("Try later"));
+		expect(control("#expected-count").textContent).toBe("The list could not be loaded.");
+		await control("#expected-close").onclick();
+	});
+
 	it("keeps profile callbacks within the Access session that started them", async () => {
 		const { updateProfile } = await import("../dashboard/profile.js");
 		const { showOperator } = await import("../dashboard/views.js");

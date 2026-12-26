@@ -120,6 +120,7 @@
 						<select id="bulk-action" aria-label="Bulk actions" hidden>
 							<option value="">Bulk actions</option>
 						</select>
+						<button type="button" id="expect" aria-haspopup="dialog" hidden>Pre-approve…</button>
 						<a id="edit-visit" class="button" href="#review/select" hidden>Edit list</a>
 					</div>
 				</div>
@@ -531,18 +532,48 @@
 				</div>
 			</form>
 		</dialog>
+		<dialog id="expected" aria-labelledby="expected-title" aria-describedby="expected-note">
+			<form id="expected-form">
+				<h2 id="expected-title">Pre-approve devices</h2>
+				<p id="expected-note">
+					Each device joins <strong id="expected-scope"></strong> when it registers with one of
+					these MAC addresses and this enrollment key. An entry works once.
+				</p>
+				<label for="expected-macs">MAC addresses</label>
+				<textarea
+					id="expected-macs"
+					rows="3"
+					placeholder="aa:bb:cc:dd:ee:ff"
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					required
+				></textarea>
+				<label for="expected-key">Enrollment key</label>
+				<input
+					id="expected-key"
+					type="password"
+					autocomplete="off"
+					minlength="16"
+					maxlength="128"
+					required
+				/>
+				<p id="expected-problem" role="alert" hidden></p>
+				<div class="flex">
+					<button type="button" id="expected-close">Close</button>
+					<button type="submit" id="expected-add" class="primary">Pre-approve</button>
+				</div>
+			</form>
+			<h3 id="expected-count"></h3>
+			<ul id="expected-list" aria-labelledby="expected-count"></ul>
+		</dialog>
 		<dialog id="decision" aria-labelledby="title" aria-describedby="details">
 			<form id="confirm-form">
 				<h2 id="title"></h2>
 				<p id="details"></p>
 				<label id="pair"
-					>Device pairing code<input
-						id="code"
-						placeholder="12 hexadecimal digits"
-						autocomplete="off"
-						pattern="[a-fA-F0-9]{12}"
-						maxlength="12"
-						required
+					><span id="code-label"></span
+					><input id="code" autocomplete="off" maxlength="128" spellcheck="false" required
 				/></label>
 				<p id="problem" role="alert"></p>
 				<div class="flex">

@@ -255,8 +255,7 @@ lite:
 	}
 }
 
-// TestLoadNamePrefix checks the default, overrides, names that the Lite Worker would discard and YAML values that
-// are not strings.
+// TestLoadNamePrefix checks the default, the order of sources and values that Load must reject.
 func TestLoadNamePrefix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	t.Setenv("NIXSTASIS_CONFIG_FILE", path)
@@ -289,9 +288,9 @@ func TestLoadNamePrefix(t *testing.T) {
 			t.Errorf("Load accepted name prefix %q: %v", prefix, err)
 		}
 	}
-	for _, value := range []string{"0012", "+123", "1.10", "true", "null", ""} {
+	for _, value := range []string{"0012", "+123", "1.10", "true", "2026-12-26", "[ckp]", "null", ""} {
 		for _, key := range []string{"identity:\n  name_prefix: ", "identity.name_prefix: "} {
-			if got, err := load(key + value); err == nil || !strings.Contains(err.Error(), "identity.name_prefix") {
+			if got, err := load(key + value); err == nil || !strings.Contains(err.Error(), "identity.name_prefix must be text") {
 				t.Errorf("Load(%q) prefix = %q, %v; want an error", key+value, got, err)
 			}
 		}

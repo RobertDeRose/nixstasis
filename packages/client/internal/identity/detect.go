@@ -97,7 +97,8 @@ func getIPFromInterfaces() (string, error) {
 	return "", errors.New("no valid IP address found")
 }
 
-// GenerateDeviceName creates the <prefix>-<normalized-id> name.
+// GenerateDeviceName returns prefix unchanged, a hyphen, and the lowercase ASCII letters and digits from id.
+// It drops all other characters from id.
 func GenerateDeviceName(prefix, id string) string {
 	var builder strings.Builder
 	for _, char := range id {

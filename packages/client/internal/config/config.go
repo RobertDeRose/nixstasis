@@ -59,7 +59,7 @@ type IdentityConfig struct {
 	Interface string `mapstructure:"interface"`
 	// NamePrefix starts the reported device name, <prefix>-<mac>. It does not affect Full remote access names.
 	// It must match [a-zA-Z0-9][a-zA-Z0-9_.-]{0,31}.
-	NamePrefix string `mapstructure:"name_prefix"`
+	NamePrefix string `mapstructure:"-"` // Load reads name_prefix with resolveNamePrefix.
 }
 
 // PollConfig holds configuration for the polling loop.
@@ -263,7 +263,7 @@ func resolveNamePrefix(v *viper.Viper) (string, error) {
 	}
 	prefix, ok := value.(string)
 	if !ok {
-		return "", fmt.Errorf("%s must be text: quote numbers and booleans, or omit it to use the default", key)
+		return "", fmt.Errorf("%s must be text: quote numbers, booleans and dates, or omit it to use the default", key)
 	}
 	if !namePrefix.MatchString(prefix) {
 		return "", fmt.Errorf("%s %q must match %s", key, prefix, namePrefix)

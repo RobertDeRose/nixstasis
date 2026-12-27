@@ -11,8 +11,11 @@ import { sameNetwork, sealNetwork } from "./network.ts";
 /** Two base64-encoded 16 KiB images plus the action catalog and connection status. */
 export const reportLimit = 64 * 1024;
 
-/** Age at which an unchanged report refreshes last_seen. Leaves several tries within onlineWindow. */
-const refreshInterval = 2 * minute;
+/**
+ * Age at which an unchanged report refreshes last_seen. Any check-in can restart the device's idle interval, so this
+ * age plus the longest interval must stay within onlineWindow: three minutes for HTTP polling, five over a socket.
+ */
+export const refreshAge = { poll: 2 * minute, socket: minute / 2 };
 
 /** Origin of a check-in. The credential digest is checked against D1 every time. */
 export type Reporter = { id: string; token: string; ip: string | null };
@@ -74,9 +77,15 @@ type StoredDevice = Device & { leased: number };
  * Decides whether the stored row can answer this check-in without a write. A device with a lease
  * always writes, because readiness depends on a fresh last_seen.
  */
-async function unchanged(env: Env, row: StoredDevice, report: Report, ip: string | null) {
+async function unchanged(
+	env: Env,
+	row: StoredDevice,
+	report: Report,
+	ip: string | null,
+	refresh: number,
+) {
 	return (
-		Date.now() - row.last_seen < refreshInterval &&
+		Date.now() - row.last_seen < refresh &&
 		!row.leased &&
 		row.active_id === null &&
 		!report.lease &&
@@ -151,6 +160,7 @@ async function record(env: Env, { id, token, ip }: Reporter, report: Report) {
  *
  * @param ctx Extends the invocation for a pending Access check.
  * @param from Device, credential digest and public address of the connection.
+ * @param refresh Entry of refreshAge for the way the report arrived.
  * @return Device response containing only currently approved grants.
  * @throws Problem with status 403 if the credential does not belong to an approved device.
  */
@@ -159,6 +169,7 @@ export async function checkIn(
 	ctx: Pick<ExecutionContext, "waitUntil">,
 	from: Reporter,
 	data: Record<string, unknown>,
+	refresh: number,
 ) {
 	const { id, token, ip } = from;
 	const report = parseReport(data);
@@ -168,7 +179,9 @@ export async function checkIn(
 		.bind(id, token)
 		.first<StoredDevice>();
 	check(row, 403, "Device is not approved");
-	const device = (await unchanged(env, row, report, ip)) ? row : await record(env, from, report);
+	const device = (await unchanged(env, row, report, ip, refresh))
+		? row
+		: await record(env, from, report);
 	check(device?.scope, 403, "Device is not approved");
 	const { scope } = device;
 	const grant = await grantFor(env, id, scope, ctx, report.inUse ? device.active_id : null);
@@ -193,5 +206,5 @@ export async function heartbeat(req: Request, env: Env, id: string, ctx: Executi
 	const token = await credentialHash(req);
 	const data = await body(req, reportLimit);
 	const ip = req.headers.get("CF-Connecting-IP");
-	return json(await checkIn(env, ctx, { id, token, ip }, data));
+	return json(await checkIn(env, ctx, { id, token, ip }, data, refreshAge.poll));
 }

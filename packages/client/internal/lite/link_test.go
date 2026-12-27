@@ -274,6 +274,79 @@ func TestOpenSocketDoesNotRenewAccess(t *testing.T) {
 	})
 }
 
+// A malformed reply must end access at once, as it does over HTTP.
+func TestBrokenProtocolStopsAccessAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := startLink(t, &session{cfg: localConfig(), start: fakeConnector})
+		socket := l.connect()
+		l.authorize(webGrant())
+		socket.wake <- struct{}{}
+		synctest.Wait()
+		process, start := l.s.process, time.Now()
+		l.answer(func(transport.LiteReport) (transport.LiteResponse, error) {
+			return transport.LiteResponse{}, errors.New("invalid Lite message")
+		})
+		socket.wake <- struct{}{}
+		<-process.done
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Errorf("access ended after %v", elapsed)
+		}
+	})
+}
+
+func TestWakeInterruptsReadinessCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &session{cfg: localConfig()}
+		s.start = func(ctx context.Context, _ config.LiteConfig, _ transport.CloudflareGrant) (*connector, error) {
+			return &connector{done: ctx.Done(), ready: func(context.Context) bool { return false }}, nil
+		}
+		l := startLink(t, s)
+		socket := l.connect()
+		l.authorize(webGrant())
+		socket.wake <- struct{}{}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		process, start := s.process, time.Now()
+		l.answer(func(r transport.LiteReport) (transport.LiteResponse, error) {
+			if r.LeaseID != "" && r.Status.Error != "" {
+				t.Errorf("reported %q during startup", r.Status.Error)
+			}
+			return transport.LiteResponse{}, nil // The operator stopped access.
+		})
+		socket.wake <- struct{}{}
+		<-process.done
+		if elapsed := time.Since(start); elapsed > probeInterval {
+			t.Errorf("access ended after %v", elapsed)
+		}
+	})
+}
+
+func TestRecoveryIsReportedPromptly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := startLink(t, &session{cfg: localConfig(), start: fakeConnector})
+		l.connect().wake <- struct{}{}
+		time.Sleep(time.Minute)
+		l.take()
+		var faults []string
+		failing := true
+		at := time.Since(l.start)
+		l.answer(func(r transport.LiteReport) (transport.LiteResponse, error) {
+			if failing {
+				failing = false
+				return transport.LiteResponse{}, transport.HTTPStatusError(503)
+			}
+			faults = append(faults, r.Status.Error)
+			return transport.LiteResponse{}, nil
+		})
+		l.s.socket.(*fakeSocket).wake <- struct{}{}
+		time.Sleep(time.Minute)
+		l.expect(t, nil, []time.Duration{at, at + 10*time.Second, at + 20*time.Second})
+		if !slices.Equal(faults, []string{"heartbeat failed", ""}) {
+			t.Errorf("reported %q", faults)
+		}
+	})
+}
+
 func TestSocketDelay(t *testing.T) {
 	for name, tt := range map[string]struct {
 		change func(*session)
@@ -283,6 +356,7 @@ func TestSocketDelay(t *testing.T) {
 		"actions":         {func(s *session) { s.actions.catalog = &transport.ActionCatalog{} }, 5 * time.Minute},
 		"lease":           {func(s *session) { s.active.leaseID = "web" }, 10 * time.Second},
 		"failure":         {func(s *session) { s.failure = "heartbeat failed" }, 10 * time.Second},
+		"shown failure":   {func(s *session) { s.faulted = true }, 10 * time.Second},
 		"tracked job":     {func(s *session) { s.actions.job = &actionjob.Job{} }, 5 * time.Second},
 		"unsent progress": {func(s *session) { s.actions.progress = &actionjob.Report{} }, 5 * time.Second},
 	} {

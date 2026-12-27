@@ -277,7 +277,7 @@ func TestConnectorDeadlinesWithoutPolling(t *testing.T) {
 				requested = now.Add(-29 * time.Second)
 			}
 			s.apply(t.Context(), g, requested)
-			s.awaitReady(t.Context())
+			s.awaitReady(t.Context(), nil)
 			if !s.status(t.Context()).Active {
 				t.Fatal("connector did not become ready")
 			}

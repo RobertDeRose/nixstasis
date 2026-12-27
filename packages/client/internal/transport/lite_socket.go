@@ -25,14 +25,15 @@ const (
 	liteCloseStatus = 4000
 )
 
+var errLiteMessage = errors.New("invalid Lite message")
+
 // LiteSocket carries Lite heartbeats over one connection, one at a time. The
 // Worker also uses it to ask for a heartbeat. An open socket authorizes nothing.
 type LiteSocket struct {
-	conn   *websocket.Conn
-	uplink *liteUplink
-	wake   chan struct{}
-	done   chan struct{}
-	err    error // Set before done closes.
+	conn *websocket.Conn
+	wake chan struct{}
+	done chan struct{}
+	err  error // Set before done closes.
 
 	mu    sync.Mutex
 	reply chan<- jsontext.Value // Receives the reply to the current heartbeat, if any.
@@ -75,10 +76,7 @@ func (c *Client) OpenLiteSocket(ctx context.Context, id string) (*LiteSocket, er
 		}
 		return nil, ErrLiteUnavailable
 	}
-	s := &LiteSocket{
-		conn: conn, uplink: uplinkFrom(conn.NetConn().LocalAddr()),
-		wake: make(chan struct{}, 1), done: make(chan struct{}),
-	}
+	s := &LiteSocket{conn: conn, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	conn.SetReadLimit(maxAPIResponseBytes)
 	conn.SetPongHandler(func(string) error { return s.heard() })
 	go s.read()
@@ -94,7 +92,7 @@ func (s *LiteSocket) Wake() <-chan struct{} { return s.wake }
 func (s *LiteSocket) Done() <-chan struct{} { return s.done }
 
 // Err reports why the connection ended, after Done is closed. It matches
-// ErrLiteUnavailable unless the Worker refused the device.
+// ErrLiteUnavailable unless the Worker refused the device or broke the protocol.
 func (s *LiteSocket) Err() error { return s.err }
 
 // Close ends the connection. It is safe to call more than once.
@@ -107,7 +105,7 @@ func hangUp(conn io.Closer) { _ = conn.Close() }
 // LiteHeartbeat sends one report and waits for its reply. The connection ends on
 // a timeout, so a late reply can never be taken for the answer to a later report.
 func (s *LiteSocket) LiteHeartbeat(ctx context.Context, _ string, report LiteReport) (LiteResponse, error) {
-	body, err := json.Marshal(newLiteBody(report, s.uplink))
+	body, err := json.Marshal(newLiteBody(report, uplinkFrom(s.conn.NetConn().LocalAddr())))
 	if err != nil {
 		return LiteResponse{}, errors.New("failed to encode Lite heartbeat")
 	}
@@ -158,26 +156,38 @@ func (s *LiteSocket) read() {
 		err = s.receive()
 	}
 	s.Close()
-	s.err = ErrLiteUnavailable
+	s.err = endReason(err)
+	close(s.done)
+}
+
+// endReason separates a lost connection from an answer that must end access,
+// as heartbeatError does for HTTP.
+func endReason(err error) error {
+	if errors.Is(err, errLiteMessage) || errors.Is(err, websocket.ErrReadLimit) {
+		return errLiteMessage
+	}
 	if closed, ok := errors.AsType[*websocket.CloseError](err); ok {
 		if status := closed.Code - liteCloseStatus; status >= 400 && status < 600 {
-			s.err = liteRequestError("Lite connection refused", HTTPStatusError(status))
+			return liteRequestError("Lite connection refused", HTTPStatusError(status))
 		}
 	}
-	close(s.done)
+	return ErrLiteUnavailable
 }
 
 // receive handles one message. An error ends the connection.
 func (s *LiteSocket) receive() error {
-	_, data, err := s.conn.ReadMessage()
+	kind, data, err := s.conn.ReadMessage()
 	if err != nil {
 		return err
+	}
+	if kind != websocket.TextMessage {
+		return errLiteMessage
 	}
 	var message struct {
 		Wake bool `json:"wake"`
 	}
 	if json.Unmarshal(data, &message) != nil {
-		return errors.New("invalid Lite message")
+		return errLiteMessage
 	}
 	if message.Wake {
 		select {
@@ -191,7 +201,7 @@ func (s *LiteSocket) receive() error {
 	s.reply = nil
 	s.mu.Unlock()
 	if reply == nil {
-		return errors.New("unexpected Lite reply")
+		return errLiteMessage // No report is waiting for this reply.
 	}
 	reply <- data
 	return s.heard()

@@ -22,8 +22,10 @@ import (
 const (
 	activeInterval = 10 * time.Second
 	jobInterval    = 5 * time.Second
-	// maxIdleInterval keeps a device inside the Worker's six-minute online window.
-	maxIdleInterval   = 5 * time.Minute
+	// The Worker can skip recording a report, so these stay well below its
+	// six-minute online window. It records polls less often than socket reports.
+	connectedInterval = 5 * time.Minute
+	maxPollInterval   = 3 * time.Minute
 	maxActionInterval = 30 * time.Second
 	heartbeatTimeout  = 5 * time.Second
 	readinessTimeout  = 5 * time.Second
@@ -67,6 +69,8 @@ type session struct {
 	access   sshAccess
 	browser  terminalIdentity
 	failure  string
+	faulted  bool              // The Worker still shows a failure from the last report.
+	starting bool              // A new connector still has time to connect.
 	current  [sha256.Size]byte // Digest of the running connector's route and credentials.
 	process  *connector        // Kept until stop joins the connector, even after cancellation.
 	cancel   context.CancelFunc
@@ -134,7 +138,7 @@ func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeat
 		s.heartbeat(ctx, s.via(client), id)
 		// Probe new leases immediately without delaying later polls.
 		if s.active.leaseID != "" && s.active.leaseID != before {
-			s.awaitReady(ctx)
+			s.awaitReady(ctx, func() { s.heartbeat(ctx, s.via(client), id) })
 			s.heartbeat(ctx, s.via(client), id)
 		} else if wasTerminal && s.active.leaseID == "" && s.failure == "" && ctx.Err() == nil {
 			// Publish a fresh key before a long idle interval after Stop access.
@@ -168,9 +172,9 @@ func (s *session) wait(ctx context.Context, idle time.Duration) {
 // delay bounds the wait for the next report. The Worker announces new work over
 // a socket, so only a polling device has to look for it.
 func (s *session) delay(idle time.Duration) time.Duration {
-	delay := min(max(idle, time.Second), maxIdleInterval)
+	delay := min(max(idle, time.Second), maxPollInterval)
 	if s.socket != nil {
-		delay = maxIdleInterval
+		delay = connectedInterval
 	} else if s.actions.catalog != nil {
 		// Allow multiple polls within the 90-second action pickup window.
 		delay = min(delay, maxActionInterval)
@@ -178,7 +182,7 @@ func (s *session) delay(idle time.Duration) time.Duration {
 	if s.actions.job != nil || s.actions.progress != nil {
 		delay = min(delay, jobInterval)
 	}
-	if s.active.leaseID != "" || s.failure != "" {
+	if s.active.leaseID != "" || s.failure != "" || s.faulted {
 		return min(delay, activeInterval)
 	}
 	return delay
@@ -238,6 +242,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		return
 	}
 	s.icons = transport.LiteIcons{}
+	s.faulted = report.Status.Error != ""
 	s.apply(ctx, response.LiteGrant, requested)
 	s.actions.receive(ctx, response.Action)
 	s.names.receive(ctx, s.cfg.NameHandler, response.Rename)
@@ -387,6 +392,9 @@ func (s *session) status(ctx context.Context) telemetry.ConnectionStatus {
 		return telemetry.ConnectionStatus{Error: "cloudflared stopped"}
 	// Both probes can block while the connector exits or its watchdog fires.
 	case !s.process.ready(ctx) || !s.running() || s.active.expires <= time.Now().UnixMilli():
+		if s.starting {
+			return telemetry.ConnectionStatus{} // Not a failure yet.
+		}
 		return telemetry.ConnectionStatus{Error: "cloudflared not ready"}
 	case s.active.ssh() && (!s.access.authorized(ctx, s.active.authorization) || !s.running()):
 		return telemetry.ConnectionStatus{Error: "SSH authorization unavailable"}
@@ -395,9 +403,13 @@ func (s *session) status(ctx context.Context) telemetry.ConnectionStatus {
 	}
 }
 
-func (s *session) awaitReady(ctx context.Context) {
+// awaitReady gives a new connector time to connect. It calls report when the
+// Worker asks for one, which can withdraw the lease.
+func (s *session) awaitReady(ctx context.Context, report func()) {
 	ctx, cancel := context.WithTimeout(ctx, readinessTimeout)
 	defer cancel()
+	s.starting = true
+	defer func() { s.starting = false }()
 	for s.running() && !s.process.ready(ctx) {
 		select {
 		case <-ctx.Done():
@@ -406,6 +418,8 @@ func (s *session) awaitReady(ctx context.Context) {
 			return
 		case <-s.lost():
 			return
+		case <-s.woken():
+			report()
 		case <-time.After(probeInterval):
 		}
 	}

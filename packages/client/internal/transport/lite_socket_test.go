@@ -151,15 +151,19 @@ func TestLiteSocketEnds(t *testing.T) {
 		"unrequested reply": {func(conn *websocket.Conn) {
 			_ = conn.WriteMessage(websocket.TextMessage, []byte(emptyReply))
 			_, _, _ = conn.ReadMessage()
-		}, ErrLiteUnavailable},
+		}, errLiteMessage},
 		"malformed message": {func(conn *websocket.Conn) {
 			_ = conn.WriteMessage(websocket.TextMessage, []byte("{"))
 			_, _, _ = conn.ReadMessage()
-		}, ErrLiteUnavailable},
+		}, errLiteMessage},
+		"binary message": {func(conn *websocket.Conn) {
+			_ = conn.WriteMessage(websocket.BinaryMessage, []byte(`{"wake":true}`))
+			_, _, _ = conn.ReadMessage()
+		}, errLiteMessage},
 		"oversized message": {func(conn *websocket.Conn) {
 			_ = conn.WriteMessage(websocket.TextMessage, make([]byte, maxAPIResponseBytes+1))
 			_, _, _ = conn.ReadMessage()
-		}, ErrLiteUnavailable},
+		}, errLiteMessage},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

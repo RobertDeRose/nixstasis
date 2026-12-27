@@ -221,7 +221,9 @@ export async function decide(
 	]);
 	check(updated.results.length === 1, 409, "Device state changed");
 	const lease = closing.results[0];
-	await Promise.all([!approve && disconnect(id), lease && cleanup(env, lease.id)]);
+	// Only an approved device can hold a socket.
+	const revoked = device.status === "approved";
+	await Promise.all([revoked && disconnect(id), lease && cleanup(env, lease.id)]);
 }
 
 /**

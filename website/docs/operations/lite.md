@@ -209,8 +209,8 @@ On the Workers Free plan each of these limits applies to the whole account and r
 
 - An idle connected device writes about 288 D1 rows per day, one for each check-in. It uses a Worker request only
   to connect.
-- A device that polls every 30 seconds uses 2,880 Worker requests and writes about 720 rows per day. Around 34 devices
-  polling all day use the whole Worker request limit.
+- A device that polls every 30 seconds uses 2,880 Worker requests and writes about 720 rows per day. Its attempts to
+  reconnect add up to about 300 requests. Around 30 devices polling all day use the whole Worker request limit.
 
 | Limit reached                       | Effect                                                                                          |
 |-------------------------------------|-------------------------------------------------------------------------------------------------|
@@ -756,9 +756,10 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   **Revoke device** withdraws an approved enrollment. After rejection or revocation,
   [reset the device identity](#reset-the-device-identity).
 - **A device responds slowly to requests.** It may be polling because it has no socket. Look for `Lite connection failed` or
-  `Lite connection ended` in `journalctl -u nixstasis-poll.service`. Allow WebSocket upgrades to `api.url` through any
-  proxy and check the [free limits](#plan-for-the-free-limits). The device reconnects by itself, which can take
-  up to ten minutes after a long outage. Restart the poll service to reconnect sooner.
+  `Lite connection ended` in `journalctl -u nixstasis-poll.service`. Check the [free limits](#plan-for-the-free-limits).
+  If the device uses a proxy, use an `http` or `socks5` proxy URL and allow WebSocket upgrades to `api.url`.
+  The device reconnects by itself, which can take up to ten minutes after a long outage. Restart the poll
+  service to reconnect sooner.
 - **Access never becomes ready.** Check `journalctl -u nixstasis-poll.service`, the team and zone,
   local service, connector path and outbound connectivity. For SSH check the dedicated daemon and pin.
 - **Waiting for Cloudflare Access persists.** Check the lease hostname, proxied DNS record, Access

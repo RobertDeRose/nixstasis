@@ -1,8 +1,8 @@
 /** @fileoverview Holds each device's outbound WebSocket and answers the check-ins it carries. */
 import { DurableObject, exports } from "cloudflare:workers";
 import { credentialHash } from "./auth.ts";
-import { checkIn, reportLimit, type Reporter } from "./checkin.ts";
-import { check, failure, parseObject } from "./common.ts";
+import { checkIn, refreshAge, reportLimit, type Reporter } from "./checkin.ts";
+import { check, encode, failure, parseObject } from "./common.ts";
 
 /** Close code for a device that is not approved. The client handles it like HTTP status 403. */
 const refused = 4403;
@@ -37,7 +37,7 @@ export class DeviceSocket extends DurableObject<Env> {
 			token: await credentialHash(req),
 			ip: req.headers.get("CF-Connecting-IP"),
 		};
-		for (const previous of this.ctx.getWebSockets()) previous.close(1000, "Replaced");
+		for (const previous of this.open()) previous.close(1000, "Replaced");
 		const { 0: client, 1: server } = new WebSocketPair();
 		this.ctx.acceptWebSocket(server);
 		server.serializeAttachment(from);
@@ -49,9 +49,12 @@ export class DeviceSocket extends DurableObject<Env> {
 		let reply: object;
 		try {
 			check(typeof message === "string", 400, "Expected text");
-			check(message.length <= reportLimit, 413, "Request too large");
+			// The character count bounds the copy that counts bytes.
+			const fits = message.length <= reportLimit && encode(message).length <= reportLimit;
+			check(fits, 413, "Request too large");
 			const from = ws.deserializeAttachment() as Reporter;
-			reply = { data: await checkIn(this.env, this.ctx, from, parseObject(message)) };
+			const data = parseObject(message);
+			reply = { data: await checkIn(this.env, this.ctx, from, data, refreshAge.socket) };
 		} catch (error) {
 			const problem = failure(error);
 			if (problem.status === 403) return ws.close(refused, problem.error);
@@ -68,11 +71,16 @@ export class DeviceSocket extends DurableObject<Env> {
 
 	/** Asks the device to check in now. */
 	wake() {
-		for (const ws of this.ctx.getWebSockets()) ws.send('{"wake":true}');
+		for (const ws of this.open()) ws.send('{"wake":true}');
 	}
 
 	/** Ends the connection of a device that lost its approval. */
 	refuse() {
-		for (const ws of this.ctx.getWebSockets()) ws.close(refused, "Device is not approved");
+		for (const ws of this.open()) ws.close(refused, "Device is not approved");
+	}
+
+	/** A replaced socket stays listed until its peer answers the close, which a lost peer never does. */
+	private open() {
+		return this.ctx.getWebSockets().filter((ws) => ws.readyState === WebSocket.OPEN);
 	}
 }

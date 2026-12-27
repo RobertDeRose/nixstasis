@@ -14,9 +14,10 @@ The Worker decides who can connect. The agent controls which local service the t
   handle enrollment, physical signals and host key approval.
 - `src/checkin.ts` authenticates each heartbeat, stores the report and returns the device's current work. It first
   reads the row for the approved device and credential digest. If the report matches that row, the
-  device has no lease and `last_seen` is under two minutes old, it skips the write. Otherwise a single
+  device has no lease and `last_seen` is recent, it skips the write. Otherwise a single
   update authenticates again and applies the conditional columns. The stored uplink never encrypts to the same value
-  twice, so `src/network.ts` decrypts it to compare.
+  twice, so `src/network.ts` decrypts it to compare. `refreshAge` sets what counts as recent for each path, so
+  a skipped write can never push the next recorded check-in past the online window.
 - `src/socket.ts` holds each device's outbound WebSocket in its own Durable Object, addressed by the device ID.
   The object passes every report to the same check-in as HTTP, so an open socket grants nothing. It uses
   the WebSocket Hibernation API and no storage. The socket's attachment keeps the device ID, credential digest and

@@ -263,8 +263,8 @@ func TestLiteIdleDelay(t *testing.T) {
 		time.Millisecond: time.Second,
 		time.Second:      time.Second,
 		90 * time.Second: 90 * time.Second,
-		5 * time.Minute:  5 * time.Minute,
-		time.Hour:        5 * time.Minute,
+		3 * time.Minute:  3 * time.Minute,
+		time.Hour:        3 * time.Minute,
 	} {
 		if got := s.delay(input); got != want {
 			t.Errorf("idle %v: got %v, want %v", input, got, want)

@@ -39,7 +39,8 @@ check-in that changes nothing writes nothing to D1. HTTP polling remains as the 
 
 - Authenticate every check-in, including one that writes nothing.
 - Write at once when a reported value, the public address or the uplink changes, and for name results, icons and every
-  check-in while the device has a lease. Otherwise refresh `last_seen` after two minutes.
+  check-in while the device has a lease. Otherwise refresh `last_seen` after two minutes when polling and after 30
+  seconds over the socket.
 - Accept the same report over the socket as over HTTP and return the same decision.
 - Push after a lease becomes available or closes, an action is queued, or a device rename is saved.
 - Close the socket when an administrator revokes the device. The client stops access without waiting for a timer.
@@ -105,8 +106,12 @@ An open socket does not count as online, because a device that lost power can le
 ### Skipping writes
 
 A check-in first reads the row that matches the device ID, approval and credential digest. A missing row is HTTP 403.
-If the stored values match the report, the device has no lease and `last_seen` is less than two minutes old, that row
-answers the check-in. Otherwise the original `UPDATE` runs, including its own authentication and conditional columns.
+If the stored values match the report, the device has no lease and `last_seen` is recent, that row answers the check-in.
+Otherwise the original `UPDATE` runs, including its own authentication and conditional columns.
+
+A skipped check-in still restarts the device's idle interval. The age that counts as recent plus the longest interval must
+therefore stay inside the six-minute online window. Polling allows two minutes and waits at most three. The
+socket allows 30 seconds and waits five minutes.
 
 The stored uplink uses a random IV and is bound to `last_seen`, so ciphertexts never match. The Worker decrypts the
 stored value and compares it with the report. The daily digest of the public address changes once a day, which causes
@@ -127,7 +132,7 @@ connection has lasted a minute.
 
 | Exhausted                           | Behavior                                                                                                                                  |
 |-------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
-| Durable Object requests or duration | Upgrades and pushes fail. Devices poll over HTTP. Beyond about 34 devices, polling for a whole day also exceeds the Worker request limit. |
+| Durable Object requests or duration | Upgrades and pushes fail. Devices poll over HTTP. Beyond about 30 devices, polling for a whole day also exceeds the Worker request limit. |
 | Worker requests                     | HTTP polling, the dashboard and new sockets fail. Sockets that are already open keep working.                                             |
 | D1 rows written or read             | Check-ins fail with status 503. The socket stays open, so retries do not use Worker requests.                                             |
 

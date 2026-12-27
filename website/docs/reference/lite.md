@@ -464,12 +464,12 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
 
 - The Worker authenticates every heartbeat. It records one immediately if a reported value, the public
   address or the source address changed, if it carries a name result or icon, or if the device has a lease. Otherwise it
-  records a heartbeat only when the last one is at least two minutes old.
+  records a heartbeat only when the last one is at least two minutes old, or 30 seconds over the socket.
 - A device is online if seen within six minutes. With an open [socket](#device-socket), an idle device reports every five
   minutes and whenever the Worker asks. Without one it polls over HTTP. Idle poll intervals range from one second to
-  five minutes, capped at 30 seconds with local actions enabled.
-- Over either path, an active lease or reported failure caps the delay at ten seconds. A tracked job or unacknowledged
-  progress report caps it at five seconds.
+  three minutes, capped at 30 seconds with local actions enabled.
+- Over either path, an active lease caps the delay at ten seconds. So does a failure until a later report clears it.
+  A tracked job or unacknowledged progress report caps the delay at five seconds.
 - When the socket is lost, the device polls at once and keeps polling until it reconnects. The first attempt follows after
   a random delay of 1 to 31 seconds. The range doubles after each failure up to ten minutes and starts again after a
   connection that lasted at least a minute.
@@ -512,9 +512,10 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
   to the Worker. Device heartbeats, edge connections and dashboard refreshes alone do not count.
 - The client stops the connector on withdrawal, invalid grant, expiry or 30 seconds without renewed authorization.
   A heartbeat has a five-second deadline. An SSH timeout ends local SSH access immediately. Other network
-  failures, including a lost socket, leave the existing timers running. A non-network heartbeat error or socket close
-  code `4403` stops the connector immediately. An open socket or a wake never extends these timers. Losing web capability cancels a web lease permanently. Losing or changing the pinned host
-  key cancels an SSH lease permanently.
+  failures, including a lost socket, leave the existing timers running. A non-network heartbeat error, an invalid socket
+  message or socket close code `4403` stops the connector immediately. An open socket or a wake never extends these
+  timers. Losing web capability cancels a web lease permanently. Losing or changing the pinned host key cancels an
+  SSH lease permanently.
 - The Worker rechecks the owner's scope and any required SSH permission on heartbeat. The scheduled sweep
   runs once per minute and processes up to two eligible leases. Creation and cleanup locks last two minutes.
   Interrupted creation requires a second cleanup pass to catch delayed writes.

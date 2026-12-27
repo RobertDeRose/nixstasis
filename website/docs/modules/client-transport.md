@@ -36,10 +36,13 @@ The client confirms an SSH key only after the lease, connector and local key loo
 cannot extend the lease or change authorized keys. See [polling and leases](../reference/lite.md#polling-and-leases)
 for withdrawal rules. `ButtonPressed` sends one event per invocation without queuing or retrying.
 
-`OpenLiteSocket` uses the proxy, certificate and loopback rules of the HTTP client over HTTP/1.1. `LiteSocket` sends one
-report at a time and closes the connection when a reply is late, so a reply always answers the latest report. `Wake`
-signals that the Worker asked for a report. `Err` separates a refused device from a lost connection. The socket
-sends a protocol ping every 30 seconds and gives up after 75 seconds of silence.
+`OpenLiteSocket` uses the certificate, loopback and proxy settings of the HTTP client over HTTP/1.1. It supports `http` and
+`socks5` proxies. With an `https` or `socks5h` proxy the device polls instead.
+
+`LiteSocket` sends one report at a time and closes the connection when a reply is late, so a reply always answers the
+latest report. `Wake` signals that the Worker asked for a report. `Err` separates a refused device or an invalid
+message, which end access, from a lost connection. The socket sends a protocol ping every 30 seconds and gives up after
+75 seconds of silence.
 
 ## Boundaries
 

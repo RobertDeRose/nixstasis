@@ -95,6 +95,25 @@ it("writes nothing for an unchanged report over the socket", async () => {
 	expect(await row()).toEqual(before);
 });
 
+it("keeps a device online whatever restarts its idle interval", async () => {
+	const { id } = await enroll();
+	const { send } = await connect(id);
+	const start = Date.now() + 10_000;
+	const at = async (seconds: number, run: () => Promise<unknown>) => {
+		const clock = vi.spyOn(Date, "now").mockReturnValue(start + seconds * 1000);
+		await run();
+		clock.mockRestore();
+	};
+	const seen = () => config.DB.prepare("SELECT last_seen FROM devices").first("last_seen");
+	await at(0, () => send(report));
+	await at(29, () => send(report));
+	expect(await seen()).toBe(start);
+	// The next idle report can follow five minutes after the one that was not recorded.
+	await at(29 + 300, async () => expect((await devices(support))[0].online).toBe(true));
+	await at(30, () => send(report));
+	expect(await seen()).toBe(start + 30_000);
+});
+
 it("wakes the device for each change that it must apply", async () => {
 	const { id, path, beat } = await enroll();
 	const { send, next, messages } = await connect(id);
@@ -157,6 +176,19 @@ it("keeps one socket per device", async () => {
 	expect(first.messages).toEqual([]);
 });
 
+it("reaches the current socket when the replaced device never answers", async () => {
+	const { id, path } = await enroll();
+	const lost = await call(`/api/v1/devices/${id}/socket`, undefined, runtime, upgrade);
+	expect(lost.status).toBe(101); // Never accepted, so it cannot complete the close.
+	const { next, closed } = await connect(id);
+	const log = vi.spyOn(console, "error");
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	expect(await next()).toEqual(wake);
+	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
+	expect(await closed).toMatchObject({ code: 4403 });
+	expect(log).not.toHaveBeenCalled();
+});
+
 it("keeps the connection and its identity through hibernation", async () => {
 	const { id, path } = await enroll();
 	const { send, next, closed } = await connect(id);
@@ -180,6 +212,8 @@ it("answers a bad message or an outage without dropping the connection", async (
 	expect(await send("[]")).toEqual(failure(400, "Expected object"));
 	expect(await send(new ArrayBuffer(4))).toEqual(failure(400, "Expected text"));
 	expect(await send("x".repeat(reportLimit + 1))).toEqual(failure(413, "Request too large"));
+	// The limit counts bytes, as it does over HTTP.
+	expect(await send("é".repeat(reportLimit / 2 + 1))).toEqual(failure(413, "Request too large"));
 	await runInDurableObject(exports.DeviceSocket.getByName(id), (device) => {
 		(device as unknown as { env: { DB: unknown } }).env.DB = {
 			prepare: () => {

@@ -16,7 +16,8 @@ original plan is in the [design record](design.md).
 - Every check-in takes the same path whether it arrives over the connection or over HTTP. The Worker verifies the credential,
   the approval and the operator's permissions each time. An open connection grants nothing by itself.
 - The device stops access after 30 seconds without a new authorization, connected or not.
-- A check-in that reports nothing new writes to D1 only when the last recorded one is at least two minutes old.
+- A check-in that reports nothing new writes to D1 only to keep the device online: after two minutes when polling and after
+  30 seconds over the connection.
 
 ## Running it
 
@@ -28,6 +29,7 @@ original plan is in the [design record](design.md).
 
 ## Not included
 
+- Devices behind an `https` or `socks5h` proxy keep polling.
 - The dashboard still refreshes on its own interval.
 - A connected device reports local changes, such as a new SSH host key, within five minutes.
 - A session or tracked job still checks in every few seconds and writes each time.

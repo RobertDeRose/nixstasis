@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
@@ -19,7 +20,9 @@ import (
 )
 
 const (
-	activeInterval    = 10 * time.Second
+	activeInterval = 10 * time.Second
+	jobInterval    = 5 * time.Second
+	// maxIdleInterval keeps a device inside the Worker's six-minute online window.
 	maxIdleInterval   = 5 * time.Minute
 	maxActionInterval = 30 * time.Second
 	heartbeatTimeout  = 5 * time.Second
@@ -49,6 +52,9 @@ type lease struct {
 func (l lease) ssh() bool { return l.authorization.SessionRef != "" }
 
 type session struct {
+	opened <-chan connection
+	socket connection // Nil while polling over HTTP.
+
 	names   nameHandler
 	actions actionRunner
 	icons   transport.LiteIcons // Offered until the first successful heartbeat.
@@ -68,9 +74,10 @@ type session struct {
 	canceled <-chan struct{} // Cancellation can precede process exit.
 }
 
-// Run polls the Lite API until ctx is done. It returns an error if local
-// validation, action loading or job recovery fails. If SSH IPC fails to
-// start, Run logs a warning and continues without SSH.
+// Run reports to the Lite API until ctx is done, over a socket when one is open
+// and by polling otherwise. It returns an error if local validation, action
+// loading or job recovery fails. If SSH IPC fails to start, Run logs a warning
+// and continues without SSH.
 func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client *transport.Client, id string, runtime script.RuntimeConfig, icons transport.LiteIcons) error {
 	if err := validateLocal(cfg); err != nil {
 		return err
@@ -94,6 +101,19 @@ func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client 
 			s.access = sshAccess{store: store, loadHostKey: daemonHostKey, checkAuthority: authorityReady}
 		}
 	}
+	opened := make(chan connection)
+	s.opened = opened
+	var link sync.WaitGroup
+	defer link.Wait()
+	link.Go(func() {
+		keepConnected(ctx, func(ctx context.Context) (connection, error) {
+			socket, err := client.OpenLiteSocket(ctx, id)
+			if err != nil {
+				return nil, err // Returning socket would make a non-nil connection.
+			}
+			return socket, nil
+		}, opened)
+	})
 	s.poll(ctx, idle, client, id)
 	return nil
 }
@@ -111,37 +131,52 @@ func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeat
 		hadJob := s.actions.job != nil
 		before := s.active.leaseID
 		wasTerminal := s.active.authorization.TerminalSecret != ""
-		s.heartbeat(ctx, client, id)
+		s.heartbeat(ctx, s.via(client), id)
 		// Probe new leases immediately without delaying later polls.
 		if s.active.leaseID != "" && s.active.leaseID != before {
 			s.awaitReady(ctx)
-			s.heartbeat(ctx, client, id)
+			s.heartbeat(ctx, s.via(client), id)
 		} else if wasTerminal && s.active.leaseID == "" && s.failure == "" && ctx.Err() == nil {
 			// Publish a fresh key before a long idle interval after Stop access.
-			s.heartbeat(ctx, client, id)
+			s.heartbeat(ctx, s.via(client), id)
 		}
 		if hadJob && s.actions.job == nil {
 			// Publish availability promptly after the final report and cleanup.
 			continue
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case result := <-s.actions.done:
-			s.actions.finish(result)
-		case <-time.After(s.delay(idle)):
-		}
+		s.wait(ctx, idle)
 	}
 }
 
+// wait returns when the next report is due.
+func (s *session) wait(ctx context.Context, idle time.Duration) {
+	select {
+	case <-ctx.Done():
+	case result := <-s.actions.done:
+		s.actions.finish(result)
+	case result := <-s.names.done:
+		s.names.finish(result)
+	case s.socket = <-s.opened:
+		// Report at once to pick up anything requested while disconnected.
+	case <-s.woken():
+	case <-s.lost():
+		s.disconnected()
+	case <-time.After(s.delay(idle)):
+	}
+}
+
+// delay bounds the wait for the next report. The Worker announces new work over
+// a socket, so only a polling device has to look for it.
 func (s *session) delay(idle time.Duration) time.Duration {
 	delay := min(max(idle, time.Second), maxIdleInterval)
-	// Allow multiple polls within the 90-second action pickup window.
-	if s.actions.job != nil {
-		delay = min(delay, 5*time.Second)
-	}
-	if s.actions.catalog != nil {
+	if s.socket != nil {
+		delay = maxIdleInterval
+	} else if s.actions.catalog != nil {
+		// Allow multiple polls within the 90-second action pickup window.
 		delay = min(delay, maxActionInterval)
+	}
+	if s.actions.job != nil || s.actions.progress != nil {
+		delay = min(delay, jobInterval)
 	}
 	if s.active.leaseID != "" || s.failure != "" {
 		return min(delay, activeInterval)
@@ -368,6 +403,8 @@ func (s *session) awaitReady(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.process.done:
+			return
+		case <-s.lost():
 			return
 		case <-time.After(probeInterval):
 		}

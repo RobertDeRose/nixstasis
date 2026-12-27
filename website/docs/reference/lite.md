@@ -76,8 +76,8 @@ The following example shows the decoded value of `OPERATORS`.
 ## Device configuration
 
 The client reads `/etc/nixstasis/config.yaml`. Set `api.url` to the device API HTTPS origin. Its default is
-`https://localhost:4000`. `poll.interval` defaults to `10s`. The [polling limits](#polling-and-leases)
-also apply to explicitly configured intervals.
+`https://localhost:4000`. `poll.interval` defaults to `30s` with Lite enabled. It applies only while the device
+has no [socket](#device-socket). The [polling limits](#polling-and-leases) also apply to explicitly configured intervals.
 
 - `lite.enabled` and `lite.ssh_enabled` both default to `false`. All Lite string fields default to empty
   except `lite.cloudflared_path`, which defaults to `/usr/bin/cloudflared` and must be absolute.
@@ -465,9 +465,14 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
 - The Worker authenticates every heartbeat. It records one immediately if a reported value, the public
   address or the source address changed, if it carries a name result or icon, or if the device has a lease. Otherwise it
   records a heartbeat only when the last one is at least two minutes old.
-- A device is online if seen within six minutes. Idle poll intervals range from one second to five minutes, capped at
-  30 seconds with local actions enabled. An active lease or reported failure caps the delay at ten seconds.
-  A tracked job caps the delay at five seconds until its result is acknowledged.
+- A device is online if seen within six minutes. With an open [socket](#device-socket), an idle device reports every five
+  minutes and whenever the Worker asks. Without one it polls over HTTP. Idle poll intervals range from one second to
+  five minutes, capped at 30 seconds with local actions enabled.
+- Over either path, an active lease or reported failure caps the delay at ten seconds. A tracked job or unacknowledged
+  progress report caps it at five seconds.
+- When the socket is lost, the device polls at once and keeps polling until it reconnects. The first attempt follows after
+  a random delay of 1 to 31 seconds. The range doubles after each failure up to ten minutes and starts again after a
+  connection that lasted at least a minute.
 - A web or SSH lease starts with a deadline 65 minutes after the request. For web access granted
   by group membership, the Worker uses the earlier of that deadline and the original Access
   assertion's expiry. It stores the assertion expiry in `leases.group_expires`. Hostnames are
@@ -507,8 +512,8 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
   to the Worker. Device heartbeats, edge connections and dashboard refreshes alone do not count.
 - The client stops the connector on withdrawal, invalid grant, expiry or 30 seconds without renewed authorization.
   A heartbeat has a five-second deadline. An SSH timeout ends local SSH access immediately. Other network
-  failures leave the existing timers running. A non-network heartbeat error stops the connector
-  immediately. Losing web capability cancels a web lease permanently. Losing or changing the pinned host
+  failures, including a lost socket, leave the existing timers running. A non-network heartbeat error or socket close
+  code `4403` stops the connector immediately. An open socket or a wake never extends these timers. Losing web capability cancels a web lease permanently. Losing or changing the pinned host
   key cancels an SSH lease permanently.
 - The Worker rechecks the owner's scope and any required SSH permission on heartbeat. The scheduled sweep
   runs once per minute and processes up to two eligible leases. Creation and cleanup locks last two minutes.

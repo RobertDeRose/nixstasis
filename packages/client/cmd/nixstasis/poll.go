@@ -211,11 +211,15 @@ func runtimeMQTTBroker(configured string) string {
 	return os.Getenv("NIXSTASIS_MQTT_BROKER")
 }
 
+// pollInterval returns the configured interval or the default for the selected mode.
 func pollInterval(cfg *config.Config) time.Duration {
-	if cfg != nil && cfg.Poll.Interval > 0 {
+	if cfg.Poll.Interval > 0 {
 		return cfg.Poll.Interval
 	}
-	return 30 * time.Second
+	if cfg.Lite.Enabled {
+		return 30 * time.Second
+	}
+	return 10 * time.Second
 }
 
 const maxBackoff = 5 * time.Minute

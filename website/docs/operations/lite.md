@@ -201,6 +201,27 @@ with an active session can keep using the previous code and operator map for up 
 sockets stay connected. If you publish or change a secret another way, pass `--durable-objects-code-update-mode immediate`
 to `cf deploy` or run this script afterwards.
 
+### Plan for the free limits
+
+On the Workers Free plan each of these limits applies to the whole account and resets daily at 00:00 UTC.
+[Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) have limits separate from
+[Workers](https://developers.cloudflare.com/workers/platform/limits/) and [D1](https://developers.cloudflare.com/d1/platform/pricing/).
+
+- An idle connected device writes about 288 D1 rows per day, one for each check-in. It uses a Worker request only
+  to connect.
+- A device that polls every 30 seconds uses 2,880 Worker requests and writes about 720 rows per day. Around 34 devices
+  polling all day use the whole Worker request limit.
+
+| Limit reached                       | Effect                                                                                          |
+|-------------------------------------|-------------------------------------------------------------------------------------------------|
+| Durable Object requests or duration | Devices poll over HTTP. Operator requests wait for the next poll.                               |
+| Worker requests                     | The dashboard, HTTP polling and new sockets fail. Sockets that are already open keep reporting. |
+| D1 rows read or written             | Check-ins and operator requests fail. Devices keep their sockets and retry every ten seconds.   |
+
+Reaching a limit never extends access. Each device stops its connector if it cannot renew authorization in time.
+
+### Check the deployment
+
 Verify that a visitor who has signed out cannot read the dashboard or `/api/operator/devices`. Sign in with an
 approved account and confirm the expected scope. Check that a device registration reaches the Worker
 without a browser redirect. Verify the cleanup schedule and confirm the production D1 binding points to
@@ -229,6 +250,9 @@ lite:
   label: AP-4821
   host: apollo-4821.local
 ```
+
+The device keeps one outbound WebSocket open to `api.url`. `poll.interval` applies only when that connection is
+unavailable. An explicit value replaces the 30-second default.
 
 This example uses one host for the dashboard and device API. If yours differ, see
 [Use a separate device API host](#use-a-separate-device-api-host).
@@ -731,6 +755,10 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   [pending enrollment recovery procedure](#recover-an-abandoned-pending-enrollment).
   **Revoke device** withdraws an approved enrollment. After rejection or revocation,
   [reset the device identity](#reset-the-device-identity).
+- **A device responds slowly to requests.** It may be polling because it has no socket. Look for `Lite connection failed` or
+  `Lite connection ended` in `journalctl -u nixstasis-poll.service`. Allow WebSocket upgrades to `api.url` through any
+  proxy and check the [free limits](#plan-for-the-free-limits). The device reconnects by itself, which can take
+  up to ten minutes after a long outage. Restart the poll service to reconnect sooner.
 - **Access never becomes ready.** Check `journalctl -u nixstasis-poll.service`, the team and zone,
   local service, connector path and outbound connectivity. For SSH check the dedicated daemon and pin.
 - **Waiting for Cloudflare Access persists.** Check the lease hostname, proxied DNS record, Access

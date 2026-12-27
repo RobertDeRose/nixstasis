@@ -98,7 +98,10 @@ The Worker decides who can connect. The agent controls which local service the t
   before the first paint on the dashboard and connection page. `dashboard/theme.js` handles changes
   and keeps tabs in sync. `dashboard.css` follows Full's default Coherent Current colors in both modes.
   `test/theme.test.mjs` checks them against the server's `assets/css/app.css`.
-- In `packages/client/internal/lite`, `poll.go` coordinates grants, `grant.go` validates routes,
+- In `packages/client/internal/lite`, `poll.go` coordinates grants and alone owns the session state. `link.go` opens
+  the [device socket](../reference/lite.md#device-socket), reconnects with increasing random delays and hands each
+  connection to the poll loop. The loop reports over the socket while one is open and over HTTP otherwise.
+  `grant.go` validates routes,
   `connector_linux.go` supervises `cloudflared` and `ssh.go` checks SSH readiness.
   `terminal.go` manages the in-memory browser key, validates join tickets and bridges one WebSocket
   to a pinned local SSH shell. A bounded queue separates SSH writes from WebSocket reads so the
@@ -116,9 +119,10 @@ The Worker decides who can connect. The agent controls which local service the t
   pending proof locally. With `lite.enabled`, `nixstasis poll` enters `lite.Run` before periodic script discovery or
   command handling. A local button handler invokes `nixstasis button-pressed`.
 - [Client Transport](client-transport.md) sends registration, heartbeat and button requests to
-  `/api/v1/devices/`. Heartbeats advertise `cloudflare-web-v1` and optionally `actions-v1`,
-  `cloudflare-ssh-v1` and `browser-ssh-v1`. The HTTP connection trace captures the local TCP address
-  and its unique interface owner for the next heartbeat, including on reused connections.
+  `/api/v1/devices/` and opens the device socket there. Heartbeats advertise `cloudflare-web-v1` and optionally
+  `actions-v1`, `cloudflare-ssh-v1` and `browser-ssh-v1`. A socket reports its own local TCP address and that address's
+  unique interface owner. Over HTTP a connection trace captures both for the next heartbeat, including on
+  reused connections.
   Enrollment interface selection stays independent of routing.
 - The dashboard reads the [device list](../reference/lite.md#device-list) and posts [actions](../reference/lite.md#actions).
   `dashboard/access-menu.js` offers the permitted browser destinations. `dashboard/launch.js` passes

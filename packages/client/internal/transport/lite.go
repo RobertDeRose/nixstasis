@@ -96,7 +96,7 @@ type LiteReport struct {
 	Label, Host      string
 	SSHHostKey       string
 	TerminalKey      string
-	SSHAuthorizedKey string // Candidate operator key. LiteHeartbeat sends it only for an active lease with a host key.
+	SSHAuthorizedKey string // Candidate operator key. A heartbeat sends it only for an active lease with a host key.
 }
 
 // ActionChoice is public metadata. Paths and script content stay on the device.
@@ -167,49 +167,55 @@ type liteUplink struct {
 
 var liteInterfaceLabel = regexp.MustCompile(`^[\w.+-]{1,15}$`)
 
-// rememberLiteSource records the source IP and its current owner together.
-// This handles reused connections. The HTTP body is already encoded, so use the next poll.
-func (c *Client) rememberLiteSource(info httptrace.GotConnInfo) {
-	source, ok := info.Conn.LocalAddr().(*net.TCPAddr)
+// uplinkFrom pairs a connection's source IP with its current owner. It returns
+// nil for an address that says nothing about the device's network.
+func uplinkFrom(addr net.Addr) *liteUplink {
+	source, ok := addr.(*net.TCPAddr)
 	if !ok || source == nil || !source.IP.IsGlobalUnicast() {
-		c.liteSource.Store(nil)
-		return
+		return nil
 	}
 	label := identity.UplinkInterface(source.IP)
 	if !liteInterfaceLabel.MatchString(label) || label == "." || label == ".." {
 		label = ""
 	}
-	c.liteSource.Store(&liteUplink{IP: source.IP.String(), Interface: label})
+	return &liteUplink{IP: source.IP.String(), Interface: label}
 }
 
-// LiteHeartbeat sends lease-scoped health and optional action results.
-// Never return decoder errors containing credential material.
-func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport) (LiteResponse, error) {
-	if !c.validLiteDevice(id) {
-		return LiteResponse{}, errors.New("invalid Lite device credentials")
-	}
-	body := struct {
-		Actions      *ActionCatalog    `json:"actions,omitempty"`
-		Result       *ActionResult     `json:"action_result,omitempty"`
-		Progress     *actionjob.Report `json:"action_progress,omitempty"`
-		Capabilities []string          `json:"capabilities"`
-		Status       struct {
-			Active bool   `json:"active"`
-			InUse  bool   `json:"in_use,omitzero"`
-			Error  string `json:"error,omitempty"`
-		} `json:"connection_status"`
-		LeaseID          string `json:"remote_access_lease_id,omitempty"`
-		SSHHostKey       string `json:"ssh_host_key,omitempty"`
-		TerminalKey      string `json:"terminal_key,omitempty"`
-		SSHAuthorizedKey string `json:"ssh_authorized_key,omitempty"`
-		LiteIcons
-		Label      string      `json:"label,omitempty"`
-		Host       string      `json:"host,omitempty"`
-		Uplink     *liteUplink `json:"uplink,omitempty"`
-		NameResult *NameResult `json:"name_result,omitempty"`
-	}{
+// rememberLiteSource handles reused connections. The HTTP body is already
+// encoded, so the next poll reports the address.
+func (c *Client) rememberLiteSource(info httptrace.GotConnInfo) {
+	c.liteSource.Store(uplinkFrom(info.Conn.LocalAddr()))
+}
+
+// liteBody is the heartbeat wire format over HTTP and over the socket.
+type liteBody struct {
+	Actions          *ActionCatalog    `json:"actions,omitempty"`
+	Result           *ActionResult     `json:"action_result,omitempty"`
+	Progress         *actionjob.Report `json:"action_progress,omitempty"`
+	Capabilities     []string          `json:"capabilities"`
+	Status           liteStatus        `json:"connection_status"`
+	LeaseID          string            `json:"remote_access_lease_id,omitempty"`
+	SSHHostKey       string            `json:"ssh_host_key,omitempty"`
+	TerminalKey      string            `json:"terminal_key,omitempty"`
+	SSHAuthorizedKey string            `json:"ssh_authorized_key,omitempty"`
+	LiteIcons
+	Label      string      `json:"label,omitempty"`
+	Host       string      `json:"host,omitempty"`
+	Uplink     *liteUplink `json:"uplink,omitempty"`
+	NameResult *NameResult `json:"name_result,omitempty"`
+}
+
+type liteStatus struct {
+	Active bool   `json:"active"`
+	InUse  bool   `json:"in_use,omitzero"`
+	Error  string `json:"error,omitempty"`
+}
+
+// newLiteBody advertises only the capabilities that the report supports.
+func newLiteBody(report LiteReport, uplink *liteUplink) liteBody {
+	body := liteBody{
 		Capabilities: []string{"cloudflare-web-v1"}, LeaseID: report.LeaseID,
-		Label: report.Label, Host: report.Host, LiteIcons: report.Icons, Uplink: c.liteSource.Swap(nil),
+		Label: report.Label, Host: report.Host, LiteIcons: report.Icons, Uplink: uplink,
 	}
 	body.Status.Active, body.Status.Error = report.Status.Active, report.Status.Error
 	body.Status.InUse = report.InUse && report.Status.Active && report.LeaseID != ""
@@ -232,7 +238,16 @@ func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport
 		body.Capabilities = append(body.Capabilities, "actions-v1")
 		body.Actions, body.Result, body.Progress = report.Actions, report.Result, report.Progress
 	}
+	return body
+}
 
+// LiteHeartbeat sends lease-scoped health and optional action results over HTTP.
+// Never return decoder errors containing credential material.
+func (c *Client) LiteHeartbeat(ctx context.Context, id string, report LiteReport) (LiteResponse, error) {
+	if !c.validLiteDevice(id) {
+		return LiteResponse{}, errors.New("invalid Lite device credentials")
+	}
+	body := newLiteBody(report, c.liteSource.Swap(nil))
 	var raw jsontext.Value
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: c.rememberLiteSource})
 	endpoint := c.baseURL + "/api/v1/devices/" + id + "/heartbeat"

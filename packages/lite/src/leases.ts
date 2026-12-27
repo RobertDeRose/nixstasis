@@ -114,7 +114,7 @@ export async function grantFor(
 	env: Env,
 	device: string,
 	scope: string,
-	ctx: ExecutionContext,
+	ctx: Pick<ExecutionContext, "waitUntil">,
 	used: string | null,
 ) {
 	const row = await env.DB.prepare(`SELECT l.*,d.ssh_pin,d.active_id,

@@ -11,7 +11,12 @@ The Worker decides who can connect. The agent controls which local service the t
   and the assertion expiry on leases. This lets heartbeat and cleanup handlers recheck the current
   mapping without retaining sign-in tokens.
   `src/devices.ts`, `src/identify.ts` and `src/ssh.ts`
-  handle enrollment, heartbeats, physical signals and host key approval.
+  handle enrollment, physical signals and host key approval.
+- `src/checkin.ts` authenticates each heartbeat, stores the report and returns the device's current work. It first
+  reads the row for the approved device and credential digest. If the report matches that row, the
+  device has no lease and `last_seen` is under two minutes old, it skips the write. Otherwise a single
+  update authenticates again and applies the conditional columns. The stored uplink never encrypts to the same value
+  twice, so `src/network.ts` decrypts it to compare.
 - `src/leases.ts` reserves devices and issues grants. `src/broker.ts` creates and retires Cloudflare resources.
   `src/access.ts` validates web paths and checks the public Access sign-in route. Heartbeats schedule
   these checks with `waitUntil` so propagation delays cannot block device grants. Only an active,
@@ -32,7 +37,7 @@ The Worker decides who can connect. The agent controls which local service the t
   `dashboard/profile.js` loads the profile once per Access session. It discards replies and
   photo callbacks after the account, scope or session changes. Profile fields never grant access.
 - `src/icons.ts` prepares the optional change to the default and dark icons in `device_icons` and
-  checks the approved scope when serving either image. `src/devices.ts` executes the mutation immediately
+  checks the approved scope when serving either image. `src/checkin.ts` executes the mutation immediately
   after the authenticated heartbeat update in one transaction so SQLite `changes()` guards the write. The device list includes only digests. The dashboard requests the current theme's image as
   rows come into view and switches images when the dashboard or system theme changes.
 - `src/actions.ts` validates device registrations and handles scoped requests. `migrations/0002_actions.sql`

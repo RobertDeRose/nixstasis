@@ -299,7 +299,8 @@ page cutoff remains eligible. Review membership grants no device access.
 
 Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `keyed`, `lastSeen`, `online`, `web`, `failed`,
 `pressedAt` and `sharedIp`. `keyed` is true for a pending device that presented an enrollment key.
-`lastSeen` is the last heartbeat, or the last registration attempt while pending. Approval resets it to 0, so
+`lastSeen` is the last recorded heartbeat, or the last registration attempt while pending. It can trail an unchanged
+heartbeat by [up to two minutes](#polling-and-leases). Approval resets it to 0, so
 an approved device stays offline until its first heartbeat.
 `sharedIp` is true only when the device and operator share a known
 public IP. An address match grants no access. The following fields can be null.
@@ -437,6 +438,9 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
 
 ## Polling and leases
 
+- The Worker authenticates every heartbeat. It records one immediately if a reported value, the public
+  address or the source address changed, if it carries a name result or icon, or if the device has a lease. Otherwise it
+  records a heartbeat only when the last one is at least two minutes old.
 - A device is online if seen within six minutes. Idle poll intervals range from one second to five minutes, capped at
   30 seconds with local actions enabled. An active lease or reported failure caps the delay at ten seconds.
   A tracked job caps the delay at five seconds until its result is acknowledged.

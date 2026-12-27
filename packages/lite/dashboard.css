@@ -970,15 +970,12 @@ dialog input {
 }
 
 @media (max-width: 63.999rem) {
-	/* Reserve the phone navigation area so it can never cover a device control. */
+	/* Scroll the document. iOS Safari can leave a locked root displaced after the keyboard closes. */
 	:root {
-		overflow: hidden;
+		scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom));
 	}
 	body {
 		display: block;
-		height: calc(100dvh - 5rem - env(safe-area-inset-bottom));
-		overflow: auto;
-		scroll-padding-block: 1rem;
 	}
 	.sidebar {
 		position: static;
@@ -1047,6 +1044,8 @@ dialog input {
 	}
 	.shell {
 		padding: 1rem;
+		/* Let the last device scroll clear of the fixed navigation. */
+		padding-bottom: calc(5rem + env(safe-area-inset-bottom));
 	}
 }
 @media (pointer: coarse) {

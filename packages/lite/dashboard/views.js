@@ -20,6 +20,7 @@ import {
 	lockKey,
 	quickAction,
 	canRevoke,
+	connecting,
 	visitAction,
 	visitList,
 	deviceHash,
@@ -113,6 +114,7 @@ function updateUnit(root, d, view, page) {
 	root.classList.toggle("pressed", fresh);
 	root.classList.toggle("online", usable(d));
 	root.classList.toggle("pending", d.pending);
+	root.classList.toggle("connecting", connecting(d));
 	text(child(root, ".host"), d.host || d.mac);
 	const address = child(root, ".uplink");
 	address.hidden = !d.uplink;
@@ -121,7 +123,7 @@ function updateUnit(root, d, view, page) {
 	if (root !== detail) {
 		const state = child(root, ".state");
 		state.dataset.outcome = d.run?.state ?? "";
-		text(state, actionStatus(d, true));
+		text(state, connecting(d) ? deviceHint(d, now) : actionStatus(d, true));
 		updateProgress(
 			child(root, ".action-progress", HTMLProgressElement),
 			view.fresh ? d : undefined,
@@ -198,7 +200,7 @@ function showDetail(d, view) {
 	text(child(detail, "h1"), name(d));
 	text(child(detail, "#device-hint"), deviceHint(d, now, found.has(d.id)));
 	text(child(detail, ".status"), deviceStatus(d));
-	text(child(detail, ".seen"), age(d.lastSeen, now));
+	text(child(detail, ".seen"), connecting(d) ? "Not yet" : age(d.lastSeen, now));
 	text(child(detail, ".mac"), d.mac);
 	const deviceName = child(detail, ".name");
 	const hostname = d.host?.replace(/\.local\.?$/i, "") || d.name;
@@ -247,7 +249,7 @@ function row(d, view, { review, selecting }, checked) {
 	text(child(match, "span"), rowStatus(d, now));
 	text(
 		child(match, "small"),
-		pressed(d, now) ? age(d.pressedAt, now) : "Seen " + age(d.lastSeen, now),
+		pressed(d, now) ? age(d.pressedAt, now) : connecting(d) ? "" : "Seen " + age(d.lastSeen, now),
 	);
 	return item;
 }

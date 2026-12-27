@@ -159,6 +159,14 @@ export function usable(d) {
 
 /**
  * @param {Device} d Listed device.
+ * @return {boolean} Whether an approved device has yet to check in and report its details.
+ */
+export function connecting(d) {
+	return !d.pending && !d.lastSeen;
+}
+
+/**
+ * @param {Device} d Listed device.
  * @return {boolean} Whether a web reservation can start.
  */
 export function canOpen(d) {
@@ -200,6 +208,7 @@ export function pressed(d, now) {
  */
 export function deviceStatus(d) {
 	if (d.pending) return "Pending";
+	if (connecting(d)) return "Connecting";
 	return d.online ? "Online" : "Offline";
 }
 
@@ -223,6 +232,7 @@ export function rowStatus(d, now) {
 export function deviceHint(d, now, confirmed = false) {
 	if (pressed(d, now)) return "Button pressed · " + age(d.pressedAt, now);
 	if (d.pending) return "Waiting for approval.";
+	if (connecting(d)) return "Waiting for first check-in.";
 	if (confirmed) return "Added for review.";
 	return "";
 }

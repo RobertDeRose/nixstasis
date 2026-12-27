@@ -142,11 +142,12 @@ async function retireRival(
 /**
  * Approves the pending enrollment from the same batch and uses up its entry. Each statement
  * requires a change by the one before it, so a repeated registration keeps other entries.
+ * Registration is not a check-in, so approval clears last_seen until the first heartbeat.
  */
 function admit(db: D1Database, mac: string, proof: string, proposed: string, grant: Grant) {
 	return [
 		db
-			.prepare(`UPDATE devices SET status='approved',scope=?,key_hash=NULL WHERE mac=?
+			.prepare(`UPDATE devices SET status='approved',scope=?,last_seen=0,key_hash=NULL WHERE mac=?
       AND status='pending' AND proof_hash=? AND proposed_hash=? AND ${unchangedEntry} RETURNING id`)
 			.bind(grant.scope, mac, proof, proposed, ...entryArgs(mac, grant)),
 		consumeEntry(db, mac, grant.scope),
@@ -319,10 +320,11 @@ export async function decide(
 	} else {
 		check(device.status === "approved", 409, "Device already processed");
 	}
+	// Registration is not a check-in, so approval clears last_seen until the first heartbeat.
 	const change = approve
 		? db
 				.prepare(
-					"UPDATE devices SET status='approved',scope=?,key_hash=NULL WHERE id=? AND status='pending' AND proof_hash=? RETURNING id",
+					"UPDATE devices SET status='approved',scope=?,last_seen=0,key_hash=NULL WHERE id=? AND status='pending' AND proof_hash=? RETURNING id",
 				)
 				.bind(user.scope, id, device.proof_hash)
 		: db

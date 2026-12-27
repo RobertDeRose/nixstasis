@@ -299,6 +299,8 @@ page cutoff remains eligible. Review membership grants no device access.
 
 Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `keyed`, `lastSeen`, `online`, `web`, `failed`,
 `pressedAt` and `sharedIp`. `keyed` is true for a pending device that presented an enrollment key.
+`lastSeen` is the last heartbeat, or the last registration attempt while pending. Approval resets it to 0, so
+an approved device stays offline until its first heartbeat.
 `sharedIp` is true only when the device and operator share a known
 public IP. An address match grants no access. The following fields can be null.
 

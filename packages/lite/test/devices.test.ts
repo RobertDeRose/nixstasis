@@ -1,3 +1,4 @@
+import { hash } from "../src/common.ts";
 import { deviceListLimit } from "../src/constants.ts";
 import type { Snapshot } from "../src/operator.ts";
 import { it, expect, vi } from "vite-plus/test";
@@ -42,6 +43,23 @@ it("requires a signed portal token, permission, pairing and same-origin approval
 	expect((await call(registration, { ...payload, replacement_token: "x".repeat(43) })).status).toBe(
 		403,
 	);
+});
+
+it("keeps an approved device offline until its first heartbeat", async () => {
+	await call(registration, payload);
+	const [{ id, online }] = await devices(admin);
+	expect(online).toBe(true);
+	const code = (await hash(token)).slice(0, 12);
+	expect((await call(`${api}/${id}/approve`, { code, scope: "lab" }, admin)).status).toBe(200);
+	const waiting = [{ pending: false, online: false, lastSeen: 0 }];
+	expect(await devices(admin)).toMatchObject(waiting);
+	// Collecting the runtime token is not a check-in.
+	expect((await call(registration, payload)).status).toBe(201);
+	expect(await devices(admin)).toMatchObject(waiting);
+	expect((await call(`/api/v1/devices/${id}/heartbeat`, present, runtime)).status).toBe(200);
+	const [device] = await devices(admin);
+	expect(device.online).toBe(true);
+	expect(device.lastSeen).toBeGreaterThan(0);
 });
 
 it("binds the runtime token once, survives retries, never exposes secrets and rejects withdrawn devices", async () => {

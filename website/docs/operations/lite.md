@@ -369,8 +369,9 @@ A [pre-approved device](#pre-approve-devices) is normally approved by its first 
    files for automatic startup. The watcher checks file existence, so a shared path can trigger
    polling before approval and prevent registration from restarting.
 4. Confirm a post-approval heartbeat by checking that the device advertises web access
-   (`web: true` in the [device list](../reference/lite.md#device-list)). A recent registration can
-   make the device appear **Online** before the client has exchanged its proof for a runtime token.
+   (`web: true` in the [device list](../reference/lite.md#device-list)). The dashboard shows
+   **Connecting** until that heartbeat, normally within two minutes. Until then, the device has no
+   actions, web access or reported name.
 
 ## Identify a device and open its web UI
 

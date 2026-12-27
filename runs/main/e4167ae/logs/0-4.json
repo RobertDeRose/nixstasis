@@ -1,0 +1,40 @@
+{
+  "entries": [
+    {
+      "message": null,
+      "status": "passed",
+      "timestamp": "2026-12-27T02:26:33.252045254Z",
+      "metadata": {},
+      "kind": "step",
+      "summary": null,
+      "data_panels": [
+        {
+          "title": "JSON Response",
+          "bytes": 727,
+          "pretty": "{\"data\":{\"attributes\":{\"account_number\":\"277383\",\"approval_status\":\"pending\",\"ipv4_address\":null,\"last_seen_at\":null,\"mac_address\":\"96:32:19:B9:C4:5B\",\"metadata\":{},\"product_name\":\"E2E Device\",\"remote_access_profile\":\"default\",\"remote_access_requested\":false,\"schema\":{\"product\":\"E2E Device\",\"properties\":{},\"type\":\"object\"}},\"id\":\"eeb5fcbf-8a9c-4ae6-b660-9fd05cb3398c\",\"links\":{},\"meta\":{},\"type\":\"device\",\"relationships\":{\"alerts\":{\"links\":{},\"meta\":{}},\"command_policy_assignments\":{\"links\":{},\"me",
+          "http_status": 200,
+          "panel_type": "response",
+          "truncated": true
+        },
+        {
+          "title": "Action Data",
+          "bytes": null,
+          "pretty": "{\n  \"device_id\": \"eeb5fcbf-8a9c-4ae6-b660-9fd05cb3398c\",\n  \"precondition_auto_register\": true\n}",
+          "http_status": null,
+          "panel_type": "action_data",
+          "truncated": null
+        }
+      ],
+      "duration_ms": 108,
+      "icon_label": "STEP",
+      "metadata_pretty": null,
+      "payload_label": null,
+      "payload_pretty": null,
+      "step_header": {
+        "status": "passed",
+        "action": "logout",
+        "expected": "session_ended"
+      }
+    }
+  ]
+}

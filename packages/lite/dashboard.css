@@ -655,6 +655,9 @@ li.pressed {
 	background: var(--color-warning);
 	color: var(--color-warning-content);
 }
+.connecting .status {
+	background: var(--selected);
+}
 li .more-actions {
 	gap: 0;
 }

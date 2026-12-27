@@ -29,6 +29,7 @@ import {
 	canClose,
 	canOpen,
 	canRevoke,
+	connecting,
 	canRun,
 	quickAction,
 	visitAction,
@@ -200,6 +201,13 @@ describe("identification", () => {
 		expect(deviceHint(pending, 61_000)).toBe("Waiting for approval.");
 		expect(rowStatus({ ...pending, pending: false }, 61_000)).toBe("Shared public IP");
 		expect(rowStatus({ ...pending, pending: false, online: false }, 61_000)).toBe("Offline");
+	});
+	it("shows an approved device as connecting until its first check-in", () => {
+		const joined = { ...device, online: false, lastSeen: 0 };
+		expect(rowStatus(joined, 61_000)).toBe("Connecting");
+		expect(deviceHint(joined, 61_000)).toBe("Waiting for first check-in.");
+		expect(connecting({ ...joined, pending: true })).toBe(false);
+		expect(connecting(device)).toBe(false);
 	});
 	it("keeps the visit toggle beside quick actions without waiting for a button press", () => {
 		expect(visitAction(false, "devices")).toBe("Add for review");

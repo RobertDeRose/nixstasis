@@ -233,6 +233,7 @@ export type Device = {
 	iconHash: string | null;
 	darkIconHash: string | null;
 	host: string | null;
+	/** Last check-in, or registration while pending. Zero until an approved device checks in. */
 	lastSeen: number;
 	pressedAt: number | null;
 	pending: boolean;

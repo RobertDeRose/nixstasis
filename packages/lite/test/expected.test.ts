@@ -49,6 +49,7 @@ it("approves a listed MAC with the matching key once and lets it poll", async ()
 	expect(res.status).toBe(201);
 	const { data } = await res.json<{ data: { id: string } }>();
 	expect(data).toMatchObject({ approval_status: "approved", api_token: replacement });
+	expect(await devices(support)).toMatchObject([{ pending: false, online: false, lastSeen: 0 }]);
 	expect((await call(`/api/v1/devices/${data.id}/heartbeat`, present, runtime)).status).toBe(200);
 	expect(await expected()).toEqual([]);
 	expect(await devices(support)).toMatchObject([{ id: data.id, pending: false, keyed: false }]);

@@ -116,8 +116,6 @@ export function bindControls(getView, mark, change, render) {
 		render();
 		const heading = document.querySelector("section:not([hidden]) h1");
 		if (heading instanceof HTMLElement) heading.focus();
-		// The phone layout scrolls the body above a reserved navigation area.
-		document.body.scrollTop = 0;
 		window.scrollTo(0, 0);
 	});
 }

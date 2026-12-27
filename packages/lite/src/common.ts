@@ -107,12 +107,15 @@ export function json(data: unknown, status = 200) {
  * @return A non-cacheable error response.
  */
 export function problem(error: unknown) {
-	const expected = error instanceof Problem;
-	if (!expected) console.error("Lite request failed");
-	return Response.json(
-		{ error: expected ? error.message : "Service unavailable" },
-		{ status: expected ? error.status : 503, headers: apiHeaders },
-	);
+	const { status, ...message } = failure(error);
+	return Response.json(message, { status, headers: apiHeaders });
+}
+
+/** Describes an exception without exposing the details of an unexpected one. */
+export function failure(error: unknown) {
+	if (error instanceof Problem) return { error: error.message, status: error.status };
+	console.error("Lite request failed");
+	return { error: "Service unavailable", status: 503 };
 }
 
 /**
@@ -161,9 +164,14 @@ export async function body(req: Request, max = 32 * 1024): Promise<Body> {
 		if (size > max || declared > max) await reader.cancel().catch(() => {});
 		reader.releaseLock();
 	}
+	return parseObject(text + decoder.decode());
+}
+
+/** Parses one JSON object from an untrusted request or socket message. */
+export function parseObject(text: string): Body {
 	let data;
 	try {
-		data = JSON.parse(text + decoder.decode());
+		data = JSON.parse(text);
 	} catch {
 		throw new Problem(400, "Invalid JSON");
 	}

@@ -28,6 +28,10 @@ apply to Lite. The [Full device API](openapi/index.md) runs on Phoenix.
   slash is allowed. URLs, queries, fragments and percent escapes are invalid. An invalid path returns
   HTTP 503 on web open before provisioning. SSH always uses `/` for Access sign-in.
 
+`exports` in the same file declares the `DeviceSocket` Durable Object class, which holds
+[device sockets](#device-socket). The Worker addresses it through its own exports and needs no binding. A Worker that wraps
+`src/index.ts` must export the class and forward the socket route.
+
 All other bindings are secrets with string values.
 
 | Secret                           | Value                                                                                                                                  |
@@ -121,8 +125,8 @@ also apply to explicitly configured intervals.
 The device and operator APIs accept `application/json` POST objects up to 32,768 bytes, except for
 heartbeats, which accept up to 65,536 bytes to accommodate both icons. Success wraps the result in
 `data`. Errors return a top-level `error` string. IDs are lowercase UUIDs and times are Unix milliseconds.
-Device requests use POST under `/api/v1/devices/`. Heartbeats and button events require
-`Authorization: Bearer <api_token>`.
+Device requests use POST under `/api/v1/devices/`, except for the [device socket](#device-socket). Heartbeats, button
+events and the socket require `Authorization: Bearer <api_token>`.
 
 ### Registration
 
@@ -241,6 +245,26 @@ directly to `data`. Omitting the grant withdraws access.
 
 For browser SSH, `ssh_authorize.terminal_secret` is a per-lease signing key derived separately from
 the tunnel secret. Only the authenticated device receives it. It authorizes [terminal connections](#browser-terminal).
+
+### Device socket
+
+`GET {id}/socket` with `Upgrade: websocket` opens a connection that carries heartbeats and lets the Worker ask for one.
+It requires the runtime credential of an approved device. A missing upgrade returns HTTP 426, a missing credential
+HTTP 401 and a device that is not approved HTTP 403. Each device has one socket. A new one closes the previous
+one with code `1000`.
+
+Every message is a JSON text message.
+
+| Message                      | Sender | Meaning                                                                     |
+|------------------------------|--------|-----------------------------------------------------------------------------|
+| Heartbeat fields             | Device | One report. Wait for its reply before sending the next.                     |
+| `{"data":{…}}`               | Worker | The reply to a report, identical to an HTTP 200 body.                       |
+| `{"error":"…","status":503}` | Worker | The report failed with the status that HTTP would return. The socket stays. |
+| `{"wake":true}`              | Worker | Send a report now. It can arrive while a report is waiting for its reply.   |
+
+The Worker closes the socket with code `4403` when an administrator revokes the device, or instead of replying with
+status 403. The Worker checks the credential, approval and permissions again for every report. Neither an open socket nor
+a wake renews access.
 
 ### Button
 

@@ -20,6 +20,7 @@ import {
 	type Grant,
 } from "./expected.ts";
 import { readReview } from "./review.ts";
+import { disconnect, wake } from "./push.ts";
 import { visibleDevice, visibilityArgs } from "./visibility.ts";
 import { networkHint, networkKey, networkView } from "./network.ts";
 import { fingerprint } from "./ssh.ts";
@@ -220,7 +221,7 @@ export async function decide(
 	]);
 	check(updated.results.length === 1, 409, "Device state changed");
 	const lease = closing.results[0];
-	if (lease) await cleanup(env, lease.id);
+	await Promise.all([!approve && disconnect(id), lease && cleanup(env, lease.id)]);
 }
 
 /**
@@ -255,6 +256,8 @@ export async function rename(
 		audit(db, id, user.subject, "renamed"),
 	]);
 	check(result.meta.changes === 1, 409, "The device changed. Cancel and check the current name.");
+	// Only a device that applies names has a revision.
+	if (nameRevision) await wake(id);
 }
 
 type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash" | "key_hash"> & {

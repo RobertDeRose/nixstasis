@@ -196,6 +196,11 @@ npm run build
 npm run deploy -- --prebuilt --secrets-file /secure/path/lite.json
 ```
 
+The `deploy` script applies the new version to running Durable Objects immediately. Without that option, a device
+with an active session can keep using the previous code and operator map for up to five minutes. Idle device
+sockets stay connected. If you publish or change a secret another way, pass `--durable-objects-code-update-mode immediate`
+to `cf deploy` or run this script afterwards.
+
 Verify that a visitor who has signed out cannot read the dashboard or `/api/operator/devices`. Sign in with an
 approved account and confirm the expected scope. Check that a device registration reaches the Worker
 without a browser redirect. Verify the cleanup schedule and confirm the production D1 binding points to

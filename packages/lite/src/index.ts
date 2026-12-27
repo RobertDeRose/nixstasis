@@ -10,6 +10,7 @@ import { uuid } from "./constants.ts";
 import { heartbeat } from "./checkin.ts";
 import { register, decide, rename, listDevices } from "./devices.ts";
 import { button, pruneIdentification } from "./identify.ts";
+import { connect } from "./socket.ts";
 import { pinHost } from "./ssh.ts";
 import { open, close, sweep, terminalTicket } from "./leases.ts";
 
@@ -23,6 +24,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 		const beat = path.match(/^\/api\/v1\/devices\/([^/]+)\/heartbeat$/);
 		if (beat && uuid.test(beat[1])) return heartbeat(req, env, beat[1], ctx);
 	}
+	const socket = path.match(/^\/api\/v1\/devices\/([^/]+)\/socket$/);
+	if (socket && uuid.test(socket[1]) && req.method === "GET") return connect(req, env, socket[1]);
 	check(path.startsWith("/api/operator/"), 404, "Not found");
 	const user = await operator(req, env);
 	if (path === "/api/operator/profile" && req.method === "GET")
@@ -87,6 +90,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	}
 	return json({ ok: true });
 }
+
+export { DeviceSocket } from "./socket.ts";
 
 /** Lite Worker entry point for HTTP and scheduled maintenance. */
 export default {

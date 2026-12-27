@@ -9,7 +9,7 @@ import { grantFor } from "./leases.ts";
 import { sameNetwork, sealNetwork } from "./network.ts";
 
 /** Two base64-encoded 16 KiB images plus the action catalog and connection status. */
-const reportLimit = 64 * 1024;
+export const reportLimit = 64 * 1024;
 
 /** Age at which an unchanged report refreshes last_seen. Leaves several tries within onlineWindow. */
 const refreshInterval = 2 * minute;

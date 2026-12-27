@@ -1,0 +1,217 @@
+import { exports } from "cloudflare:workers";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import {
+	admin,
+	api,
+	call,
+	config,
+	confirmation,
+	devices,
+	enroll,
+	identifying,
+	quick,
+	runtime,
+	support,
+} from "./fixtures.ts";
+// Loads the Worker, so it must follow the mocks in the fixtures.
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { reportLimit } from "../src/checkin.ts";
+import { sweep } from "../src/leases.ts";
+
+const address = { "CF-Connecting-IP": "203.0.113.25" };
+const upgrade = { ...address, Upgrade: "websocket" };
+const report = {
+	...identifying,
+	capabilities: [...identifying.capabilities, "display-name-v1"],
+	uplink: { ip: "172.20.30.15", interface: "eth0" },
+};
+const wake = { wake: true };
+
+/** Applies this test's settings to the object, which the runtime starts with the plain bindings. */
+const configure = (id: string) =>
+	runInDurableObject(exports.DeviceSocket.getByName(id), (device) => {
+		Object.assign((device as unknown as { env: Env }).env, config);
+	});
+
+/** Opens an approved device's socket and collects what the Worker sends. */
+async function connect(id: string) {
+	await configure(id);
+	const res = await call(`/api/v1/devices/${id}/socket`, undefined, runtime, upgrade);
+	expect(res.status).toBe(101);
+	const ws = res.webSocket!;
+	const messages: unknown[] = [];
+	ws.addEventListener("message", ({ data }) => {
+		messages.push(JSON.parse(data as string));
+	});
+	const closed = new Promise<{ code: number; reason: string }>((resolve) =>
+		ws.addEventListener("close", ({ code, reason }) => resolve({ code, reason })),
+	);
+	ws.accept();
+	const next = () => vi.waitUntil(() => messages.shift(), { timeout: 2000, interval: 5 });
+	const send = async (data: unknown) => {
+		ws.send(typeof data === "string" || data instanceof ArrayBuffer ? data : JSON.stringify(data));
+		return next();
+	};
+	return { ws, closed, messages, next, send };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+it("upgrades only an approved device with its runtime credential", async () => {
+	const { id, path } = await enroll();
+	const at = `/api/v1/devices/${id}/socket`;
+	const status = async (as?: string, headers: Record<string, string> = upgrade) =>
+		(await call(at, undefined, as, headers)).status;
+	expect(await status(runtime, address)).toBe(426);
+	expect(await status(undefined)).toBe(401);
+	expect(await status("Bearer " + "z".repeat(43))).toBe(403);
+	expect(await status(admin)).toBe(401);
+	expect((await call(at, {}, runtime, upgrade)).status).toBe(404);
+	expect(await status(runtime)).toBe(101);
+	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
+	expect(await status(runtime)).toBe(403);
+});
+
+it("answers a report over the socket exactly as over HTTP", async () => {
+	const { id, path, beat } = await enroll();
+	const { send, next } = await connect(id);
+	expect(await send(report)).toEqual({ data: { commands: [] } });
+	expect((await devices(support))[0]).toMatchObject({ online: true, uplink: report.uplink });
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	expect(await next()).toEqual(wake);
+	const overSocket = await send(report);
+	const overHTTP = await (await call(beat, report, runtime, address)).json();
+	expect(overSocket).toMatchObject({ data: { remote_access_provider: "cloudflare" } });
+	expect(overSocket).toEqual(overHTTP);
+});
+
+it("writes nothing for an unchanged report over the socket", async () => {
+	const { id } = await enroll();
+	const { send } = await connect(id);
+	const row = () => config.DB.prepare("SELECT * FROM devices").first();
+	await send(report);
+	const before = await row();
+	for (let i = 0; i < 3; i++) await send(report);
+	expect(await row()).toEqual(before);
+});
+
+it("wakes the device for each change that it must apply", async () => {
+	const { id, path, beat } = await enroll();
+	const { send, next, messages } = await connect(id);
+	await send(report);
+	const { nameRevision } = (await devices(admin))[0];
+	const change = async (operation: string, input: object, as = support) => {
+		expect((await call(`${path}/${operation}`, input, as)).status).toBe(200);
+		expect(await next()).toEqual(wake);
+	};
+	await change("rename", { name: "West", previous: "", nameRevision }, admin);
+	await change("run", await confirmation(support, quick.action));
+	await change("open", {});
+	const lease = (await devices(support))[0].session?.id;
+	await change("close", { lease });
+	await change("open", {});
+	await config.DB.prepare("UPDATE leases SET expires=0").run();
+	await sweep(config);
+	expect(await next()).toEqual(wake);
+	expect(await (await call(beat, report, runtime, address)).json()).not.toHaveProperty(
+		"data.remote_access_lease_id",
+	);
+	expect(messages).toEqual([]);
+});
+
+it("closes a revoked device's socket at once", async () => {
+	const { id, path } = await enroll();
+	const { closed, messages } = await connect(id);
+	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
+	expect(await closed).toEqual({ code: 4403, reason: "Device is not approved" });
+	expect(messages).toEqual([]);
+});
+
+it("refuses the next report when a revocation did not reach the socket", async () => {
+	const { id } = await enroll();
+	const { ws, closed, messages } = await connect(id);
+	await config.DB.prepare("UPDATE devices SET status='rejected'").run();
+	ws.send(JSON.stringify(report));
+	expect(await closed).toMatchObject({ code: 4403 });
+	expect(messages).toEqual([]);
+});
+
+it("rechecks the owner's permission on every report during a lease", async () => {
+	const { id, path } = await enroll();
+	const { send, next } = await connect(id);
+	await send(report);
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	expect(await next()).toEqual(wake);
+	expect(await send(report)).toHaveProperty("data.remote_access_lease_id");
+	config.OPERATORS = JSON.stringify({ [admin]: { scope: "lab", admin: true } });
+	await configure(id);
+	expect(await send(report)).toEqual({ data: { commands: [] } });
+});
+
+it("keeps one socket per device", async () => {
+	const { id } = await enroll();
+	const first = await connect(id);
+	const second = await connect(id);
+	expect(await first.closed).toMatchObject({ code: 1000 });
+	expect(await second.send(report)).toEqual({ data: { commands: [] } });
+	expect(first.messages).toEqual([]);
+});
+
+it("keeps the connection and its identity through hibernation", async () => {
+	const { id, path } = await enroll();
+	const { send, next, closed } = await connect(id);
+	await evictDurableObject(exports.DeviceSocket.getByName(id));
+	await configure(id);
+	expect(await send(report)).toEqual({ data: { commands: [] } });
+	expect((await devices(support))[0]).toMatchObject({ online: true, uplink: report.uplink });
+	await evictDurableObject(exports.DeviceSocket.getByName(id));
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	expect(await next()).toEqual(wake);
+	await evictDurableObject(exports.DeviceSocket.getByName(id));
+	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
+	expect(await closed).toMatchObject({ code: 4403 });
+});
+
+it("answers a bad message or an outage without dropping the connection", async () => {
+	const { id } = await enroll();
+	const { send } = await connect(id);
+	const failure = (status: number, error: string) => ({ status, error });
+	expect(await send("{")).toEqual(failure(400, "Invalid JSON"));
+	expect(await send("[]")).toEqual(failure(400, "Expected object"));
+	expect(await send(new ArrayBuffer(4))).toEqual(failure(400, "Expected text"));
+	expect(await send("x".repeat(reportLimit + 1))).toEqual(failure(413, "Request too large"));
+	await runInDurableObject(exports.DeviceSocket.getByName(id), (device) => {
+		(device as unknown as { env: { DB: unknown } }).env.DB = {
+			prepare: () => {
+				throw new Error("D1 is down");
+			},
+		};
+	});
+	expect(await send(report)).toEqual(failure(503, "Service unavailable"));
+	await configure(id);
+	expect(await send(report)).toEqual({ data: { commands: [] } });
+});
+
+it("commits an operator's change when the push fails", async () => {
+	const { id, path } = await enroll();
+	const { closed } = await connect(id);
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+	vi.spyOn(exports.DeviceSocket, "getByName").mockImplementation(() => {
+		throw new Error("Durable Objects are over the limit");
+	});
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
+	expect(log.mock.calls).toEqual([
+		["Lite push failed", id],
+		["Lite disconnect failed", id],
+	]);
+	expect(await config.DB.prepare("SELECT status FROM devices").first("status")).toBe("rejected");
+	vi.restoreAllMocks();
+	await Promise.race([closed, exports.DeviceSocket.getByName(id).refuse()]);
+});
+
+it("leaves devices without a socket alone", async () => {
+	const { path } = await enroll();
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	expect((await call(api, undefined, support)).status).toBe(200);
+});

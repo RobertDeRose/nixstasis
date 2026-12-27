@@ -5,7 +5,7 @@
 	"scripts": {
 		"dev": "cf dev",
 		"build": "cf build",
-		"deploy": "cf deploy",
+		"deploy": "cf deploy --durable-objects-code-update-mode immediate",
 		"check": "cf workers types && vp check && tsc -p tsconfig.browser.json",
 		"format": "vp fmt",
 		"test": "node --test test/*.test.mjs && vp test --run",

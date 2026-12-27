@@ -17,6 +17,12 @@ The Worker decides who can connect. The agent controls which local service the t
   device has no lease and `last_seen` is under two minutes old, it skips the write. Otherwise a single
   update authenticates again and applies the conditional columns. The stored uplink never encrypts to the same value
   twice, so `src/network.ts` decrypts it to compare.
+- `src/socket.ts` holds each device's outbound WebSocket in its own Durable Object, addressed by the device ID.
+  The object passes every report to the same check-in as HTTP, so an open socket grants nothing. It uses
+  the WebSocket Hibernation API and no storage. The socket's attachment keeps the device ID, credential digest and
+  public address. `src/push.ts` asks a device to check in after a lease opens or closes, an action is queued or
+  a rename is saved, and closes the socket when an administrator revokes the device. A push never carries a decision, and
+  a failed push never fails the operator's request.
 - `src/leases.ts` reserves devices and issues grants. `src/broker.ts` creates and retires Cloudflare resources.
   `src/access.ts` validates web paths and checks the public Access sign-in route. Heartbeats schedule
   these checks with `waitUntil` so propagation delays cannot block device grants. Only an active,

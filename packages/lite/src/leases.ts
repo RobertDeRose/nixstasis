@@ -2,6 +2,7 @@ import { accessReady, webPath } from "./access.ts";
 import { provision, retire, type BrokerLease } from "./broker.ts";
 import type { Session } from "./operator.ts";
 import { publicKey } from "./keys.ts";
+import { wake } from "./push.ts";
 import { parseOperators, roleFor, type Role } from "./auth.ts";
 import {
 	audit,
@@ -274,6 +275,7 @@ export async function open(
 			audit(db, device, user.subject, "provisioned", id),
 		]);
 		check(updated.meta.changes === 1, 409, "Session cancelled");
+		await wake(device);
 		return id;
 	} catch {
 		await db.batch([
@@ -366,7 +368,8 @@ export async function close(env: Env, user: Operator, device: string, id: unknow
 		audit(db, device, user.subject, "stopped", id),
 	]);
 	check(result.meta.changes === 1, 409, "No matching session");
-	await cleanup(env, id);
+	// Withdraw on the device without waiting for the provider.
+	await Promise.all([wake(device), cleanup(env, id)]);
 }
 
 /** Invalidates a grant without racing a provision or cleanup lock. */
@@ -402,7 +405,10 @@ export async function sweep(env: Env) {
 		.bind(now, now, JSON.stringify(parseOperators(env) ?? {}))
 		.all<Lease>();
 	for (const row of results) {
-		if (row.phase !== "closing") await withdraw(env, row);
+		if (row.phase !== "closing") {
+			await withdraw(env, row);
+			await wake(row.device_id);
+		}
 		await cleanup(env, row.id);
 	}
 }

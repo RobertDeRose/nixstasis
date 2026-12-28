@@ -204,6 +204,34 @@ if [[ $* == *nixstasis-caddy* && -f "$SERVICE/fail-caddy" ]]; then exit 1; fi"""
         self.job("plan", env, error=error)
         return env
 
+    def test_publish_promotes_each_build_digest(self):
+        """Each image must receive all three release tags from its own build."""
+        self.commit("fix(repo): first patch")
+        plan = self.plan(1)
+        self.job("publish", plan)
+
+        promotions = {}
+        for call in self.calls.read_text().splitlines():
+            if call.startswith("buildx "):
+                options, source = call.rsplit(" ", 1)
+                command, *tags = options.split(" --tag ")
+                assert command == "buildx imagetools create", call
+                assert source not in promotions, call
+                promotions[source] = set(tags)
+
+        # The local runner supplies digests directly, so also check which build feeds each variable.
+        bindings = next(step["env"] for step in JOBS["publish"]["steps"] if step["name"] == "Tag the images")
+        images = ("server", "caddy", "frps")
+        assert len(promotions) == len(images), promotions
+        for name in images:
+            key = name.upper()
+            assert bindings[key] == "${{ needs." + name + "-image.outputs.digest }}", key
+            image = f"ghcr.io/owner/nixstasis-{name}"
+            source = f"{image}@{plan[key]}"
+            expected = {f"{image}:{tag}" for tag in ("0.5.3", "0.5", "latest")}
+            actual = promotions.get(source)
+            assert actual == expected, f"Unexpected tags for {source}: {actual}"
+
     def test_same_commit_cannot_replace_a_published_release(self):
         """Rebuilding the same commit can yield different image digests."""
         self.commit("fix(repo): first patch")

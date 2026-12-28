@@ -34,7 +34,7 @@ when matching files change.
 | Tooling            | `mise` config formatting.                                                                                                                                                               |
 | Markdown and docs  | `rumdl`, `markdown-table-formatter`, `contextlint` for links, anchors, and images, `typos`, and `docs`, which builds the site.                                                          |
 | Deployment         | `compose-stack` and `frps-render`; see [Local Stack](local-stack.md#contract-validation).                                                                                               |
-| Release            | `release` runs `uv run scripts/test_release.py` to check approval, job dependencies, retries, release notes and client artifact staging.                                                |
+| Release            | `release` runs `uv run scripts/test_release.py` to check approval, job dependencies, retries, release notes, image digests and tags, and client artifact staging.                       |
 | Server             | `server-compile` with warnings as errors, `server-deps` for unused lock entries, and `server-format`.                                                                                   |
 | Client             | `go-fmt` (`gofumpt`, then `goimports` with local import grouping), `go-mod` for module tidiness, and `go-lint`.                                                                         |
 | Lite               | `lite` runs `mise run lite:check` for changes to `packages/lite/`, the Full theme in `assets/css/app.css`, the shared logo, or the Noto Sans font files.                                |

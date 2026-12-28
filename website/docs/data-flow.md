@@ -399,7 +399,8 @@ sequenceDiagram
 2. The Worker checks the technician's scope and permissions. SSH also requires a pinned device key and
    a temporary public key. Only the owner receives connection details once the device confirms readiness
    and the Worker verifies the Access sign-in route for the configured path. A
-   [spare session](reference/lite.md#spare-sessions) skips the wait for Cloudflare, but not these checks.
+   [spare session](reference/lite.md#spare-sessions) reuses existing Cloudflare resources, but its DNS record and sign-in page
+   may still need time to become available.
 3. Closing the lease prevents further grants. The next heartbeat without a grant stops the connector. A connected
    device sends it at once, and a polling device at its next interval.
    Local deadlines protect a disconnected device. The Worker retries incomplete [cleanup](operations/lite.md#recovery-and-cleanup).

@@ -814,8 +814,8 @@ disappears. For a device, `closed` also appears in the audit log. A spare sessio
 A session works only with the seed it was created with, and the Worker cannot clean up sessions in a zone or account
 that it no longer uses. Retire every session before you change `TUNNEL_SEED`, `TUNNEL_ZONE` or the Cloudflare account:
 
-1. Ask operators to stop access and close every dashboard tab until you finish. An open dashboard keeps preparing
-   [spare sessions](../reference/lite.md#spare-sessions).
+1. Ask operators to stop access and close every dashboard tab until you finish. Pause any script that requests the device
+   list. Each of these requests prepares missing [spare sessions](../reference/lite.md#spare-sessions).
 2. Stop the remaining leases as an administrator of each scope, then close your own dashboard.
 3. Retire the spare sessions in the bound D1 database:
 

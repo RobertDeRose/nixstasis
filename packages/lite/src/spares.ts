@@ -1,6 +1,6 @@
 /** @fileoverview Publishes sessions before an operator needs them. Cloudflare can take a minute to do so. */
 import type { Lease, Operator } from "./common.ts";
-import { minute } from "./constants.ts";
+import { maxTerminalZone, minute } from "./constants.ts";
 import { draft, lock, publish } from "./leases.ts";
 
 const spareWindow = 720 * minute;
@@ -19,7 +19,8 @@ export async function prepare(env: Env, user: Operator) {
 	)
 		.bind(user.subject, user.email)
 		.all<Pick<Lease, "kind">>();
-	const kinds: Lease["kind"][] = user.ssh ? ["web", "ssh"] : ["web"];
+	const terminal = user.ssh && env.TUNNEL_ZONE.length <= maxTerminalZone;
+	const kinds: Lease["kind"][] = terminal ? ["web", "ssh"] : ["web"];
 	await Promise.all(
 		kinds
 			.filter((kind) => !results.some((spare) => spare.kind === kind))

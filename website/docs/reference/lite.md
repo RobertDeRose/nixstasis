@@ -525,7 +525,8 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
 A spare session is published before anyone needs it. It is a `leases` row with a null `device_id`.
 
 - Each request for the [device list](#device-list) starts the missing spares of that operator in the background: one for web
-  access and, with the `ssh` permission, one for a browser terminal. Native SSH has none.
+  access and, with the `ssh` permission, one for a browser terminal if its hostname fits the [zone](#device-configuration).
+  Native SSH has none.
 - Only the operator named in its Access policy can sign in. No connector serves its hostname. The API never
   returns it, and it writes no audit events.
 - Opening a device takes the spare of the same Access subject, email and route, with the same checks as a new

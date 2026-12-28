@@ -30,6 +30,8 @@ export const dnsId = /^[\da-f]{32}$/i;
 export const emailPattern = /^[^@\s*,]+@[^@\s*,]+$/;
 /** Lowercase DNS name with at least two nonempty labels. */
 export const fqdn = /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z]{2,63}$/;
+/** Longest zone in which the hostname of a browser terminal, `term-<uuid>.<zone>`, fits into 253 characters. */
+export const maxTerminalZone = 211;
 
 /** Checks a browser destination against its reservation when the deployment zone is unknown. */
 export function leaseHost(hostname: string, route: "web" | "ssh" | "term", id: string) {

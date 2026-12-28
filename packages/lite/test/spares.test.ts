@@ -267,6 +267,21 @@ it("waits for cleanup before it tries again after a failure, and still opens dev
 	log.mockRestore();
 });
 
+it.each([
+	[211, ["ssh", "web"]],
+	[212, ["web"]],
+])("prepares only the routes that fit into a zone of %d characters", async (length, kinds) => {
+	await enroll();
+	config.OPERATORS = JSON.stringify({ [support]: { scope: "lab", ssh: true } });
+	const prefix = ("a".repeat(63) + ".").repeat(3);
+	config.TUNNEL_ZONE = prefix + "b".repeat(length - prefix.length);
+	const log = vi.spyOn(console, "error");
+	await devices(support);
+	expect((await spares()).map(({ kind }) => kind)).toEqual(kinds);
+	expect(log).not.toHaveBeenCalled();
+	log.mockRestore();
+});
+
 it("stops at the limit for the whole deployment", async () => {
 	await enroll();
 	const row = config.DB.prepare(

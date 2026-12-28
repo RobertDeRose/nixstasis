@@ -244,6 +244,25 @@ it("repeats a push after a brief failure", async () => {
 	expect(log).not.toHaveBeenCalled();
 });
 
+it("answers the operator during a stalled push and repeats it", async () => {
+	const { id, path } = await enroll();
+	const { next } = await connect(id);
+	const log = vi.spyOn(console, "error");
+	const stalled = { wake: () => new Promise(() => {}) } as never;
+	const reach = vi.spyOn(exports.DeviceSocket, "getByName").mockReturnValueOnce(stalled);
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		expect((await call(path + "/open", {}, support)).status).toBe(200);
+		expect(reach).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(5200);
+		expect(reach).toHaveBeenCalledTimes(2);
+	} finally {
+		vi.useRealTimers();
+	}
+	expect(await next()).toEqual(wake);
+	expect(log).not.toHaveBeenCalled();
+});
+
 it("commits an operator's change when the push fails", async () => {
 	const { id, path } = await enroll();
 	const { closed } = await connect(id);
@@ -253,10 +272,14 @@ it("commits an operator's change when the push fails", async () => {
 	});
 	expect((await call(path + "/open", {}, support)).status).toBe(200);
 	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
-	expect(log.mock.calls).toEqual([
-		["Lite push failed", "wake", id],
-		["Lite push failed", "refuse", id],
-	]);
+	await vi.waitFor(
+		() =>
+			expect(log.mock.calls).toEqual([
+				["Lite push failed", "wake", id],
+				["Lite push failed", "refuse", id],
+			]),
+		{ timeout: 3000 },
+	);
 	expect(await config.DB.prepare("SELECT status FROM devices").first("status")).toBe("rejected");
 	vi.restoreAllMocks();
 	await Promise.race([closed, exports.DeviceSocket.getByName(id).refuse()]);

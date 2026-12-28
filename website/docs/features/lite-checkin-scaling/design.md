@@ -45,8 +45,8 @@ spare session for each operator who has the dashboard open, so that opening a de
   check-in while the device has a lease. Otherwise refresh `last_seen` after two minutes when polling and after 30
   seconds over the socket.
 - Accept the same report over the socket as over HTTP and return the same decision.
-- Push after a lease becomes available or closes, an action is queued, or a device rename is saved. Repeat a failed push
-  twice within about a second.
+- Push after a lease becomes available or closes, an action is queued, or a device rename is saved. The operator's request
+  does not wait for the push. Repeat a push that fails or takes longer than five seconds, at most twice.
 - Close the socket when an administrator revokes the device. The client stops access without waiting for a timer.
 - Return to polling when the socket is lost. Reconnect with backoff and jitter.
 - Keep one spare session per operator and route while the operator uses the dashboard. Open a device without one as before.

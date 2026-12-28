@@ -222,8 +222,8 @@ export async function decide(
 	check(updated.results.length === 1, 409, "Device state changed");
 	const lease = closing.results[0];
 	// Only an approved device can hold a socket.
-	const revoked = device.status === "approved";
-	await Promise.all([revoked && disconnect(id), lease && cleanup(env, lease.id)]);
+	if (device.status === "approved") disconnect(id);
+	if (lease) await cleanup(env, lease.id);
 }
 
 /**
@@ -259,7 +259,7 @@ export async function rename(
 	]);
 	check(result.meta.changes === 1, 409, "The device changed. Cancel and check the current name.");
 	// Only a device that applies names has a revision.
-	if (nameRevision) await wake(id);
+	if (nameRevision) wake(id);
 }
 
 type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash" | "key_hash"> & {

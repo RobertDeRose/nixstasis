@@ -316,7 +316,7 @@ export async function open(
 			record(spare, requested),
 		]);
 		if (claimed.meta.changes === 1) {
-			await wake(device);
+			wake(device);
 			return spare;
 		}
 	}
@@ -332,7 +332,7 @@ export async function open(
 	]);
 	check(result.meta.changes === 1, 409, "Device unavailable or already in use");
 	await publish(env, session, now + lock, (action) => record(session.id, action));
-	await wake(device);
+	wake(device);
 	return session.id;
 }
 
@@ -414,7 +414,8 @@ export async function close(env: Env, user: Operator, device: string, id: unknow
 	]);
 	check(result.meta.changes === 1, 409, "No matching session");
 	// Withdraw on the device without waiting for the provider.
-	await Promise.all([wake(device), cleanup(env, id)]);
+	wake(device);
+	await cleanup(env, id);
 }
 
 /** Invalidates a grant without racing a provision or cleanup lock, or a device that has just taken a spare. */
@@ -452,7 +453,7 @@ export async function sweep(env: Env) {
 	for (const row of results) {
 		if (row.phase !== "closing") {
 			await withdraw(env, row);
-			if (row.device_id) await wake(row.device_id);
+			if (row.device_id) wake(row.device_id);
 		}
 		await cleanup(env, row.id);
 	}

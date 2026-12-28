@@ -75,7 +75,7 @@ export async function queueAction(
 		409,
 		"Device changed or action unavailable. Refresh and review the action again.",
 	);
-	await wake(device);
+	wake(device);
 	return id;
 }
 

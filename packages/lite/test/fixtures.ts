@@ -6,7 +6,7 @@ import {
 	reset,
 	type D1Migration,
 } from "cloudflare:test";
-import { beforeEach, expect, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, vi } from "vite-plus/test";
 import { generateKeyPair, SignJWT } from "jose";
 import { runInput } from "../dashboard/state.js";
 import worker from "../src/index.ts";
@@ -15,6 +15,12 @@ import { hash } from "../src/common.ts";
 import { accessReady } from "../src/access.ts";
 import { provision } from "../src/broker.ts";
 
+const background: Promise<unknown>[] = [];
+// Unlike the context's method, the imported waitUntil is not tracked by the test runner.
+vi.mock("cloudflare:workers", async (orig) => ({
+	...(await orig<typeof import("cloudflare:workers")>()),
+	waitUntil: (promise: Promise<unknown>) => void background.push(promise),
+}));
 vi.mock("../src/access.ts", async (orig) => ({
 	...(await orig<typeof import("../src/access.ts")>()),
 	accessReady: vi.fn(),
@@ -106,6 +112,11 @@ async function enroll() {
 	expect((await call(beat, present, runtime)).status).toBe(200);
 	return { id, path, beat };
 }
+
+// A push that outlives its test would reach into the next one.
+afterEach(async () => {
+	await Promise.all(background.splice(0));
+});
 
 beforeEach(async () => {
 	await reset();

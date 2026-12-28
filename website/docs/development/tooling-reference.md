@@ -34,6 +34,7 @@ when matching files change.
 | Tooling            | `mise` config formatting.                                                                                                                                                               |
 | Markdown and docs  | `rumdl`, `markdown-table-formatter`, `contextlint` for links, anchors, and images, `typos`, and `docs`, which builds the site.                                                          |
 | Deployment         | `compose-stack` and `frps-render`; see [Local Stack](local-stack.md#contract-validation).                                                                                               |
+| Release            | `release` runs `uv run scripts/test_release.py` to check approval, job dependencies, retries, release notes and client artifact staging.                                                |
 | Server             | `server-compile` with warnings as errors, `server-deps` for unused lock entries, and `server-format`.                                                                                   |
 | Client             | `go-fmt` (`gofumpt`, then `goimports` with local import grouping), `go-mod` for module tidiness, and `go-lint`.                                                                         |
 | Lite               | `lite` runs `mise run lite:check` for changes to `packages/lite/`, the Full theme in `assets/css/app.css`, the shared logo, or the Noto Sans font files.                                |
@@ -44,16 +45,17 @@ constraints.
 
 ## Container build caches
 
-The server and Caddy image workflows use BuildKit's GitHub Actions cache backend
+The server, Caddy and FRPS image workflows use BuildKit's GitHub Actions cache backend
 (API v2) to reuse unchanged layers across fresh hosted runners. The existing
 Docker actions provide cache access without new registry credentials or secrets.
 Cache exports use `mode=max` to include intermediate dependency and compilation
-layers, with distinct scopes so the three build targets do not overwrite one
-another:
+layers. Each target has a separate cache scope.
 
-- `.github/workflows/build_server_image.yml`: `server-image`.
-- `.github/workflows/build_caddy_image.yml`: `caddy-proxy-test` for the exported
+- `.github/workflows/build_server_image.yml` uses `server-image`.
+- `.github/workflows/build_caddy_image.yml` uses `caddy-proxy-test` for the exported
   proxy-test binary and `caddy-image` for the final image.
+- `.github/workflows/build_frps_image.yml` uses `frps-image` for the local verification
+  build and the subsequent push.
 
 Cache availability follows GitHub's branch-access rules and eviction policy; the
 first build or a cache miss still needs a normal build. Exports use
@@ -63,10 +65,9 @@ successful image build into a failure. Missing cache entries are rebuilt.
 Caching does not eliminate base-image metadata requests or the BuildKit bootstrap
 image pull during builder setup. Docker Hub timeouts and pull-rate limits can
 still fail those pulls. No Docker Hub login is configured by these workflows.
-GHCR publication happens only when the Release workflow calls them with a
-version, or from a manual dispatch with `push` enabled; see
-[Releasing](releasing.md). See
-[Docker's cache guidance](https://docs.docker.com/build/ci/github-actions/cache/).
+The [Release workflow](releasing.md) stages images by commit and promotes them by
+digest after approval. A manual dispatch with `push` enabled publishes test images.
+See [Docker's cache guidance](https://docs.docker.com/build/ci/github-actions/cache/).
 
 ## Commit messages and changelogs
 

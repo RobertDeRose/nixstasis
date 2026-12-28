@@ -103,6 +103,17 @@ local linters = new Mapping<String, Step> {
     glob = List("packages/frp/**", "deploy/compose/frps/**")
     check = "uv run packages/frp/bin/test_frps_render_config.py"
   }
+  ["release"] = new Step {
+    glob = List(
+      ".github/workflows/release*.yml",
+      "scripts/release_refs.py",
+      "scripts/test_release.py",
+      "cog.toml",
+      ".config/cog-changelog.tera",
+      "packages/client/.goreleaser.yaml"
+    )
+    check = "uv run scripts/test_release.py"
+  }
   ["lite"] = new Step {
     glob = List(
       "packages/lite/**",

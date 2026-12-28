@@ -57,12 +57,12 @@ jobs:
               exit 1
             fi
           fi
-          # Forget the latest tag locally if its release was never published.
+          # Forget the latest tags locally until one marks a published release.
           published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
-          last=$(git for-each-ref --count=1 --sort=-v:refname --format='%(refname:short)' 'refs/tags/v*')
-          if [ -n "$last" ] && ! grep -qxF "$last" <<< "$published"; then
-            git tag -d "$last"
-          fi
+          for tag in $(git tag --list 'v*' --sort=-v:refname); do
+            if grep -qxF "$tag" <<< "$published"; then break; fi
+            git tag -d "$tag"
+          done
           tag=$(mise x -- cog bump --auto --dry-run)
           version=${tag#v}
           git tag "$tag" "$sha"
@@ -120,13 +120,13 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
             # A rerun keeps the tag. A new commit takes it over unless the release is public.
             if [ "$(git rev-parse "v$VERSION^{commit}")" != "$SHA" ]; then
-              published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
-              if grep -qxF "v$VERSION" <<< "$published"; then
+              releases=$(gh release list --limit 100 --json tagName,isDraft --jq '.[] | "\(.tagName) \(.isDraft)"')
+              if grep -qxF "v$VERSION false" <<< "$releases"; then
                 echo "v$VERSION is already published from another commit" >&2
                 exit 1
               fi
               # The old draft holds notes and artifacts from the failed run.
-              if gh release view "v$VERSION" >/dev/null 2>&1; then
+              if grep -qxF "v$VERSION true" <<< "$releases"; then
                 gh release delete "v$VERSION" --yes
               fi
               git tag -f -a "v$VERSION" -m "release: v$VERSION" "$SHA"
@@ -144,7 +144,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "v$VERSION" >/dev/null 2>&1 ||
+          releases=$(gh release list --limit 100 --json tagName --jq '.[].tagName')
+          grep -qxF "v$VERSION" <<< "$releases" ||
             gh release create "v$VERSION" --draft --verify-tag \
               --title "v$VERSION" --notes-file release-notes.md
 

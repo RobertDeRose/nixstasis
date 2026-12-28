@@ -50,8 +50,8 @@ pushes to `main` (the E2E report and documentation site) also run.
 ## Versions
 
 Cocogitto derives the version from Conventional Commits since the latest `v*`
-tag, using `cog.toml`. The workflow first ignores that tag if its release was
-never published. The version is never committed. Builds receive it as
+tag, using `cog.toml`. The workflow ignores tags newer than the last
+published release. The version is never committed. Builds receive it as
 an input:
 
 - the client gets it from GoReleaser's default `-X main.version` linker flag and

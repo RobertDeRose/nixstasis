@@ -39,8 +39,9 @@ type LiteSocket struct {
 	reply chan<- jsontext.Value // Receives the reply to the current heartbeat, if any.
 }
 
-// OpenLiteSocket connects with the runtime credential under the same URL, proxy
-// and certificate policy as other API requests. ctx limits only the handshake.
+// OpenLiteSocket connects with the runtime credential under the same URL and
+// certificate policy as other API requests. It supports HTTP and SOCKS5 proxies.
+// ctx limits only the handshake. The caller must close the socket.
 func (c *Client) OpenLiteSocket(ctx context.Context, id string) (*LiteSocket, error) {
 	if !c.validLiteDevice(id) {
 		return nil, errors.New("invalid Lite device credentials")
@@ -99,7 +100,8 @@ func (s *LiteSocket) Err() error { return s.err }
 func (s *LiteSocket) Close() { hangUp(s.conn) }
 
 // hangUp drops the connection without a closing handshake, which a dead peer
-// could delay. An error here means that the connection has already ended.
+// could delay. An error here means that the connection has already ended. The
+// linter lets only an io.Closer drop it.
 func hangUp(conn io.Closer) { _ = conn.Close() }
 
 // LiteHeartbeat sends one report and waits for its reply. The connection ends on
@@ -190,6 +192,10 @@ func (s *LiteSocket) receive() error {
 		return errLiteMessage
 	}
 	if message.Wake {
+		// A wake stands alone. With other members it could hide a reply.
+		if json.Unmarshal(data, &message, json.RejectUnknownMembers(true)) != nil {
+			return errLiteMessage
+		}
 		select {
 		case s.wake <- struct{}{}:
 		default:

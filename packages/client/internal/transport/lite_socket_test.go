@@ -156,6 +156,10 @@ func TestLiteSocketEnds(t *testing.T) {
 			_ = conn.WriteMessage(websocket.TextMessage, []byte("{"))
 			_, _, _ = conn.ReadMessage()
 		}, errLiteMessage},
+		"reply disguised as a wake": {func(conn *websocket.Conn) {
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"wake":true,"data":{"commands":[]}}`))
+			_, _, _ = conn.ReadMessage()
+		}, errLiteMessage},
 		"binary message": {func(conn *websocket.Conn) {
 			_ = conn.WriteMessage(websocket.BinaryMessage, []byte(`{"wake":true}`))
 			_, _, _ = conn.ReadMessage()

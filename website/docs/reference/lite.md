@@ -170,8 +170,8 @@ key is omitted.
 - `terminal_key` is a disposable Ed25519 public key for `browser-ssh-v1`. It requires the SSH capability
   and must differ from the host key. Changing or withdrawing it closes the associated browser lease.
 - `label` and `host` provide optional display values.
-- `uplink` optionally reports the source of the previous heartbeat connection. Its `ip` is an IPv4
-  or IPv6 literal. The optional `interface` is a 1–15 character interface name using letters, digits,
+- `uplink` optionally reports the local address of the socket or, over HTTP, of the previous heartbeat
+  connection. Its `ip` is an IPv4 or IPv6 literal. The optional `interface` is a 1–15 character interface name using letters, digits,
   dots, underscores, plus signs or hyphens. Omitting the object clears the previous observation.
 - `icon_png` supplies the default image. Include `dark_icon_png` in the same heartbeat for a dark
   theme override. Each is a 128 × 128 PNG of up to 16 KiB before standard base64 encoding. The Worker
@@ -309,6 +309,7 @@ online status, display name (falling back to label then registered name) and MAC
 Administrators may supply `pendingMac` as a complete colon-separated MAC address. The Worker
 places that exact pending match first before applying the limit. Partial addresses and requests
 from non-administrators leave the order unchanged. The same visibility and pairing rules apply.
+Each request also starts missing [spare sessions](#spare-sessions) for the operator, which creates Cloudflare resources.
 
 `review.ids` contains the signed-in operator's saved device IDs in this scope, including eligible
 selections beyond the device list cutoff. `review.key` binds action requests and list edits to the verified
@@ -487,6 +488,7 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
 - On an active heartbeat the Worker checks the unsigned HTTPS route in the background. It expects a
   302 to the configured Access team with the lease hostname, audience and destination path, then a
   200 HTML page naming the lease application. It sends no credentials and follows no further redirects.
+  The first attempt waits until ten seconds after provisioning, so that public DNS has the hostname.
   Each attempt has five seconds to find the application within the first 128 KiB. The Worker retries
   on matching heartbeats until successful, then records the verified path in `leases.resources`.
   Changing the path requires a new check. Waiting never extends the lease.
@@ -530,7 +532,8 @@ A spare session is published before anyone needs it. It is a `leases` row with a
 - Only the operator named in its Access policy can sign in. No connector serves its hostname. The API never
   returns it, and it writes no audit events.
 - Opening a device takes the spare of the same Access subject, email and route, with the same checks as a new
-  reservation. The lease keeps the ID and hostname of the spare, and its 65 minutes start at the request.
+  reservation. The lease keeps the ID and hostname of the spare. Its 65 minutes start at the request, and a group
+  assertion can [end it earlier](#polling-and-leases).
 - An unused spare expires after 12 hours. The scheduled sweep retires it then or when its operator loses permission.
   While both kinds are waiting, each sweep handles one lease of a device and one spare, those with the oldest attempt first.
 - A deployment keeps at most 20 spares. A failed one blocks its replacement until cleanup finishes.

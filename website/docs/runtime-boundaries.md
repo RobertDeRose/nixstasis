@@ -69,8 +69,9 @@ same way.
 
 ## Lite
 
-[Nixstasis Lite](modules/lite.md) runs a Worker, a static dashboard and D1. The Worker verifies the Access
-assertion and operator scope. Enrolled devices authenticate directly with a runtime token. Only the Worker
+[Nixstasis Lite](modules/lite.md) runs a Worker, a static dashboard, D1 and one Durable Object per connected device. The
+Worker verifies the Access assertion and operator scope. Enrolled devices authenticate directly with a runtime token. The
+Durable Object holds the device's WebSocket and grants nothing by itself. Only the Worker
 holds the Cloudflare management token. The device receives credentials for one tunnel.
 
 The same Linux client can advertise [registered Stary actions](operations/lite.md#register-local-actions).

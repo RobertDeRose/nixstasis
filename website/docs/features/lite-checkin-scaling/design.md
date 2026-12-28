@@ -226,7 +226,8 @@ The free plan allows only SQLite-backed Durable Object classes. The class is dec
 - If a push and its two retries fail while the socket stays open, the device learns of the request at its next check-in.
   A queued action can expire first. Checking in within the 90-second pickup window instead would more than triple the
   cost of an idle device.
-- The first device that an operator opens right after loading the dashboard can still take about a minute.
+- A device that an operator opens before the spare is published can still take about a minute. This affects the first device
+  after loading the dashboard and the next one after using a spare.
 
 ## Rejected Alternatives
 

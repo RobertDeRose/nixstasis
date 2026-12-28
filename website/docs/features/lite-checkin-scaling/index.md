@@ -36,8 +36,8 @@ original plan is in the [design record](design.md).
 
 - Devices behind an `https` or `socks5h` proxy keep polling.
 - The dashboard still refreshes on its own interval.
-- Native SSH has no prepared session. Neither has a device opened right after loading the dashboard or opening another one.
-  Both can take about a minute.
+- Native SSH has no prepared session. Right after the dashboard loads or another device was opened, the prepared session may
+  not be published yet. Opening a device can take about a minute in both cases.
 - A connected device reports local changes, such as a new SSH host key, within five minutes.
 - A session or tracked job still checks in every few seconds and writes each time.
 - If a push and its two retries fail while the connection stays open, the device learns of the request at its next

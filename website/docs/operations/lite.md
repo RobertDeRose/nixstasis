@@ -211,6 +211,10 @@ On the Workers Free plan each of these limits applies to the whole account and r
   to connect.
 - A device that polls every 30 seconds uses 2,880 Worker requests and writes about 720 rows per day. Its attempts to
   reconnect add up to about 300 requests. Around 30 devices polling all day use the whole Worker request limit.
+- A visible dashboard tab refreshes every five seconds. In eight hours that is up to 5,760 Worker requests, each reading
+  about three D1 rows per device in the scope. With 100 devices, one tab reads about 1.7 million of the 5 million rows
+  that the plan allows per day. A hidden tab does not refresh.
+- The scheduled cleanup reads about one row per device every minute, or about 150,000 rows per day with 100 devices.
 
 | Limit reached                       | Effect                                                                                          |
 |-------------------------------------|-------------------------------------------------------------------------------------------------|
@@ -417,7 +421,8 @@ dark to override it for this dashboard in the current browser.
 
 Search by display name, full label, the four digits after AP, MAC address, interface or IP.
 **Devices**, **Review** and device details show the source of the board's connection to Lite,
-for example `eth0: 172.20.30.15`. The address appears after the second successful check-in.
+for example `eth0: 172.20.30.15`. The address appears once the device has connected, or after its second successful
+check-in while it polls.
 If the interface is unknown, only the IP appears. Older clients and offline devices omit this row.
 Use **Open device** for access.
 
@@ -464,7 +469,8 @@ Choose **Open device** on a device row, then **Web UI** or **SSH terminal**. If 
 is available, the row opens it directly. A new tab waits for the device and Cloudflare Access, then
 opens only the reservation it requested. Sign in if prompted. The list stays open in the original tab.
 The dashboard prepares a [spare session](../reference/lite.md#spare-sessions) while it is open, so that a device usually opens
-within seconds. Right after you load the dashboard or open another device, it can take about a minute.
+within seconds. Right after you load the dashboard or open another device, the next session may not be ready yet, so opening
+can take about a minute.
 The new tab polls for up to six minutes and 30 seconds to allow for a slow idle heartbeat.
 If it times out, open the device details to resume or stop the existing reservation.
 
@@ -786,13 +792,8 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   Revoke the user's Access sessions and have a scoped administrator stop outstanding leases.
   Directory changes alone do not update claims already issued. Removing an individual entry alone
   can leave standard access through a group. If a bad map disabled access, correct and republish it.
-  Request fresh leases for withdrawn sessions. Rotate `TUNNEL_SEED` only after closing all leases.
-  Then run `UPDATE leases SET expires=0 WHERE device_id IS NULL;` in the bound D1 database to replace the
-  [spare sessions](../reference/lite.md#spare-sessions) that use the old seed. Before you change the zone or account, close all
-  leases and dashboards, run the same statement and wait until `leases` is empty. The Worker cannot clean up
-  sessions in a zone or account that it no longer uses.
-  Rotation also invalidates every pre-approval, so add those devices again. An enrollment key can
-  approve a pending device again after its next registration retry. Its pairing code keeps working.
+  Request fresh leases for withdrawn sessions.
+- **The tunnel seed, zone or account changes.** First [retire every session](#change-the-tunnel-seed-zone-or-account).
 - **A device stays reserved.** Use the following read-only queries in the bound D1 database. Correlate
   the device and lease IDs with [audit events](../reference/lite.md#audit-events). A row without a device is a spare session.
 
@@ -806,7 +807,27 @@ disconnects and retires the tunnel, then removes Access. A failed cleanup retain
 retry. During cleanup, a scoped administrator can still choose **Revoke device** to invalidate the
 enrollment. The Worker continues cleanup after revocation. Leave the lease row intact so the Worker
 can find the remaining resources. Allow a second pass after interrupted creation. Confirm the lease row
-disappears and `closed` appears in the audit log.
+disappears. For a device, `closed` also appears in the audit log. A spare session writes no audit events.
+
+### Change the tunnel seed, zone or account
+
+A session works only with the seed it was created with, and the Worker cannot clean up sessions in a zone or account
+that it no longer uses. Retire every session before you change `TUNNEL_SEED`, `TUNNEL_ZONE` or the Cloudflare account:
+
+1. Ask operators to stop access and close every dashboard tab until you finish. An open dashboard keeps preparing
+   [spare sessions](../reference/lite.md#spare-sessions).
+2. Stop the remaining leases as an administrator of each scope, then close your own dashboard.
+3. Retire the spare sessions in the bound D1 database:
+
+   ```sql
+   UPDATE leases SET expires=0 WHERE device_id IS NULL;
+   ```
+
+4. Wait until `SELECT count(*) FROM leases;` returns 0. The scheduled cleanup handles two sessions per minute.
+5. Change the setting, publish it and reopen the dashboard.
+
+A new seed also invalidates every pre-approval, so add those devices again. An enrollment key can
+approve a pending device again after its next registration retry. Its pairing code keeps working.
 
 ### Recover an abandoned pending enrollment
 

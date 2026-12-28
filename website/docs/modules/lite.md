@@ -26,8 +26,9 @@ The Worker decides who can connect. The agent controls which local service the t
   a failed push never fails the operator's request.
 - `src/leases.ts` reserves devices and issues grants. `src/broker.ts` creates and retires Cloudflare resources.
   `src/access.ts` validates web paths and checks the public Access sign-in route. Heartbeats schedule
-  these checks with `waitUntil` so propagation delays cannot block device grants. Only an active,
-  unexpired reservation can record a successful check.
+  these checks with `waitUntil` so propagation delays cannot block device grants. The first check waits ten
+  seconds after provisioning. A check before public DNS has the new hostname makes Cloudflare remember it as
+  missing for about 90 seconds. Only an active, unexpired reservation can record a successful check.
   In `migrations/0001_mini.sql`, `devices` holds credential hashes, scope, capabilities, labels, hostnames,
   the encrypted uplink, the daily network digest and the reported and pinned SSH keys.
   `src/network.ts` binds each encrypted address to the device ID and heartbeat time. The scoped list

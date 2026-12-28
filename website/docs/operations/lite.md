@@ -762,7 +762,8 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   service to reconnect sooner.
 - **Access never becomes ready.** Check `journalctl -u nixstasis-poll.service`, the team and zone,
   local service, connector path and outbound connectivity. For SSH check the dedicated daemon and pin.
-- **Waiting for Cloudflare Access persists.** Check the lease hostname, proxied DNS record, Access
+- **Waiting for Cloudflare Access persists.** Cloudflare can take about a minute to publish the sign-in page of a
+  new session. If it takes longer, check the lease hostname, proxied DNS record, Access
   application and team sign-in page. Lite expects the team page to name the application before any
   identity provider redirect. The check retries automatically within the original lease deadline.
 - **SSH is missing on an online device.** Check the dedicated unit and [listener files](#enable-a-device)

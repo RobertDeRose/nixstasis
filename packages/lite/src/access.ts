@@ -37,7 +37,14 @@ async function namesApplication(response: Response, name: string) {
 	}
 }
 
-type Route = Pick<Lease, "id" | "kind" | "hostname" | "aud">;
+/**
+ * Time for a new hostname to reach public DNS. Asking sooner makes Cloudflare remember that the
+ * name is missing, which hides a working route from later checks for about 90 seconds.
+ */
+const dnsDelay = 10_000;
+
+/** A lease with the time in epoch milliseconds at which its hostname was created. */
+export type Route = Pick<Lease, "id" | "kind" | "hostname" | "aud"> & { provisioned: number };
 
 /**
  * Checks the unsigned browser route without forwarding request cookies or tokens.
@@ -45,15 +52,16 @@ type Route = Pick<Lease, "id" | "kind" | "hostname" | "aud">;
  * @param env Team and DNS zone for the deployment.
  * @param lease Existing reservation with the expected Access audience.
  * @param path Exact destination used by the dashboard or SSH client.
- * @return False on propagation delays, malformed redirects or network errors.
+ * @return False for a hostname that is too new, and on propagation delays, malformed redirects or network errors.
  */
 export async function accessReady(
 	env: Pick<Env, "ACCESS_TEAM" | "TUNNEL_ZONE">,
 	lease: Route,
 	path: string,
 ) {
-	const { id, kind, hostname, aud } = lease;
+	const { id, kind, hostname, aud, provisioned } = lease;
 	if (
+		Date.now() - provisioned < dnsDelay ||
 		!uuid.test(id) ||
 		!validPath(path) ||
 		!aud ||

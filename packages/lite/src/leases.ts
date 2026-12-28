@@ -1,4 +1,4 @@
-import { accessReady, webPath } from "./access.ts";
+import { accessReady, webPath, type Route } from "./access.ts";
 import { provision, retire, type BrokerLease } from "./broker.ts";
 import type { Session } from "./operator.ts";
 import { publicKey } from "./keys.ts";
@@ -119,11 +119,14 @@ export async function grantFor(
 	used: string | null,
 ) {
 	const row = await env.DB.prepare(`SELECT l.*,d.ssh_pin,d.active_id,
-    json_extract(l.resources,'$.access_path') AS access_path
+    json_extract(l.resources,'$.access_path') AS access_path,
+    json_extract(l.resources,'$.provisioned') AS provisioned
     FROM leases l JOIN devices d ON l.device_id=d.id
     WHERE d.id=? AND d.status='approved' AND l.phase='waiting' AND l.expires>?`)
 		.bind(device, Date.now())
-		.first<Lease & Pick<Device, "active_id" | "ssh_pin"> & { access_path: string | null }>();
+		.first<
+			Lease & Route & Pick<Device, "active_id" | "ssh_pin"> & { access_path: string | null }
+		>();
 	if (!row) return null;
 	const role = roleFor(env, row.email, row.access_group);
 	if (
@@ -187,7 +190,7 @@ export async function grantFor(
 }
 
 /** Checkpoint only the current lease. A late probe cannot restore a withdrawn grant. */
-async function confirmAccess(env: Env, row: Lease, path: string) {
+async function confirmAccess(env: Env, row: Lease & Route, path: string) {
 	if (!(await accessReady(env, row, path))) return;
 	await env.DB.prepare(`UPDATE leases SET resources=json_set(resources,'$.access_path',?)
 		WHERE id=? AND phase='waiting' AND expires>? AND aud=?
@@ -269,8 +272,9 @@ export async function open(
 		});
 		const [updated] = await db.batch([
 			db
-				.prepare(`UPDATE leases SET phase='waiting',busy_until=0,recheck=0,tunnel_id=?,aud=?
-      WHERE id=? AND phase='creating' AND busy_until>? AND EXISTS(SELECT 1 FROM devices WHERE id=device_id AND status='approved')`)
+				.prepare(`UPDATE leases SET phase='waiting',busy_until=0,recheck=0,tunnel_id=?1,aud=?2,
+      resources=json_set(resources,'$.provisioned',?4)
+      WHERE id=?3 AND phase='creating' AND busy_until>?4 AND EXISTS(SELECT 1 FROM devices WHERE id=device_id AND status='approved')`)
 				.bind(grant.tunnel_id, grant.aud, id, Date.now()),
 			audit(db, device, user.subject, "provisioned", id),
 		]);

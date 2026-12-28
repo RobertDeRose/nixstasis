@@ -1,13 +1,12 @@
 name: Release
 run-name: Release ${{ github.ref_name }}
 
-# Releases fast-forward main to the validated dev commit, tag it, build every
-# artifact with the computed version, and publish the GitHub release with the
-# cocogitto changelog. No version commit is created, so main never diverges
-# from dev. If a build fails, the release stays a draft and the next run reuses
-# its version, moving the tag to the new commit. The publish job waits for
-# approval through the `release` environment, which also holds the deploy key
-# allowed to update main and release tags.
+# Releases build every artifact from one dev commit with the computed version.
+# Only after all builds succeed and the `release` environment is approved does
+# the publish job fast-forward main and create the tag. A failed build therefore
+# leaves no trace, and the next run computes the same version. No version commit
+# is created, so main never diverges from dev. The environment also holds the
+# deploy key allowed to update main and create release tags.
 
 on:
   workflow_dispatch:
@@ -45,8 +44,6 @@ jobs:
         run: mise install --locked cocogitto
       - name: Compute version and release notes
         id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
@@ -57,12 +54,6 @@ jobs:
               exit 1
             fi
           fi
-          # Forget the latest tags locally until one marks a published release.
-          published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
-          for tag in $(git tag --list 'v*' --sort=-v:refname); do
-            if grep -qxF "$tag" <<< "$published"; then break; fi
-            git tag -d "$tag"
-          done
           tag=$(mise x -- cog bump --auto --dry-run)
           version=${tag#v}
           git tag "$tag" "$sha"
@@ -91,13 +82,53 @@ jobs:
     with:
       ref: ${{ needs.plan.outputs.sha }}
 
+  server-image:
+    needs: plan
+    uses: ./.github/workflows/build_server_image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
+
+  caddy-image:
+    needs: plan
+    uses: ./.github/workflows/build_caddy_image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
+
+  frps-image:
+    needs: plan
+    uses: ./.github/workflows/build_frps_image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
+
+  client:
+    needs: plan
+    uses: ./.github/workflows/release_client.yml
+    permissions:
+      contents: read
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
+
   publish:
-    name: Fast-forward main and tag
-    needs: [plan, validate]
+    name: Publish release
+    needs: [plan, validate, server-image, caddy-image, frps-image, client]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
       contents: write
+      packages: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       SHA: ${{ needs.plan.outputs.sha }}
@@ -108,100 +139,51 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
-      - name: Fast-forward main and push the tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # A plain push is rejected unless it fast-forwards main.
-          git push origin "$SHA:refs/heads/main"
-          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
-            # A rerun keeps the tag. A new commit takes it over unless the release is public.
-            if [ "$(git rev-parse "v$VERSION^{commit}")" != "$SHA" ]; then
-              releases=$(gh release list --limit 100 --json tagName,isDraft --jq '.[] | "\(.tagName) \(.isDraft)"')
-              if grep -qxF "v$VERSION false" <<< "$releases"; then
-                echo "v$VERSION is already published from another commit" >&2
-                exit 1
-              fi
-              # The old draft holds notes and artifacts from the failed run.
-              if grep -qxF "v$VERSION true" <<< "$releases"; then
-                gh release delete "v$VERSION" --yes
-              fi
-              git tag -f -a "v$VERSION" -m "release: v$VERSION" "$SHA"
-              git push --force origin "refs/tags/v$VERSION"
-            fi
-          else
-            git tag -a "v$VERSION" -m "release: v$VERSION" "$SHA"
-            git push origin "refs/tags/v$VERSION"
-          fi
       - name: Download release notes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8.0.2
         with:
           name: release-notes
-      - name: Create draft release
+      - name: Download client packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8.0.2
+        with:
+          name: release-client
+          path: release-client
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # ratchet:docker/login-action@v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fast-forward main and create the tag
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # A rerun of this job finds its own tag. Any other commit's tag stops it.
+          if ! git rev-parse --quiet --verify "refs/tags/v$VERSION" >/dev/null; then
+            git tag -a "v$VERSION" -m "release: v$VERSION" "$SHA"
+          fi
+          test "$(git rev-parse "v$VERSION^{commit}")" = "$SHA"
+          # Both refs move or neither does. An older run cannot fast-forward main.
+          git push --atomic origin "$SHA:refs/heads/main" "refs/tags/v$VERSION"
+      - name: Tag the images
+        env:
+          SERVER: ${{ needs.server-image.outputs.digest }}
+          CADDY: ${{ needs.caddy-image.outputs.digest }}
+          FRPS: ${{ needs.frps-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          alias_image() {
+            local image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nixstasis-$1"
+            docker buildx imagetools create --tag "$image:$VERSION" --tag "$image:${VERSION%.*}" \
+              --tag "$image:latest" "$image@$2"
+          }
+          alias_image server "$SERVER"
+          alias_image caddy "$CADDY"
+          alias_image frps "$FRPS"
+      - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          releases=$(gh release list --limit 100 --json tagName --jq '.[].tagName')
-          grep -qxF "v$VERSION" <<< "$releases" ||
-            gh release create "v$VERSION" --draft --verify-tag \
-              --title "v$VERSION" --notes-file release-notes.md
-
-  server-image:
-    needs: [plan, publish]
-    uses: ./.github/workflows/build_server_image.yml
-    permissions:
-      contents: read
-      packages: write
-    with:
-      version: ${{ needs.plan.outputs.version }}
-      sha: ${{ needs.plan.outputs.sha }}
-
-  caddy-image:
-    needs: [plan, publish]
-    uses: ./.github/workflows/build_caddy_image.yml
-    permissions:
-      contents: read
-      packages: write
-    with:
-      version: ${{ needs.plan.outputs.version }}
-      sha: ${{ needs.plan.outputs.sha }}
-
-  frps-image:
-    needs: [plan, publish]
-    uses: ./.github/workflows/build_frps_image.yml
-    permissions:
-      contents: read
-      packages: write
-    with:
-      version: ${{ needs.plan.outputs.version }}
-      sha: ${{ needs.plan.outputs.sha }}
-
-  client:
-    needs: [plan, publish]
-    uses: ./.github/workflows/release_client.yml
-    permissions:
-      contents: write
-    with:
-      version: ${{ needs.plan.outputs.version }}
-      sha: ${{ needs.plan.outputs.sha }}
-
-  finalize:
-    name: Publish release
-    needs: [plan, server-image, caddy-image, frps-image, client]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Publish the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.plan.outputs.version }}
-          SHA: ${{ needs.plan.outputs.sha }}
-        run: |
-          # A newer run can have moved the tag since this run built its artifacts.
-          test "$(gh api "repos/$GH_REPO/commits/v$VERSION" --jq .sha)" = "$SHA"
-          gh release edit "v$VERSION" --draft=false
+          gh release create "v$VERSION" --verify-tag --title "v$VERSION" \
+            --notes-file release-notes.md release-client/*

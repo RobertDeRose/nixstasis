@@ -13,7 +13,7 @@ tab on the `dev` branch, or from the command line:
 gh workflow run release.yml --ref dev
 ```
 
-The workflow then runs these jobs in order:
+The workflow then runs these jobs:
 
 1. **Plan** checks that `main` is an ancestor of the `dev` commit, computes the
    next version with `cog bump --auto --dry-run`, and renders the release notes
@@ -21,29 +21,23 @@ The workflow then runs these jobs in order:
 2. **Validate** runs the same validation workflow as pull requests against that
    exact commit: repository checks, the server test suite, and the client test
    suite.
-3. **Fast-forward main and tag** waits for approval through the `release`
-   environment. After approval it pushes the commit to `main` with a plain
-   (non-force) push, which GitHub rejects unless it is a fast-forward, then
-   pushes an annotated `vX.Y.Z` tag and creates a draft GitHub release with the
-   cocogitto notes.
-4. **Build** calls the server, Caddy, and FRPS image workflows and the client
-   release workflow with the version. Images are pushed to GHCR as
-   `X.Y.Z`, `X.Y`, `latest`, and `sha-<commit>`. Client packages and installers are uploaded to the
-   draft release.
-5. **Publish release** turns the draft into a published release once every
-   build has succeeded.
+3. **Build** runs beside validation. It calls the server, Caddy, and FRPS image
+   workflows and the client release workflow with the version and the commit.
+   Images are pushed to GHCR only as `sha-<commit>`. Client packages and
+   installers stay in the run.
+4. **Publish release** waits until everything above has succeeded and for approval
+   through the `release` environment. One atomic, non-force push then
+   fast-forwards `main` and creates the annotated `vX.Y.Z` tag. After that the job
+   tags the images as `X.Y.Z`, `X.Y`, and `latest`, and publishes the GitHub
+   release with the client packages and the cocogitto notes.
 
-If the run is rejected or fails before the approval step, nothing has changed.
-If a job fails after approval, `main` and the tag may already exist and the
-release stays a draft. For a temporary failure, rerun the failed jobs from the
-same run. If the fix needs a new commit, merge it to `dev` and run the workflow
-again. The new run reuses the unpublished version: after approval it replaces the
-draft and moves the tag to the new commit. The new notes cover every commit since
-the last published release. A published version is never reused. Rerunning jobs of
-an older run then fails, because the tag no longer marks that run's commit.
+A run that is rejected or fails before the atomic push creates no tag or release,
+and leaves `main` and the released image tags alone. Rerun its failed jobs, or
+merge a fix to `dev` and start a new run, which computes the same version unless
+the new commits require a larger bump.
 
-A clone that already fetched the old tag keeps it until you run
-`git fetch --tags --force`.
+If the publish job fails after the push, the version is taken. Rerun that job to
+finish it. GitHub rejects the push of an older run once a newer release is out.
 
 The fast-forward of `main` is an ordinary push, so workflows triggered by
 pushes to `main` (the E2E report and documentation site) also run.
@@ -51,8 +45,7 @@ pushes to `main` (the E2E report and documentation site) also run.
 ## Versions
 
 Cocogitto derives the version from Conventional Commits since the latest `v*`
-tag, using `cog.toml`. The workflow ignores tags newer than the last
-published release. The version is never committed. Builds receive it as
+tag, using `cog.toml`. The version is never committed. Builds receive it as
 an input:
 
 - the client gets it from GoReleaser's default `-X main.version` linker flag and

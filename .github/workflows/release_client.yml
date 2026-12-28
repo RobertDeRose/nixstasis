@@ -5,11 +5,11 @@ on:
   workflow_call:
     inputs:
       version:
-        description: Release version whose draft GitHub release receives the artifacts
+        description: Release version to build
         required: true
         type: string
       sha:
-        description: Commit that the version's tag must mark
+        description: Commit to build
         required: true
         type: string
   push:
@@ -22,7 +22,7 @@ on:
       - .github/workflows/release_client.yml
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
@@ -33,13 +33,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.version != '' && format('v{0}', inputs.version) || '' }}
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
-      - name: Check that the tag marks the planned commit
-        if: inputs.version != ''
-        env:
-          SHA: ${{ inputs.sha }}
-        run: test "$(git rev-parse HEAD)" = "$SHA"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # ratchet:actions/setup-go@v7.0.0
         with:
           go-version-file: packages/client/go.mod
@@ -69,18 +64,20 @@ jobs:
           path: packages/client/dist
       - name: Build release artifacts
         if: inputs.version != ''
-        run: goreleaser release --clean --skip=publish
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          # GoReleaser reads the version from a tag. The real one follows after every build succeeds.
+          git tag "v${RELEASE_VERSION}"
+          goreleaser release --clean --skip=publish
       - name: Verify release artifacts
         if: inputs.version != ''
         run: ./build/bin/verify_artifacts.sh
       - name: Verify release self-extracting installers
         if: inputs.version != ''
         run: VERIFY_INSTALLERS=true ./build/bin/verify_artifacts.sh
-      - name: Publish release artifacts
+      - name: Collect release artifacts
         if: inputs.version != ''
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           shopt -s nullglob
           assets=(
@@ -94,4 +91,12 @@ jobs:
             echo "No release artifacts found in dist/." >&2
             exit 1
           fi
-          gh release upload "v${RELEASE_VERSION}" "${assets[@]}" --clobber
+          mkdir dist/release
+          cp "${assets[@]}" dist/release/
+      - name: Upload release artifacts
+        if: inputs.version != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # ratchet:actions/upload-artifact@v7.0.1
+        with:
+          name: release-client
+          path: packages/client/dist/release
+          if-no-files-found: error

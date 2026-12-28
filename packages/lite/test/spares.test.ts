@@ -186,18 +186,18 @@ it("does not revive a session that expires while a device is opened", async () =
 	await devices(support);
 	const [spare] = await spares();
 	const { DB } = config;
-	config.DB = {
-		prepare: (sql: string) => DB.prepare(sql),
-		async batch(statements: D1PreparedStatement[]) {
-			config.DB = DB;
-			await DB.prepare("UPDATE leases SET expires=0").run();
-			return DB.batch(statements);
-		},
-	} as D1Database;
+	const expires = Date.now() + 1000;
+	await DB.prepare("UPDATE leases SET expires=?").bind(expires).run();
+	const claim = vi.fn(async (statements: D1PreparedStatement[]) => {
+		await vi.waitUntil(() => Date.now() > expires, { timeout: 2000 });
+		return DB.batch(statements);
+	});
+	config.DB = { prepare: (sql: string) => DB.prepare(sql), batch: claim } as unknown as D1Database;
 	const opened = await call(path + "/open", {}, support);
 	expect(opened.status).toBe(200);
 	expect(await opened.json()).not.toMatchObject({ data: { lease: spare.id } });
-	expect(await spares()).toEqual([{ ...spare, expires: 0 }]);
+	expect(claim).toHaveBeenCalled();
+	expect(await spares()).toEqual([{ ...spare, expires }]);
 });
 
 it("cleans up reservations of devices before prepared sessions", async () => {

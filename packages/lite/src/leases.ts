@@ -311,8 +311,9 @@ export async function open(
 			db
 				.prepare(`UPDATE OR IGNORE leases SET device_id=d.id,ssh_key=${sessionKey},expires=?7,
       access_group=?8,group_expires=?9 FROM devices d
-      WHERE leases.id=?10 AND leases.device_id IS NULL AND leases.phase='waiting' AND leases.expires>?11 AND ${available}`)
-				.bind(...terms, spare, now),
+      WHERE leases.id=?10 AND leases.device_id IS NULL AND leases.phase='waiting'
+      AND leases.expires>CAST(unixepoch('subsec')*1000 AS INTEGER) AND ${available}`)
+				.bind(...terms, spare),
 			record(spare, requested),
 		]);
 		if (claimed.meta.changes === 1) {

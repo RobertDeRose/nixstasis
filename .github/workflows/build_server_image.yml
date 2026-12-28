@@ -11,9 +11,17 @@ on:
   workflow_call:
     inputs:
       version:
-        description: Release version to build, tag, and push
+        description: Release version to build
         required: true
         type: string
+      sha:
+        description: Commit to build
+        required: true
+        type: string
+    outputs:
+      digest:
+        description: Digest of the pushed image
+        value: ${{ jobs.build.outputs.digest }}
   push:
     branches:
       - "**"
@@ -29,10 +37,12 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.version != '' && format('v{0}', inputs.version) || '' }}
+          ref: ${{ inputs.sha }}
       - name: Load production version pins
         run: cat prod.env >> "$GITHUB_ENV"
       - name: Set up Docker Buildx
@@ -52,9 +62,10 @@ jobs:
           tags: |
             type=ref,event=branch,enable=${{ inputs.version == '' }}
             type=sha
-            type=semver,pattern={{version}},value=v${{ inputs.version }},enable=${{ inputs.version != '' }}
-            type=semver,pattern={{major}}.{{minor}},value=v${{ inputs.version }},enable=${{ inputs.version != '' }}
+          labels: |
+            ${{ inputs.version != '' && format('org.opencontainers.image.version={0}', inputs.version) || '' }}
       - name: Build and optionally push server image
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # ratchet:docker/build-push-action@v7.4.0
         with:
           context: packages

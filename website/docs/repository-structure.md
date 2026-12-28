@@ -16,7 +16,7 @@ Both use the same Go client.
 | `deploy/compose`                                  | The Full deployment includes the Compose file, Caddyfiles, `frps.toml`, environment templates, and validation scripts.       |
 | `website`                                         | The Docusaurus site: `docs/` holds the content, `sidebars.ts` the navigation, and `src/` the styles, fonts, and client code. |
 | `site`                                            | The product page at the GitHub Pages root, the brand tokens it shares with the docs, and the share image both sites use.     |
-| `scripts`                                         | Repository scripts, such as enabling GitHub Pages deployment and previewing the Pages site.                                  |
+| `scripts`                                         | Release checks, GitHub Pages deployment setup and local site preview.                                                        |
 | `.github/workflows`                               | Validation, release, image build, E2E report, and GitHub Pages workflows.                                                    |
 | `mise.toml`, `hk.pkl`, `cog.toml`, `package.json` | Tool versions and tasks, Git hooks and checks, changelog and commit rules.                                                   |
 | `flake.nix`                                       | The Nix package for the client.                                                                                              |

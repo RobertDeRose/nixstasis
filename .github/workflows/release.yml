@@ -1,11 +1,9 @@
 name: Release
 run-name: Release ${{ github.ref_name }}
 
-# Releases fast-forward main to the validated dev commit, tag it, build every
-# artifact with the computed version, and publish the GitHub release with the
-# cocogitto changelog. No version commit is created, so main never diverges
-# from dev. The publish job waits for approval through the `release`
-# environment, which also holds the deploy key allowed to update main.
+# Build and validate one commit before approval. Failed runs can leave staged
+# images and run artifacts. Only the approved publisher can advance main,
+# create the remote version tag and promote those images.
 
 on:
   workflow_dispatch:
@@ -27,6 +25,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      baseline: ${{ steps.plan.outputs.baseline }}
       version: ${{ steps.plan.outputs.version }}
       sha: ${{ steps.plan.outputs.sha }}
     steps:
@@ -43,26 +42,17 @@ jobs:
         run: mise install --locked cocogitto
       - name: Compute version and release notes
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sha=$(git rev-parse HEAD)
-          if git ls-remote --exit-code --heads origin main >/dev/null; then
-            git fetch --no-tags origin main
-            if ! git merge-base --is-ancestor FETCH_HEAD "$sha"; then
-              echo "main is not an ancestor of dev; a fast-forward release is impossible" >&2
-              exit 1
-            fi
-          fi
+          python3 scripts/release_refs.py plan >> "$GITHUB_OUTPUT"
           tag=$(mise x -- cog bump --auto --dry-run)
-          version=${tag#v}
-          git tag "$tag" "$sha"
+          git tag "$tag"
           mise x -- cog changelog --at "$tag" | tail -n +2 > release-notes.md
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           {
-            echo "version=$version"
-            echo "sha=$sha"
-          } >> "$GITHUB_OUTPUT"
-          {
-            echo "## Release $tag from \`${sha:0:12}\`"
+            echo "## Release $tag from \`$(git rev-parse --short=12 HEAD)\`"
             echo
             cat release-notes.md
           } >> "$GITHUB_STEP_SUMMARY"
@@ -81,14 +71,55 @@ jobs:
     with:
       ref: ${{ needs.plan.outputs.sha }}
 
+  server-image:
+    needs: plan
+    uses: ./.github/workflows/build_server_image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
+
+  caddy-image:
+    needs: plan
+    uses: ./.github/workflows/build_caddy_image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
+
+  frps-image:
+    needs: plan
+    uses: ./.github/workflows/build_frps_image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
+
+  client:
+    needs: plan
+    uses: ./.github/workflows/release_client.yml
+    permissions:
+      contents: read
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
+
   publish:
-    name: Fast-forward main and tag
-    needs: [plan, validate]
+    name: Publish release
+    needs: [plan, validate, server-image, caddy-image, frps-image, client]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
       contents: write
+      packages: write
     env:
+      BASELINE: ${{ needs.plan.outputs.baseline }}
       VERSION: ${{ needs.plan.outputs.version }}
       SHA: ${{ needs.plan.outputs.sha }}
     steps:
@@ -98,77 +129,52 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
-      - name: Fast-forward main and push the tag
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # A plain push is rejected unless it fast-forwards main.
-          git push origin "$SHA:refs/heads/main"
-          # Reruns reuse an existing tag only when it already marks this commit.
-          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
-            test "$(git rev-parse "v$VERSION^{commit}")" = "$SHA"
-          else
-            git tag -a "v$VERSION" -m "release: v$VERSION" "$SHA"
-            git push origin "refs/tags/v$VERSION"
-          fi
       - name: Download release notes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8.0.2
         with:
           name: release-notes
-      - name: Create draft release
+      - name: Download client packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # ratchet:actions/download-artifact@v8.0.2
+        with:
+          name: release-client
+          path: release-client
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # ratchet:docker/login-action@v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Fast-forward main and create the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: python3 scripts/release_refs.py publish
+      - name: Tag the images
+        env:
+          SERVER: ${{ needs.server-image.outputs.digest }}
+          CADDY: ${{ needs.caddy-image.outputs.digest }}
+          FRPS: ${{ needs.frps-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # Promote this build's digest even if another build moved its SHA tag.
+          # Globals:
+          #   GITHUB_REPOSITORY_OWNER, VERSION
+          # Arguments:
+          #   Image suffix, then the full image digest.
+          # Outputs:
+          #   Buildx progress and diagnostics.
+          alias_image() {
+            local image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nixstasis-$1"
+            docker buildx imagetools create --tag "$image:$VERSION" --tag "$image:${VERSION%.*}" \
+              --tag "$image:latest" "$image@$2"
+          }
+          alias_image server "$SERVER"
+          alias_image caddy "$CADDY"
+          alias_image frps "$FRPS"
+      - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "v$VERSION" >/dev/null 2>&1 ||
-            gh release create "v$VERSION" --draft --verify-tag \
-              --title "v$VERSION" --notes-file release-notes.md
-
-  server-image:
-    needs: [plan, publish]
-    uses: ./.github/workflows/build_server_image.yml
-    permissions:
-      contents: read
-      packages: write
-    with:
-      version: ${{ needs.plan.outputs.version }}
-
-  caddy-image:
-    needs: [plan, publish]
-    uses: ./.github/workflows/build_caddy_image.yml
-    permissions:
-      contents: read
-      packages: write
-    with:
-      version: ${{ needs.plan.outputs.version }}
-
-  frps-image:
-    needs: [plan, publish]
-    uses: ./.github/workflows/build_frps_image.yml
-    permissions:
-      contents: read
-      packages: write
-    with:
-      version: ${{ needs.plan.outputs.version }}
-
-  client:
-    needs: [plan, publish]
-    uses: ./.github/workflows/release_client.yml
-    permissions:
-      contents: write
-    with:
-      version: ${{ needs.plan.outputs.version }}
-
-  finalize:
-    name: Publish release
-    needs: [plan, server-image, caddy-image, frps-image, client]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Publish the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: gh release edit "v$VERSION" --draft=false
+          gh release create "v$VERSION" --verify-tag --title "v$VERSION" \
+            --notes-file release-notes.md release-client/*

@@ -7,6 +7,9 @@ import { check, encode, failure, parseObject } from "./common.ts";
 /** Close code for a device that is not approved. The client handles it like HTTP status 403. */
 const refused = 4403;
 
+/** Carries the verified Reporter from connect() to the device's object. */
+const reporterHeader = "X-Lite-Reporter";
+
 /**
  * Upgrades an approved device's connection. The socket itself grants nothing. Every check-in
  * that it carries is authenticated again.
@@ -22,7 +25,12 @@ export async function connect(req: Request, env: Env, id: string) {
 		.bind(id, token)
 		.first();
 	check(device, 403, "Device is not approved");
-	return exports.DeviceSocket.getByName(id).fetch(req);
+	const from: Reporter = { id, token, ip: req.headers.get("CF-Connecting-IP") };
+	const headers = new Headers(req.headers);
+	// Replaces any value that the client sent. The object needs only the digest.
+	headers.set(reporterHeader, JSON.stringify(from));
+	headers.delete("Authorization");
+	return exports.DeviceSocket.getByName(id).fetch(new Request(req, { headers }));
 }
 
 /**
@@ -31,12 +39,8 @@ export async function connect(req: Request, env: Env, id: string) {
  */
 export class DeviceSocket extends DurableObject<Env> {
 	/** Accepts a connection that connect() has authenticated, replacing any earlier one. */
-	async fetch(req: Request) {
-		const from: Reporter = {
-			id: new URL(req.url).pathname.split("/")[4],
-			token: await credentialHash(req),
-			ip: req.headers.get("CF-Connecting-IP"),
-		};
+	fetch(req: Request) {
+		const from: Reporter = JSON.parse(req.headers.get(reporterHeader)!);
 		for (const previous of this.open()) previous.close(1000, "Replaced");
 		const { 0: client, 1: server } = new WebSocketPair();
 		this.ctx.acceptWebSocket(server);

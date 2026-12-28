@@ -40,9 +40,12 @@ const configure = (id: string) =>
 	});
 
 /** Opens an approved device's socket and collects what the Worker sends. */
-async function connect(id: string) {
+async function connect(id: string, headers: Record<string, string> = {}) {
 	await configure(id);
-	const res = await call(`/api/v1/devices/${id}/socket`, undefined, runtime, upgrade);
+	const res = await call(`/api/v1/devices/${id}/socket`, undefined, runtime, {
+		...upgrade,
+		...headers,
+	});
 	expect(res.status).toBe(101);
 	const ws = res.webSocket!;
 	const messages: unknown[] = [];
@@ -76,6 +79,13 @@ it("upgrades only an approved device with its runtime credential", async () => {
 	expect(await status(runtime)).toBe(101);
 	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
 	expect(await status(runtime)).toBe(403);
+});
+
+it("ignores an identity that the client claims in a header", async () => {
+	const { id } = await enroll();
+	const claimed = JSON.stringify({ id: crypto.randomUUID(), token: "claimed", ip: null });
+	const { send } = await connect(id, { "X-Lite-Reporter": claimed });
+	expect(await send(report)).toEqual({ data: { commands: [] } });
 });
 
 it("answers a report over the socket exactly as over HTTP", async () => {

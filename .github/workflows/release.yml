@@ -157,6 +157,7 @@ jobs:
       packages: write
     with:
       version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
 
   caddy-image:
     needs: [plan, publish]
@@ -166,6 +167,7 @@ jobs:
       packages: write
     with:
       version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
 
   frps-image:
     needs: [plan, publish]
@@ -175,6 +177,7 @@ jobs:
       packages: write
     with:
       version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
 
   client:
     needs: [plan, publish]
@@ -183,6 +186,7 @@ jobs:
       contents: write
     with:
       version: ${{ needs.plan.outputs.version }}
+      sha: ${{ needs.plan.outputs.sha }}
 
   finalize:
     name: Publish release
@@ -196,4 +200,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.plan.outputs.version }}
-        run: gh release edit "v$VERSION" --draft=false
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          # A newer run can have moved the tag since this run built its artifacts.
+          test "$(gh api "repos/$GH_REPO/commits/v$VERSION" --jq .sha)" = "$SHA"
+          gh release edit "v$VERSION" --draft=false

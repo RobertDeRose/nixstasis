@@ -8,6 +8,10 @@ on:
         description: Release version whose draft GitHub release receives the artifacts
         required: true
         type: string
+      sha:
+        description: Commit that the version's tag must mark
+        required: true
+        type: string
   push:
     branches:
       - "**"
@@ -31,6 +35,11 @@ jobs:
         with:
           ref: ${{ inputs.version != '' && format('v{0}', inputs.version) || '' }}
           fetch-depth: 0
+      - name: Check that the tag marks the planned commit
+        if: inputs.version != ''
+        env:
+          SHA: ${{ inputs.sha }}
+        run: test "$(git rev-parse HEAD)" = "$SHA"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # ratchet:actions/setup-go@v7.0.0
         with:
           go-version-file: packages/client/go.mod

@@ -14,6 +14,10 @@ on:
         description: Release version to build, tag, and push
         required: true
         type: string
+      sha:
+        description: Commit that the version's tag must mark
+        required: true
+        type: string
   push:
     branches:
       - "**"
@@ -34,6 +38,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.version != '' && format('v{0}', inputs.version) || '' }}
+      - name: Check that the tag marks the planned commit
+        if: inputs.version != ''
+        env:
+          SHA: ${{ inputs.sha }}
+        run: test "$(git rev-parse HEAD)" = "$SHA"
       - name: Load production version pins
         run: cat prod.env >> "$GITHUB_ENV"
       - name: Set up Docker Buildx

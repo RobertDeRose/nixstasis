@@ -39,7 +39,8 @@ release stays a draft. For a temporary failure, rerun the failed jobs from the
 same run. If the fix needs a new commit, merge it to `dev` and run the workflow
 again. The new run reuses the unpublished version: after approval it replaces the
 draft and moves the tag to the new commit. The new notes cover every commit since
-the last published release. A published version is never reused.
+the last published release. A published version is never reused. Rerunning jobs of
+an older run then fails, because the tag no longer marks that run's commit.
 
 A clone that already fetched the old tag keeps it until you run
 `git fetch --tags --force`.

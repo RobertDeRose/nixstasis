@@ -35,9 +35,14 @@ The workflow then runs these jobs in order:
 
 If the run is rejected or fails before the approval step, nothing has changed.
 If a job fails after approval, `main` and the tag may already exist and the
-release stays a draft. Rerun the failed jobs from the same run: the publish job
-reuses an existing tag only when it marks the same commit and skips an existing
-draft release.
+release stays a draft. For a temporary failure, rerun the failed jobs from the
+same run. If the fix needs a new commit, merge it to `dev` and run the workflow
+again. The new run reuses the unpublished version: after approval it replaces the
+draft and moves the tag to the new commit. The new notes cover every commit since
+the last published release. A published version is never reused.
+
+A clone that already fetched the old tag keeps it until you run
+`git fetch --tags --force`.
 
 The fast-forward of `main` is an ordinary push, so workflows triggered by
 pushes to `main` (the E2E report and documentation site) also run.
@@ -45,7 +50,8 @@ pushes to `main` (the E2E report and documentation site) also run.
 ## Versions
 
 Cocogitto derives the version from Conventional Commits since the latest `v*`
-tag, using `cog.toml`. The version is never committed. Builds receive it as
+tag, using `cog.toml`. The workflow first ignores that tag if its release was
+never published. The version is never committed. Builds receive it as
 an input:
 
 - the client gets it from GoReleaser's default `-X main.version` linker flag and

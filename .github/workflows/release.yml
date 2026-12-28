@@ -4,8 +4,10 @@ run-name: Release ${{ github.ref_name }}
 # Releases fast-forward main to the validated dev commit, tag it, build every
 # artifact with the computed version, and publish the GitHub release with the
 # cocogitto changelog. No version commit is created, so main never diverges
-# from dev. The publish job waits for approval through the `release`
-# environment, which also holds the deploy key allowed to update main.
+# from dev. If a build fails, the release stays a draft and the next run reuses
+# its version, moving the tag to the new commit. The publish job waits for
+# approval through the `release` environment, which also holds the deploy key
+# allowed to update main and release tags.
 
 on:
   workflow_dispatch:
@@ -43,6 +45,8 @@ jobs:
         run: mise install --locked cocogitto
       - name: Compute version and release notes
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
@@ -52,6 +56,12 @@ jobs:
               echo "main is not an ancestor of dev; a fast-forward release is impossible" >&2
               exit 1
             fi
+          fi
+          # Forget the latest tag locally if its release was never published.
+          published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+          last=$(git for-each-ref --count=1 --sort=-v:refname --format='%(refname:short)' 'refs/tags/v*')
+          if [ -n "$last" ] && ! grep -qxF "$last" <<< "$published"; then
+            git tag -d "$last"
           fi
           tag=$(mise x -- cog bump --auto --dry-run)
           version=${tag#v}
@@ -99,15 +109,29 @@ jobs:
           fetch-depth: 0
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
       - name: Fast-forward main and push the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # A plain push is rejected unless it fast-forwards main.
           git push origin "$SHA:refs/heads/main"
-          # Reruns reuse an existing tag only when it already marks this commit.
           if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
-            test "$(git rev-parse "v$VERSION^{commit}")" = "$SHA"
+            # A rerun keeps the tag. A new commit takes it over unless the release is public.
+            if [ "$(git rev-parse "v$VERSION^{commit}")" != "$SHA" ]; then
+              published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+              if grep -qxF "v$VERSION" <<< "$published"; then
+                echo "v$VERSION is already published from another commit" >&2
+                exit 1
+              fi
+              # The old draft holds notes and artifacts from the failed run.
+              if gh release view "v$VERSION" >/dev/null 2>&1; then
+                gh release delete "v$VERSION" --yes
+              fi
+              git tag -f -a "v$VERSION" -m "release: v$VERSION" "$SHA"
+              git push --force origin "refs/tags/v$VERSION"
+            fi
           else
             git tag -a "v$VERSION" -m "release: v$VERSION" "$SHA"
             git push origin "refs/tags/v$VERSION"

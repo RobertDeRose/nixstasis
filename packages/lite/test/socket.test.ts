@@ -7,16 +7,22 @@ import {
 	config,
 	confirmation,
 	devices,
+	edKey,
 	enroll,
+	ephemeral,
 	identifying,
 	quick,
 	runtime,
+	sshFixture,
+	sshOperator,
+	sshReport,
 	support,
 } from "./fixtures.ts";
 // Loads the Worker, so it must follow the mocks in the fixtures.
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { provision, retire } from "../src/broker.ts";
 import { reportLimit } from "../src/checkin.ts";
-import { sweep } from "../src/leases.ts";
+import { lock, sweep } from "../src/leases.ts";
 
 const address = { "CF-Connecting-IP": "203.0.113.25" };
 const upgrade = { ...address, Upgrade: "websocket" };
@@ -135,6 +141,77 @@ it("wakes the device for each change that it must apply", async () => {
 	expect(await (await call(beat, report, runtime, address)).json()).not.toHaveProperty(
 		"data.remote_access_lease_id",
 	);
+	expect(messages).toEqual([]);
+});
+
+/** Connects a pinned device that offers a browser terminal. */
+async function connectTerminal() {
+	const { id, path, fingerprint } = await sshFixture();
+	expect((await call(path + "/pin-ssh", { fingerprint }, admin)).status).toBe(200);
+	const offer = {
+		...sshReport,
+		capabilities: [...sshReport.capabilities, "browser-ssh-v1"],
+		terminal_key: ephemeral,
+	};
+	const socket = await connect(id);
+	await socket.send(offer);
+	const device = async () => (await devices(sshOperator))[0];
+	const stop = async () =>
+		call(path + "/close", { lease: (await device()).session?.id }, sshOperator);
+	return { ...socket, path, offer, device, stop };
+}
+
+it("offers the terminal again after a stop that finishes before the device takes the session", async () => {
+	const { path, offer, device, stop, send, next, messages } = await connectTerminal();
+	expect((await call(path + "/terminal", {}, sshOperator)).status).toBe(200);
+	expect(await next()).toEqual(wake);
+	const teardown = Promise.withResolvers<void>();
+	vi.mocked(retire).mockReturnValueOnce(teardown.promise);
+	const stopped = stop();
+	expect(await next()).toEqual(wake);
+	expect(await send(offer)).toEqual({ data: { commands: [] } });
+	teardown.resolve();
+	expect((await stopped).status).toBe(200);
+	expect(await next()).toEqual(wake);
+	expect((await device()).ssh?.terminal).toBeUndefined();
+	await send(offer);
+	expect(await device()).toMatchObject({ session: null, ssh: { terminal: true } });
+	expect((await call(path + "/terminal", {}, sshOperator)).status).toBe(200);
+	expect(await next()).toEqual(wake);
+	expect(messages).toEqual([]);
+});
+
+it("offers the terminal again after the sweep finishes a stop during setup", async () => {
+	const { path, offer, device, stop, send, next } = await connectTerminal();
+	const setup = Promise.withResolvers<void>();
+	vi.mocked(provision).mockReturnValueOnce(setup.promise as never);
+	const opened = call(path + "/terminal", {}, sshOperator);
+	await vi.waitUntil(async () => (await device()).session);
+	expect((await stop()).status).toBe(200);
+	expect(await next()).toEqual(wake);
+	await send(offer);
+	setup.reject(new Error("Session cancelled"));
+	expect((await opened).status).toBe(502);
+	const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + lock + 1000);
+	await sweep(config);
+	clock.mockRestore();
+	expect(await next()).toEqual(wake);
+	await send(offer);
+	expect(await device()).toMatchObject({ session: null, ssh: { terminal: true } });
+});
+
+it("keeps a fresh terminal key that arrives before the cleanup ends", async () => {
+	const { path, offer, device, stop, send, next, messages } = await connectTerminal();
+	expect((await call(path + "/terminal", {}, sshOperator)).status).toBe(200);
+	expect(await next()).toEqual(wake);
+	const teardown = Promise.withResolvers<void>();
+	vi.mocked(retire).mockReturnValueOnce(teardown.promise);
+	const stopped = stop();
+	expect(await next()).toEqual(wake);
+	await send({ ...offer, terminal_key: edKey(3) });
+	teardown.resolve();
+	expect((await stopped).status).toBe(200);
+	expect((await device()).ssh?.terminal).toBe(true);
 	expect(messages).toEqual([]);
 });
 

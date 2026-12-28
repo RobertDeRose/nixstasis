@@ -4,41 +4,23 @@ import {
 	confirmation,
 	call,
 	devices,
-	enroll,
+	edKey,
+	ephemeral,
+	host,
 	admin,
 	support,
 	runtime,
 	present,
 	identifying,
 	quick,
+	sshFixture,
+	sshOperator,
+	sshReport,
 } from "./fixtures.ts";
 import { accessReady } from "../src/access.ts";
 import { sweep } from "../src/leases.ts";
 import { provision, retire } from "../src/broker.ts";
 import { prepare } from "../src/spares.ts";
-
-// Real SSH wire layout, deterministic public bytes and no corresponding private keys.
-const edKey = (byte: number) =>
-	"ssh-ed25519 " + btoa("\0\0\0\x0bssh-ed25519\0\0\0\x20" + String.fromCharCode(byte).repeat(32));
-const host = edKey(1);
-const ephemeral = edKey(2);
-const sshReport = {
-	...present,
-	capabilities: [...present.capabilities, "cloudflare-ssh-v1"],
-	ssh_host_key: host,
-};
-const sshOperator = "tech@example.com";
-
-async function sshFixture() {
-	const unit = await enroll();
-	config.OPERATORS = JSON.stringify({
-		...JSON.parse(config.OPERATORS),
-		[sshOperator]: { scope: "lab", ssh: true },
-	});
-	expect((await call(unit.beat, sshReport, runtime)).status).toBe(200);
-	const fingerprint = (await devices(admin))[0].ssh?.fingerprint;
-	return { ...unit, fingerprint };
-}
 
 it("separates host approval from SSH permission and validates exact public key encodings", async () => {
 	const { path, beat, fingerprint } = await sshFixture();

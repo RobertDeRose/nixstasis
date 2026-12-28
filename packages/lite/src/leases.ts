@@ -389,7 +389,9 @@ export async function cleanup(env: Env, id: string) {
 					row.ssh_key,
 				),
 			);
-		await env.DB.batch(release);
+		const [, , cleared] = await env.DB.batch(release);
+		// A device that never took the session still offers this key, but reports it only when asked.
+		if (row.device_id && cleared?.meta.changes) wake(row.device_id);
 	} catch {
 		console.error("Lite session cleanup scheduled for retry", id);
 	}

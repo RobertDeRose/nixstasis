@@ -24,7 +24,8 @@ The Worker decides who can connect. The agent controls which local service the t
   public address. `src/push.ts` asks a device to check in after a lease opens or closes, an action is queued or
   a rename is saved, and closes the socket when an administrator revokes the device. A push never carries a decision. It
   runs in the background with `waitUntil`, so the operator's request neither waits for it nor fails with it. An attempt
-  that fails or takes longer than five seconds is repeated, at most twice.
+  that fails or takes longer than five seconds is repeated, at most twice. Cleanup that clears a browser terminal key
+  also asks for a check-in, because only the device can offer a key again.
 - `src/leases.ts` reserves devices and issues grants. `src/broker.ts` creates and retires Cloudflare resources.
   `src/spares.ts` publishes a spare session per route for each operator who has the dashboard open, because Cloudflare
   can take a minute to publish one. A spare is a `leases` row without a device. It uses the same creation, cleanup and

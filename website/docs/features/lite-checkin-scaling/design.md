@@ -45,7 +45,8 @@ spare session for each operator who has the dashboard open, so that opening a de
   check-in while the device has a lease. Otherwise refresh `last_seen` after two minutes when polling and after 30
   seconds over the socket.
 - Accept the same report over the socket as over HTTP and return the same decision.
-- Push after a lease becomes available or closes, an action is queued, or a device rename is saved.
+- Push after a lease becomes available or closes, an action is queued, or a device rename is saved. Repeat a failed push
+  twice within about a second.
 - Close the socket when an administrator revokes the device. The client stops access without waiting for a timer.
 - Return to polling when the socket is lost. Reconnect with backoff and jitter.
 - Keep one spare session per operator and route while the operator uses the dashboard. Open a device without one as before.
@@ -220,8 +221,9 @@ The free plan allows only SQLite-backed Durable Object classes. The class is dec
 ## Risks and Tradeoffs
 
 - A connected device reports local changes, such as a new SSH host key, within five minutes instead of 30 seconds.
-- If a push fails while the socket stays open, the device learns of the request at its next check-in. A queued action
-  can expire first.
+- If a push and its two retries fail while the socket stays open, the device learns of the request at its next check-in.
+  A queued action can expire first. Checking in within the 90-second pickup window instead would more than triple the
+  cost of an idle device.
 - The first device that an operator opens right after loading the dashboard can still take about a minute.
 
 ## Rejected Alternatives

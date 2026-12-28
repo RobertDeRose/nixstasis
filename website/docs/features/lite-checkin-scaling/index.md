@@ -40,8 +40,8 @@ original plan is in the [design record](design.md).
   Both can take about a minute.
 - A connected device reports local changes, such as a new SSH host key, within five minutes.
 - A session or tracked job still checks in every few seconds and writes each time.
-- If a push fails while the connection stays open, the device learns of the request at its next check-in. A queued
-  action can expire first.
+- If a push and its two retries fail while the connection stays open, the device learns of the request at its next
+  check-in. A queued action can expire first.
 
 ## Tests
 

@@ -226,6 +226,24 @@ it("answers a bad message or an outage without dropping the connection", async (
 	expect(await send(report)).toEqual({ data: { commands: [] } });
 });
 
+it("repeats a push after a brief failure", async () => {
+	const { id, path } = await enroll();
+	const { next, closed } = await connect(id);
+	const log = vi.spyOn(console, "error");
+	const outage = () => {
+		throw new Error("Network connection lost");
+	};
+	const reach = vi.spyOn(exports.DeviceSocket, "getByName");
+	reach.mockImplementationOnce(outage).mockImplementationOnce(outage);
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	expect(await next()).toEqual(wake);
+	reach.mockImplementationOnce(outage).mockImplementationOnce(outage);
+	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
+	expect(await closed).toMatchObject({ code: 4403 });
+	expect(reach).toHaveBeenCalledTimes(6);
+	expect(log).not.toHaveBeenCalled();
+});
+
 it("commits an operator's change when the push fails", async () => {
 	const { id, path } = await enroll();
 	const { closed } = await connect(id);
@@ -236,8 +254,8 @@ it("commits an operator's change when the push fails", async () => {
 	expect((await call(path + "/open", {}, support)).status).toBe(200);
 	expect((await call(path + "/reject", {}, admin)).status).toBe(200);
 	expect(log.mock.calls).toEqual([
-		["Lite push failed", id],
-		["Lite disconnect failed", id],
+		["Lite push failed", "wake", id],
+		["Lite push failed", "refuse", id],
 	]);
 	expect(await config.DB.prepare("SELECT status FROM devices").first("status")).toBe("rejected");
 	vi.restoreAllMocks();

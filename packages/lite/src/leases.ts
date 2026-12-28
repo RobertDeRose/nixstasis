@@ -441,8 +441,8 @@ export async function sweep(env: Env) {
 	const db = env.DB;
 
 	// Mirror authorizes() in SQL so valid leases never consume the cleanup
-	// limit. Devices awaiting a first pass come first. Every attempt moves a lease
-	// back, so neither retries nor spares can hold up the others for good.
+	// limit. Devices and spares each get a slot while both are waiting, so neither
+	// can hold up the other. Every attempt moves a lease to the back of its own queue.
 	const { results } = await db
 		.prepare(`SELECT l.* FROM leases l LEFT JOIN devices d ON d.id=l.device_id
   WHERE l.busy_until<=? AND (l.phase!='waiting' OR l.expires<=? OR d.status!='approved' OR
@@ -451,7 +451,8 @@ export async function sweep(env: Env) {
       AND (l.access_group IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?3) AS individual WHERE individual.key=l.email))
       AND (l.device_id IS NULL OR json_extract(allowed.value,'$.scope')=d.scope)
       AND (l.kind='web' OR json_type(allowed.value,'$.ssh')='true')))
-  ORDER BY l.device_id IS NULL OR l.busy_until>0,l.busy_until,l.expires LIMIT 2`)
+  ORDER BY row_number() OVER (PARTITION BY l.device_id IS NULL ORDER BY l.busy_until,l.expires),
+    l.device_id IS NULL LIMIT 2`)
 		.bind(now, now, JSON.stringify(parseOperators(env) ?? {}))
 		.all<Lease>();
 	for (const row of results) {

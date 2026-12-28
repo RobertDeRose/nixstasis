@@ -200,53 +200,70 @@ it("does not revive a session that expires while a device is opened", async () =
 	expect(await spares()).toEqual([{ ...spare, expires }]);
 });
 
-it("cleans up reservations of devices before prepared sessions", async () => {
-	const { path } = await enroll();
-	await Promise.all([devices(admin), devices(support), devices(other)]);
-	expect((await call(path + "/open", {}, support)).status).toBe(200);
-	const opened = await config.DB.prepare("SELECT id FROM leases WHERE device_id IS NOT NULL").first(
-		"id",
-	);
-	await config.DB.prepare(
-		"UPDATE leases SET expires=CASE WHEN device_id IS NULL THEN 0 ELSE 1 END",
-	).run();
-	await sweep(config);
-	expect(vi.mocked(retire).mock.calls[0][1].id).toBe(opened);
-});
+/** Adds a device with a lease that the next sweep must clean up. */
+async function reserved(id: string, phase = "closing", busy = 0) {
+	await config.DB.batch([
+		config.DB.prepare(
+			"INSERT INTO devices(id,mac,name,status,scope,last_seen) VALUES(?1,?1,'unit','approved','lab',0)",
+		).bind(id),
+		config.DB.prepare(
+			`INSERT INTO leases(id,device_id,email,subject,hostname,kind,phase,expires,busy_until,recheck)
+			VALUES(?1,?1,?1,?1,?1,'web',?2,0,?3,?3>0)`,
+		).bind(id, phase, busy),
+	]);
+}
 
-it("retires expired sessions although the cleanup of many devices keeps failing", async () => {
-	await enroll();
-	await devices(support);
-	await config.DB.prepare("UPDATE leases SET expires=0").run();
-	const [spare] = await spares();
-	const failing = Array.from({ length: 6 }, (_, i) => "stuck" + i);
-	await config.DB.batch(
-		failing.flatMap((id) => [
-			config.DB.prepare(
-				"INSERT INTO devices(id,mac,name,status,scope,last_seen) VALUES(?1,?1,'unit','approved','lab',0)",
-			).bind(id),
-			config.DB.prepare(
-				"INSERT INTO leases(id,device_id,email,subject,hostname,kind,phase,expires,busy_until) VALUES(?1,?1,?1,?1,?1,'web','closing',0,0)",
-			).bind(id),
-		]),
+/** Adds expired sessions without a device. */
+async function expired(count: number) {
+	const row = config.DB.prepare(
+		"INSERT INTO leases(id,email,subject,hostname,kind,phase,expires,busy_until) VALUES(?1,?1,?1,?1,'web','waiting',0,0)",
 	);
-	const log = vi.spyOn(console, "error").mockReturnValue();
-	vi.mocked(retire).mockImplementation(async (_env, { id }) => {
-		if (id !== spare.id) throw new Error("outage");
-	});
+	await config.DB.batch(Array.from({ length: count }, (_, i) => row.bind("spare" + i)));
+}
+
+/** Runs the sweep once per minute and returns the leases that each run tried to clean up. */
+async function sweeps(count: number) {
 	const start = Date.now();
 	const clock = vi.spyOn(Date, "now");
-	for (let tick = 0; tick < 8; tick++) {
-		clock.mockReturnValue(start + tick * minute);
+	const attempts: string[][] = [];
+	for (let run = 0; run < count; run++) {
+		clock.mockReturnValue(start + run * minute);
+		vi.mocked(retire).mockClear();
 		await sweep(config);
+		attempts.push(vi.mocked(retire).mock.calls.map(([, { id }]) => id));
 	}
 	clock.mockRestore();
+	return attempts;
+}
+
+it("retires expired sessions although the cleanup of many devices keeps failing", async () => {
+	for (let i = 0; i < 6; i++) await reserved("stuck" + i);
+	await expired(2);
+	const log = vi.spyOn(console, "error").mockReturnValue();
+	vi.mocked(retire).mockImplementation(async (_env, { id }) => {
+		if (id.startsWith("stuck")) throw new Error("outage");
+	});
+	expect(await sweeps(5)).toEqual([
+		["stuck0", "spare0"],
+		["stuck1", "spare1"],
+		["stuck2", "stuck3"],
+		["stuck4", "stuck5"],
+		["stuck0", "stuck1"],
+	]);
 	log.mockRestore();
-	expect(await spares()).toEqual([]);
-	const attempts = vi.mocked(retire).mock.calls.map(([, { id }]) => id);
-	expect(attempts.slice(0, 7)).toEqual([...failing, spare.id]);
-	// Every device gets another attempt, so the retries do not block each other either.
-	expect(attempts.slice(7).toSorted()).toEqual(expect.arrayContaining(failing));
+});
+
+it.each([
+	["interrupted", "creating"],
+	["stopped and interrupted", "closing"],
+])("frees a device whose setup was %s although many sessions expired", async (_, phase) => {
+	await reserved("device", phase, Date.now() - 1);
+	await expired(20);
+	const attempts = await sweeps(4);
+	// An interrupted setup needs a second pass once the lock of the first has ended.
+	expect(attempts.map(([first]) => first === "device")).toEqual([true, false, true, false]);
+	expect(attempts.flat()).toHaveLength(8);
+	expect(await config.DB.prepare("SELECT 1 FROM leases WHERE id='device'").first()).toBeNull();
 });
 
 it("waits for cleanup before it tries again after a failure, and still opens devices", async () => {

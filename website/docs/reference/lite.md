@@ -532,7 +532,7 @@ A spare session is published before anyone needs it. It is a `leases` row with a
 - Opening a device takes the spare of the same Access subject, email and route, with the same checks as a new
   reservation. The lease keeps the ID and hostname of the spare, and its 65 minutes start at the request.
 - An unused spare expires after 12 hours. The scheduled sweep retires it then or when its operator loses permission.
-  Leases of devices come first on their first attempt. After that, the lease with the oldest attempt is next.
+  While both kinds are waiting, each sweep handles one lease of a device and one spare, those with the oldest attempt first.
 - A deployment keeps at most 20 spares. A failed one blocks its replacement until cleanup finishes.
 
 ## Physical button

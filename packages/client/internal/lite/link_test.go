@@ -252,6 +252,46 @@ func TestRefusalInterruptsReadinessCheck(t *testing.T) {
 	})
 }
 
+// Losing the socket must not end a new connector's time to connect.
+func TestLostSocketDuringReadinessCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &session{cfg: localConfig()}
+		s.start = func(ctx context.Context, _ config.LiteConfig, _ transport.CloudflareGrant) (*connector, error) {
+			connected := time.Now().Add(3 * time.Second)
+			return &connector{done: ctx.Done(), ready: func(context.Context) bool { return !time.Now().Before(connected) }}, nil
+		}
+		l := startLink(t, s)
+		socket := l.connect()
+		grant := webGrant()
+		l.authorize(grant)
+		socket.wake <- struct{}{}
+		start := time.Now()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		process := s.process
+		l.take()
+
+		var ready []time.Duration
+		l.answer(func(r transport.LiteReport) (transport.LiteResponse, error) {
+			if r.Status.Error != "" {
+				t.Errorf("reported %q during startup", r.Status.Error)
+			}
+			if r.Status.Active {
+				ready = append(ready, time.Since(start))
+			}
+			return transport.LiteResponse{LiteGrant: grant}, nil
+		})
+		socket.end(transport.ErrLiteUnavailable)
+		time.Sleep(4 * time.Second)
+		if polls, beats := l.take(); len(polls) != 2 || len(beats) != 0 || s.process != process {
+			t.Errorf("polled at %v and reported over the lost socket at %v", polls, beats)
+		}
+		if !slices.Equal(ready, []time.Duration{3 * time.Second}) {
+			t.Errorf("reported readiness after %v", ready)
+		}
+	})
+}
+
 // An open socket and its wakes must not extend access without an answered report.
 func TestOpenSocketDoesNotRenewAccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

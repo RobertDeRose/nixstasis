@@ -131,18 +131,20 @@ func dashboardOrigin(cfg config.LiteConfig, client *transport.Client) string {
 func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeatClient, id string) {
 	defer s.stop()
 
+	// Each report picks its path again, because the socket can end in between.
+	report := func() { s.heartbeat(ctx, s.via(client), id) }
 	for ctx.Err() == nil {
 		hadJob := s.actions.job != nil
 		before := s.active.leaseID
 		wasTerminal := s.active.authorization.TerminalSecret != ""
-		s.heartbeat(ctx, s.via(client), id)
+		report()
 		// Probe new leases immediately without delaying later polls.
 		if s.active.leaseID != "" && s.active.leaseID != before {
-			s.awaitReady(ctx, func() { s.heartbeat(ctx, s.via(client), id) })
-			s.heartbeat(ctx, s.via(client), id)
+			s.awaitReady(ctx, report)
+			report()
 		} else if wasTerminal && s.active.leaseID == "" && s.failure == "" && ctx.Err() == nil {
 			// Publish a fresh key before a long idle interval after Stop access.
-			s.heartbeat(ctx, s.via(client), id)
+			report()
 		}
 		if hadJob && s.actions.job == nil {
 			// Publish availability promptly after the final report and cleanup.
@@ -404,7 +406,7 @@ func (s *session) status(ctx context.Context) telemetry.ConnectionStatus {
 }
 
 // awaitReady gives a new connector time to connect. It calls report when the
-// Worker asks for one, which can withdraw the lease.
+// Worker asks for one or the socket ends, which can withdraw the lease.
 func (s *session) awaitReady(ctx context.Context, report func()) {
 	ctx, cancel := context.WithTimeout(ctx, readinessTimeout)
 	defer cancel()
@@ -417,7 +419,10 @@ func (s *session) awaitReady(ctx context.Context, report func()) {
 		case <-s.process.done:
 			return
 		case <-s.lost():
-			return
+			s.disconnected()
+			if s.running() {
+				report()
+			}
 		case <-s.woken():
 			report()
 		case <-time.After(probeInterval):

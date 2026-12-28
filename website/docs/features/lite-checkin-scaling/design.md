@@ -146,7 +146,8 @@ new reservation. Each session is used once and then retired, so an earlier sign-
 
 A spare lasts 12 hours, which covers a working day. A deployment keeps at most 20, because the account shares one limit
 for Access applications. A failed spare keeps its row until cleanup finishes and so delays the next attempt. The sweep
-retires leases of devices first.
+first handles leases of devices that it has not tried before, then the lease with the oldest attempt. Devices whose
+cleanup keeps failing therefore cannot block the removal of expired spares.
 
 ### Free limits
 

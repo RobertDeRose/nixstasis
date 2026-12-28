@@ -214,6 +214,41 @@ it("cleans up reservations of devices before prepared sessions", async () => {
 	expect(vi.mocked(retire).mock.calls[0][1].id).toBe(opened);
 });
 
+it("retires expired sessions although the cleanup of many devices keeps failing", async () => {
+	await enroll();
+	await devices(support);
+	await config.DB.prepare("UPDATE leases SET expires=0").run();
+	const [spare] = await spares();
+	const failing = Array.from({ length: 6 }, (_, i) => "stuck" + i);
+	await config.DB.batch(
+		failing.flatMap((id) => [
+			config.DB.prepare(
+				"INSERT INTO devices(id,mac,name,status,scope,last_seen) VALUES(?1,?1,'unit','approved','lab',0)",
+			).bind(id),
+			config.DB.prepare(
+				"INSERT INTO leases(id,device_id,email,subject,hostname,kind,phase,expires,busy_until) VALUES(?1,?1,?1,?1,?1,'web','closing',0,0)",
+			).bind(id),
+		]),
+	);
+	const log = vi.spyOn(console, "error").mockReturnValue();
+	vi.mocked(retire).mockImplementation(async (_env, { id }) => {
+		if (id !== spare.id) throw new Error("outage");
+	});
+	const start = Date.now();
+	const clock = vi.spyOn(Date, "now");
+	for (let tick = 0; tick < 8; tick++) {
+		clock.mockReturnValue(start + tick * minute);
+		await sweep(config);
+	}
+	clock.mockRestore();
+	log.mockRestore();
+	expect(await spares()).toEqual([]);
+	const attempts = vi.mocked(retire).mock.calls.map(([, { id }]) => id);
+	expect(attempts.slice(0, 7)).toEqual([...failing, spare.id]);
+	// Every device gets another attempt, so the retries do not block each other either.
+	expect(attempts.slice(7).toSorted()).toEqual(expect.arrayContaining(failing));
+});
+
 it("waits for cleanup before it tries again after a failure, and still opens devices", async () => {
 	const { path } = await enroll();
 	const log = vi.spyOn(console, "error").mockReturnValue();

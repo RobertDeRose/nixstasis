@@ -220,6 +220,10 @@ On the Workers Free plan each of these limits applies to the whole account and r
 
 Reaching a limit never extends access. Each device stops its connector if it cannot renew authorization in time.
 
+Every open or [spare session](../reference/lite.md#spare-sessions) uses a tunnel, an Access application and a DNS record. A deployment
+keeps at most 20 spare sessions. Compare the total with the [Access](https://developers.cloudflare.com/cloudflare-one/account-limits/)
+and [DNS record](https://developers.cloudflare.com/dns/manage-dns-records/#dns-records-quota) limits, which deployments in the same account or zone share.
+
 ### Check the deployment
 
 Verify that a visitor who has signed out cannot read the dashboard or `/api/operator/devices`. Sign in with an
@@ -459,6 +463,8 @@ are preserved. Clearing the list leaves approvals and active connections unchang
 Choose **Open device** on a device row, then **Web UI** or **SSH terminal**. If only one destination
 is available, the row opens it directly. A new tab waits for the device and Cloudflare Access, then
 opens only the reservation it requested. Sign in if prompted. The list stays open in the original tab.
+The dashboard prepares a [spare session](../reference/lite.md#spare-sessions) while it is open, so that a device usually opens
+within seconds. Right after you load the dashboard or open another device, it can take about a minute.
 The new tab polls for up to six minutes and 30 seconds to allow for a slow idle heartbeat.
 If it times out, open the device details to resume or stop the existing reservation.
 
@@ -762,8 +768,9 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   service to reconnect sooner.
 - **Access never becomes ready.** Check `journalctl -u nixstasis-poll.service`, the team and zone,
   local service, connector path and outbound connectivity. For SSH check the dedicated daemon and pin.
-- **Waiting for Cloudflare Access persists.** Cloudflare can take about a minute to publish the sign-in page of a
-  new session. If it takes longer, check the lease hostname, proxied DNS record, Access
+- **Waiting for Cloudflare Access persists.** Without a spare session, Cloudflare can take about a minute to publish the
+  sign-in page. `Lite spare session unavailable` in the Worker logs means that the Worker could not prepare one. It tries
+  again after cleanup. If the wait takes longer, check the lease hostname, proxied DNS record, Access
   application and team sign-in page. Lite expects the team page to name the application before any
   identity provider redirect. The check retries automatically within the original lease deadline.
 - **SSH is missing on an online device.** Check the dedicated unit and [listener files](#enable-a-device)
@@ -780,10 +787,14 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   Directory changes alone do not update claims already issued. Removing an individual entry alone
   can leave standard access through a group. If a bad map disabled access, correct and republish it.
   Request fresh leases for withdrawn sessions. Rotate `TUNNEL_SEED` only after closing all leases.
+  Then run `UPDATE leases SET expires=0 WHERE device_id IS NULL;` in the bound D1 database to replace the
+  [spare sessions](../reference/lite.md#spare-sessions) that use the old seed. Before you change the zone or account, close all
+  leases and dashboards, run the same statement and wait until `leases` is empty. The Worker cannot clean up
+  sessions in a zone or account that it no longer uses.
   Rotation also invalidates every pre-approval, so add those devices again. An enrollment key can
   approve a pending device again after its next registration retry. Its pairing code keeps working.
 - **A device stays reserved.** Use the following read-only queries in the bound D1 database. Correlate
-  the device and lease IDs with [audit events](../reference/lite.md#audit-events).
+  the device and lease IDs with [audit events](../reference/lite.md#audit-events). A row without a device is a spare session.
 
 ```sql
 SELECT id, device_id, phase, expires, busy_until, recheck, resources FROM leases;

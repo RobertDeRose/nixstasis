@@ -74,7 +74,8 @@ export type Lease = {
 	access_group: string | null;
 	group_expires: number | null;
 	id: string;
-	device_id: string;
+	/** Null for a spare session that no device has taken yet. */
+	device_id: string | null;
 	kind: Session["kind"];
 	ssh_key: string | null;
 	email: string;

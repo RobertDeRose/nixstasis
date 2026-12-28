@@ -18,7 +18,8 @@ import { fqdn, minute, onlineWindow, readyWindow, uuid } from "./constants.ts";
 // Leave a full hour after use while coalescing D1 writes on busy tunnels.
 const idleWindow = 60 * minute;
 const leaseWindow = idleWindow + 5 * minute;
-const lock = 2 * minute;
+/** Time after which another request may take over an unfinished creation or cleanup. */
+export const lock = 2 * minute;
 
 /** SQL predicate used for both disclosure and closure. Bind subject then email. */
 export const ownerMatch = "(l.subject=? AND l.email=?)";
@@ -199,12 +200,67 @@ async function confirmAccess(env: Env, row: Lease & Route, path: string) {
 		.run();
 }
 
+/** Chooses the ID, hostname and tunnel credential of a new session. */
+export async function draft(env: Env, route: "web" | "ssh" | "term", email: string) {
+	const id = crypto.randomUUID();
+	const hostname = route + "-" + id + "." + env.TUNNEL_ZONE;
+	check(fqdn.test(env.TUNNEL_ZONE) && hostname.length <= 253, 503, "Invalid tunnel zone");
+	return { id, email, hostname, secret: await tunnelSecret(env, id) };
+}
+
 /**
- * Reserves a device and checkpoints each remote resource before publishing access.
+ * Publishes a reserved session and checkpoints each remote resource. Revoking its device cancels it.
+ *
+ * @param busy Lock written with the reservation.
+ * @param record Prepares an audit entry. A spare has no device to record.
+ * @throws Problem if provisioning fails. The session then holds its reservation until cleanup.
+ */
+export async function publish(
+	env: Env,
+	{ secret, ...lease }: Awaited<ReturnType<typeof draft>>,
+	busy: number,
+	record?: (action: "provisioned" | "failed") => D1PreparedStatement,
+) {
+	const db = env.DB;
+	const current = `phase='creating' AND busy_until>? AND (device_id IS NULL
+      OR EXISTS(SELECT 1 FROM devices WHERE id=device_id AND status='approved'))`;
+	try {
+		const grant = await provision(env, { ...lease, resources: {} }, secret, async (resources) => {
+			const updated = await db
+				.prepare(`UPDATE leases SET resources=? WHERE id=? AND ${current}`)
+				.bind(JSON.stringify(resources), lease.id, Date.now())
+				.run();
+			check(updated.meta.changes === 1, 409, "Session cancelled");
+		});
+		const now = Date.now();
+		const [updated] = await db.batch([
+			db
+				.prepare(`UPDATE leases SET phase='waiting',busy_until=0,recheck=0,tunnel_id=?,aud=?,
+      resources=json_set(resources,'$.provisioned',?) WHERE id=? AND ${current}`)
+				.bind(grant.tunnel_id, grant.aud, now, lease.id, now),
+			...(record ? [record("provisioned")] : []),
+		]);
+		check(updated.meta.changes === 1, 409, "Session cancelled");
+	} catch {
+		await db.batch([
+			db
+				.prepare(
+					"UPDATE leases SET phase='closing',busy_until=0 WHERE id=? AND busy_until=? AND phase IN ('creating','closing')",
+				)
+				.bind(lease.id, busy),
+			...(record ? [record("failed")] : []),
+		]);
+		await cleanup(env, lease.id);
+		throw new Problem(502, "Unable to open the session");
+	}
+}
+
+/**
+ * Reserves a device with the operator's spare session, or publishes a new session for it.
  *
  * @param options Temporary public key, or a browser terminal request.
  * @return Reservation ID after successful provisioning.
- * @throws Problem if access is unavailable or provisioning fails. After reservation, provisioning failure holds the route until cleanup.
+ * @throws Problem if access is unavailable or provisioning fails.
  */
 export async function open(
 	env: Env,
@@ -223,76 +279,61 @@ export async function open(
 	}
 	const db = env.DB;
 	const now = Date.now();
-	const id = crypto.randomUUID();
-	const hostname = (browser ? "term" : kind) + "-" + id + "." + env.TUNNEL_ZONE;
-	check(fqdn.test(env.TUNNEL_ZONE) && hostname.length <= 253, 503, "Invalid tunnel zone");
-	const secret = await tunnelSecret(env, id);
+	const record = (id: string, action: string) => audit(db, device, user.subject, action, id);
+	const requested = browser ? "terminal-requested" : kind === "ssh" ? "ssh-requested" : "requested";
 	// An operator key must differ from the pinned host key. Recheck the
 	// device capabilities inside the reservation to cover concurrent heartbeats.
+	const available = `d.id=?1 AND d.scope=?2 AND d.status='approved' AND d.last_seen>=?3
+      AND ((?4='web' AND d.web=1) OR (?4='ssh' AND d.ssh_host=d.ssh_pin AND ((?5=1 AND d.terminal_key IS NOT NULL AND d.terminal_key!=d.ssh_host) OR (?5=0 AND d.ssh_host!=?6 AND ?6 IS NOT d.terminal_key))))`;
+	const sessionKey = "CASE WHEN ?5=1 THEN d.terminal_key ELSE ?6 END";
+	const terms = [
+		device,
+		user.scope,
+		now - onlineWindow,
+		kind,
+		Number(browser),
+		key,
+		Math.min(now + leaseWindow, user.group?.expires ?? Infinity),
+		user.group?.id ?? null,
+		user.group?.expires ?? null,
+	];
+
+	// Native SSH uses another hostname, so it has no spare.
+	const spare =
+		(kind === "web" || browser) &&
+		(await db
+			.prepare(`SELECT id FROM leases WHERE device_id IS NULL AND subject=? AND email=? AND kind=?
+      AND phase='waiting' AND expires>?`)
+			.bind(user.subject, user.email, kind, now)
+			.first<string>("id"));
+	if (spare) {
+		const [claimed] = await db.batch([
+			db
+				.prepare(`UPDATE OR IGNORE leases SET device_id=d.id,ssh_key=${sessionKey},expires=?7,
+      access_group=?8,group_expires=?9 FROM devices d
+      WHERE leases.id=?10 AND leases.device_id IS NULL AND leases.phase='waiting' AND leases.expires>?11 AND ${available}`)
+				.bind(...terms, spare, now),
+			record(spare, requested),
+		]);
+		if (claimed.meta.changes === 1) {
+			await wake(device);
+			return spare;
+		}
+	}
+
+	const session = await draft(env, browser ? "term" : kind, user.email);
 	const [result] = await db.batch([
 		db
 			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck,kind,ssh_key,access_group,group_expires)
-      SELECT ?1,id,?2,?3,?4,'creating',?5,?6,1,?7,CASE WHEN ?12=1 THEN terminal_key ELSE ?8 END,?13,?14 FROM devices WHERE id=?9 AND scope=?10 AND status='approved'
-      AND last_seen>=?11 AND ((?7='web' AND web=1) OR (?7='ssh' AND ssh_host=ssh_pin AND ((?12=1 AND terminal_key IS NOT NULL AND terminal_key!=ssh_host) OR (?12=0 AND ssh_host!=?8 AND ?8 IS NOT terminal_key))))
+      SELECT ?10,d.id,?11,?12,?13,'creating',?7,?14,1,?4,${sessionKey},?8,?9 FROM devices d WHERE ${available}
       ON CONFLICT(device_id) DO NOTHING`)
-			.bind(
-				id,
-				user.email,
-				user.subject,
-				hostname,
-				Math.min(now + leaseWindow, user.group?.expires ?? Infinity),
-				now + lock,
-				kind,
-				key,
-				device,
-				user.scope,
-				now - onlineWindow,
-				Number(browser),
-				user.group?.id ?? null,
-				user.group?.expires ?? null,
-			),
-		audit(
-			db,
-			device,
-			user.subject,
-			browser ? "terminal-requested" : kind === "ssh" ? "ssh-requested" : "requested",
-			id,
-		),
+			.bind(...terms, session.id, user.email, user.subject, session.hostname, now + lock),
+		record(session.id, requested),
 	]);
 	check(result.meta.changes === 1, 409, "Device unavailable or already in use");
-	try {
-		const lease = { id, email: user.email, hostname, resources: {} };
-		const grant = await provision(env, lease, secret, async (resources) => {
-			const updated = await db
-				.prepare(`UPDATE leases SET resources=? WHERE id=? AND phase='creating'
-        AND busy_until>? AND EXISTS(SELECT 1 FROM devices WHERE id=device_id AND status='approved')`)
-				.bind(JSON.stringify(resources), id, Date.now())
-				.run();
-			check(updated.meta.changes === 1, 409, "Session cancelled");
-		});
-		const [updated] = await db.batch([
-			db
-				.prepare(`UPDATE leases SET phase='waiting',busy_until=0,recheck=0,tunnel_id=?1,aud=?2,
-      resources=json_set(resources,'$.provisioned',?4)
-      WHERE id=?3 AND phase='creating' AND busy_until>?4 AND EXISTS(SELECT 1 FROM devices WHERE id=device_id AND status='approved')`)
-				.bind(grant.tunnel_id, grant.aud, id, Date.now()),
-			audit(db, device, user.subject, "provisioned", id),
-		]);
-		check(updated.meta.changes === 1, 409, "Session cancelled");
-		await wake(device);
-		return id;
-	} catch {
-		await db.batch([
-			db
-				.prepare(
-					"UPDATE leases SET phase='closing',busy_until=0 WHERE id=? AND busy_until=? AND phase IN ('creating','closing')",
-				)
-				.bind(id, now + lock),
-			audit(db, device, user.subject, "failed", id),
-		]);
-		await cleanup(env, id);
-		throw new Problem(502, "Unable to open the session");
-	}
+	await publish(env, session, now + lock, (action) => record(session.id, action));
+	await wake(device);
+	return session.id;
 }
 
 /**
@@ -337,10 +378,10 @@ export async function cleanup(env: Env, id: string) {
 				id,
 				now + lock,
 			),
-			audit(env.DB, row.device_id, "system", "closed", id),
 		];
+		if (row.device_id) release.push(audit(env.DB, row.device_id, "system", "closed", id));
 		// Do not reserve the previous shell's key while the poller is still stopping.
-		if (row.hostname.startsWith("term-"))
+		if (row.device_id && row.hostname.startsWith("term-"))
 			release.push(
 				env.DB.prepare(`UPDATE devices SET terminal_key=NULL
 					WHERE id=?1 AND terminal_key=?2 AND NOT EXISTS (SELECT 1 FROM leases WHERE device_id=?1)`).bind(
@@ -376,13 +417,13 @@ export async function close(env: Env, user: Operator, device: string, id: unknow
 	await Promise.all([wake(device), cleanup(env, id)]);
 }
 
-/** Invalidates a grant without racing a provision or cleanup lock. */
+/** Invalidates a grant without racing a provision or cleanup lock, or a device that has just taken a spare. */
 async function withdraw(env: Env, row: Lease) {
 	await env.DB.batch([
 		env.DB.prepare(
-			"UPDATE leases SET phase='closing' WHERE id=? AND phase=? AND busy_until<=?",
-		).bind(row.id, row.phase, Date.now()),
-		audit(env.DB, row.device_id, "system", "withdrawn", row.id),
+			"UPDATE leases SET phase='closing' WHERE id=? AND device_id IS ? AND phase=? AND busy_until<=?",
+		).bind(row.id, row.device_id, row.phase, Date.now()),
+		...(row.device_id ? [audit(env.DB, row.device_id, "system", "withdrawn", row.id)] : []),
 	]);
 }
 
@@ -396,22 +437,22 @@ export async function sweep(env: Env) {
 	const db = env.DB;
 
 	// Mirror authorizes() in SQL so valid leases never consume the cleanup
-	// limit. Sort retries behind leases awaiting a first pass.
+	// limit. Sort retries behind leases awaiting a first pass, and spares behind both.
 	const { results } = await db
-		.prepare(`SELECT l.* FROM leases l JOIN devices d ON d.id=l.device_id
+		.prepare(`SELECT l.* FROM leases l LEFT JOIN devices d ON d.id=l.device_id
   WHERE l.busy_until<=? AND (l.phase!='waiting' OR l.expires<=? OR d.status!='approved' OR
     NOT EXISTS (SELECT 1 FROM json_each(?3) AS allowed
     WHERE allowed.key=coalesce('group:'||l.access_group,l.email)
       AND (l.access_group IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(?3) AS individual WHERE individual.key=l.email))
-      AND json_extract(allowed.value,'$.scope')=d.scope
+      AND (l.device_id IS NULL OR json_extract(allowed.value,'$.scope')=d.scope)
       AND (l.kind='web' OR json_type(allowed.value,'$.ssh')='true')))
-  ORDER BY l.busy_until,l.expires LIMIT 2`)
+  ORDER BY l.device_id IS NULL,l.busy_until,l.expires LIMIT 2`)
 		.bind(now, now, JSON.stringify(parseOperators(env) ?? {}))
 		.all<Lease>();
 	for (const row of results) {
 		if (row.phase !== "closing") {
 			await withdraw(env, row);
-			await wake(row.device_id);
+			if (row.device_id) await wake(row.device_id);
 		}
 		await cleanup(env, row.id);
 	}

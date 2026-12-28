@@ -1,0 +1,246 @@
+import { beforeEach, expect, it, vi } from "vite-plus/test";
+import {
+	config,
+	call,
+	devices,
+	enroll,
+	api,
+	admin,
+	support,
+	other,
+	runtime,
+	present,
+	signed,
+} from "./fixtures.ts";
+import { minute } from "../src/constants.ts";
+import { sweep } from "../src/leases.ts";
+import { prepare } from "../src/spares.ts";
+import { provision, retire } from "../src/broker.ts";
+
+const spares = async () =>
+	(
+		await config.DB.prepare(
+			"SELECT id,email,kind,hostname,phase,expires FROM leases WHERE device_id IS NULL ORDER BY kind",
+		).all<{
+			id: string;
+			email: string;
+			kind: string;
+			hostname: string;
+			phase: string;
+			expires: number;
+		}>()
+	).results;
+const actions = async () =>
+	(
+		await config.DB.prepare("SELECT action FROM audit ORDER BY id").all<{ action: string }>()
+	).results.map((row) => row.action);
+
+/** Approves another online device in the same scope. */
+async function neighbor() {
+	const id = crypto.randomUUID();
+	await config.DB.prepare(
+		"INSERT INTO devices(id,mac,name,status,scope,last_seen,web) VALUES(?,'10:22:33:44:55:77','unit','approved','lab',?,1)",
+	)
+		.bind(id, Date.now())
+		.run();
+	return api + "/" + id;
+}
+
+beforeEach(async () => {
+	const actual = await vi.importActual<typeof import("../src/spares.ts")>("../src/spares.ts");
+	vi.mocked(prepare).mockImplementation(actual.prepare);
+});
+
+it("opens a device with the session prepared for its operator and prepares the next one", async () => {
+	const { path, beat } = await enroll();
+	await Promise.all([devices(support), devices(support)]);
+	const [spare, ...rest] = await spares();
+	expect(rest).toEqual([]);
+	expect(spare).toMatchObject({
+		email: support,
+		kind: "web",
+		phase: "waiting",
+		hostname: "web-" + spare.id + ".example.com",
+	});
+	expect(provision).toHaveBeenCalledOnce();
+	const [, published, secret] = vi.mocked(provision).mock.calls[0];
+	expect(published).toMatchObject({ id: spare.id, email: support, hostname: spare.hostname });
+
+	const opened = Date.now();
+	expect(await (await call(path + "/open", {}, support)).json()).toEqual({
+		data: { ok: true, lease: spare.id },
+	});
+	expect(provision).toHaveBeenCalledOnce();
+	expect(await (await call(beat, present, runtime)).json()).toMatchObject({
+		data: {
+			remote_access_lease_id: spare.id,
+			cloudflare: { hostname: spare.hostname, tunnel_secret: secret },
+		},
+	});
+	const session = (await devices(support))[0].session;
+	expect(session).toMatchObject({ id: spare.id, state: "waiting", url: null });
+	expect(session?.expires).toBeGreaterThanOrEqual(opened + 65 * minute);
+	expect(session?.expires).toBeLessThan(opened + 66 * minute);
+	expect((await spares()).map((next) => next.id)).not.toContain(spare.id);
+	expect(await spares()).toHaveLength(1);
+
+	expect((await call(path + "/close", { lease: spare.id }, support)).status).toBe(200);
+	expect(vi.mocked(retire).mock.calls.map(([, lease]) => lease.id)).toEqual([spare.id]);
+	expect(await actions()).toEqual(["approved", "requested", "stopped", "closed"]);
+});
+
+it("never gives an operator the session of someone else or of a previous identity", async () => {
+	const { path } = await enroll();
+	await devices(support);
+	const [spare] = await spares();
+	const jwt = { "Cf-Access-Jwt-Assertion": await signed(support, undefined, "sub-new") };
+	const opened = await call(path + "/open", {}, undefined, jwt);
+	const { data } = await opened.json<{ data: { lease: string } }>();
+	expect(data.lease).not.toBe(spare.id);
+	expect((await call(path + "/close", { lease: data.lease }, undefined, jwt)).status).toBe(200);
+	expect((await call(path + "/open", {}, admin)).status).toBe(200);
+	expect(await spares()).toEqual([spare]);
+});
+
+it("keeps the session for later if the device is busy, offline or in another scope", async () => {
+	const { id, path } = await enroll();
+	await devices(support);
+	const before = await spares();
+	expect((await call(path + "/open", {}, admin)).status).toBe(200);
+	expect((await call(path + "/open", {}, support)).status).toBe(409);
+	await config.DB.prepare("DELETE FROM leases WHERE device_id=?").bind(id).run();
+	await config.DB.prepare("UPDATE devices SET last_seen=0").run();
+	expect((await call(path + "/open", {}, support)).status).toBe(409);
+	await config.DB.prepare("UPDATE devices SET last_seen=?,scope='store'").bind(Date.now()).run();
+	expect((await call(path + "/open", {}, support)).status).toBe(409);
+	expect(await spares()).toEqual(before);
+	expect(await actions()).toEqual(["approved", "requested", "provisioned"]);
+});
+
+it("opens two devices at once although only one session is prepared", async () => {
+	const paths = [(await enroll()).path, await neighbor()];
+	await devices(support);
+	const [spare] = await spares();
+	const opened = await Promise.all(paths.map((path) => call(path + "/open", {}, support)));
+	expect(opened.map((res) => res.status)).toEqual([200, 200]);
+	const leases = await Promise.all(
+		opened.map(async (res) => (await res.json<{ data: { lease: string } }>()).data.lease),
+	);
+	expect(new Set(leases).size).toBe(2);
+	expect(leases).toContain(spare.id);
+});
+
+it("retires prepared sessions once they expire or their operator loses permission", async () => {
+	await enroll();
+	config.OPERATORS = JSON.stringify({
+		...JSON.parse(config.OPERATORS),
+		[support]: { scope: "lab", ssh: true },
+	});
+	await devices(support);
+	expect((await spares()).map(({ kind, hostname }) => [kind, hostname.split("-")[0]])).toEqual([
+		["ssh", "term"],
+		["web", "web"],
+	]);
+	await devices(other);
+	await sweep(config);
+	expect(retire).not.toHaveBeenCalled();
+	const saved = JSON.parse(config.OPERATORS);
+	config.OPERATORS = JSON.stringify({ ...saved, [support]: { scope: "store" } });
+	await sweep(config);
+	expect((await spares()).map((spare) => [spare.email, spare.kind])).toEqual([
+		[support, "web"],
+		[other, "web"],
+	]);
+	delete saved[support];
+	config.OPERATORS = JSON.stringify(saved);
+	await sweep(config);
+	const [last, ...rest] = await spares();
+	expect([last.email, rest]).toEqual([other, []]);
+	expect(last.expires).toBeGreaterThan(Date.now() + 11 * 60 * minute);
+	await config.DB.prepare("UPDATE leases SET expires=0").run();
+	await sweep(config);
+	expect(await spares()).toEqual([]);
+	expect(await actions()).toEqual(["approved"]);
+});
+
+it("leaves a session alone that a device takes during the sweep", async () => {
+	const { path, beat } = await enroll();
+	await Promise.all([devices(support), devices(other)]);
+	const { id: spare } = (await spares()).find(({ email }) => email === support)!;
+	await config.DB.prepare("UPDATE leases SET expires=1 WHERE id!=?").bind(spare).run();
+	const saved = config.OPERATORS;
+	config.OPERATORS = "{}";
+	vi.mocked(retire).mockImplementationOnce(async () => {
+		config.OPERATORS = saved;
+		expect((await call(path + "/open", {}, support)).status).toBe(200);
+	});
+	await sweep(config);
+	expect(retire).toHaveBeenCalledOnce();
+	expect(await (await call(beat, present, runtime)).json()).toMatchObject({
+		data: { remote_access_lease_id: spare },
+	});
+});
+
+it("does not revive a session that expires while a device is opened", async () => {
+	const { path } = await enroll();
+	await devices(support);
+	const [spare] = await spares();
+	const { DB } = config;
+	config.DB = {
+		prepare: (sql: string) => DB.prepare(sql),
+		async batch(statements: D1PreparedStatement[]) {
+			config.DB = DB;
+			await DB.prepare("UPDATE leases SET expires=0").run();
+			return DB.batch(statements);
+		},
+	} as D1Database;
+	const opened = await call(path + "/open", {}, support);
+	expect(opened.status).toBe(200);
+	expect(await opened.json()).not.toMatchObject({ data: { lease: spare.id } });
+	expect(await spares()).toEqual([{ ...spare, expires: 0 }]);
+});
+
+it("cleans up reservations of devices before prepared sessions", async () => {
+	const { path } = await enroll();
+	await Promise.all([devices(admin), devices(support), devices(other)]);
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	const opened = await config.DB.prepare("SELECT id FROM leases WHERE device_id IS NOT NULL").first(
+		"id",
+	);
+	await config.DB.prepare(
+		"UPDATE leases SET expires=CASE WHEN device_id IS NULL THEN 0 ELSE 1 END",
+	).run();
+	await sweep(config);
+	expect(vi.mocked(retire).mock.calls[0][1].id).toBe(opened);
+});
+
+it("waits for cleanup before it tries again after a failure, and still opens devices", async () => {
+	const { path } = await enroll();
+	const log = vi.spyOn(console, "error").mockReturnValue();
+	vi.mocked(provision).mockRejectedValueOnce(new Error("limit"));
+	await devices(support);
+	await devices(support);
+	expect(provision).toHaveBeenCalledOnce();
+	expect(log).toHaveBeenCalledExactlyOnceWith("Lite spare session unavailable", "web");
+	expect((await spares())[0].phase).toBe("closing");
+	expect((await call(path + "/open", {}, support)).status).toBe(200);
+	await config.DB.prepare("UPDATE leases SET busy_until=0 WHERE device_id IS NULL").run();
+	await sweep(config);
+	expect(await spares()).toEqual([]);
+	await devices(support);
+	expect((await spares())[0].phase).toBe("waiting");
+	log.mockRestore();
+});
+
+it("stops at the limit for the whole deployment", async () => {
+	await enroll();
+	const row = config.DB.prepare(
+		"INSERT INTO leases(id,email,subject,hostname,kind,phase,expires,busy_until) VALUES(?1,?1,?1,?1,'web','waiting',?2,0)",
+	);
+	await config.DB.batch(Array.from({ length: 20 }, (_, i) => row.bind("spare" + i, Date.now())));
+	await devices(support);
+	expect(await spares()).toHaveLength(20);
+	await config.DB.prepare("DELETE FROM leases WHERE id='spare0'").run();
+	await devices(support);
+	expect((await spares()).map((spare) => spare.email)).toContain(support);
+});

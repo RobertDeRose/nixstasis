@@ -25,6 +25,11 @@ The Worker decides who can connect. The agent controls which local service the t
   a rename is saved, and closes the socket when an administrator revokes the device. A push never carries a decision, and
   a failed push never fails the operator's request.
 - `src/leases.ts` reserves devices and issues grants. `src/broker.ts` creates and retires Cloudflare resources.
+  `src/spares.ts` publishes a spare session per route for each operator who has the dashboard open, because Cloudflare
+  can take a minute to publish one. A spare is a `leases` row without a device. It uses the same creation, cleanup and
+  retry steps, and its Access policy already names its only operator. `open` assigns it to a device with the
+  same conditions as a new reservation. Without a matching spare, `open` publishes a new session. Each session serves one
+  reservation and is then retired.
   `src/access.ts` validates web paths and checks the public Access sign-in route. Heartbeats schedule
   these checks with `waitUntil` so propagation delays cannot block device grants. The first check waits ten
   seconds after provisioning. A check before public DNS has the new hostname makes Cloudflare remember it as
@@ -152,7 +157,8 @@ The Worker decides who can connect. The agent controls which local service the t
   The Worker rechecks scope and any required SSH permission before issuing a grant. Network hints, button presses and
   visit selections confer no permissions.
 - Web and SSH share a single reservation per device. The broker verifies the operator's Entra policy before
-  publishing DNS. Ownership requires matching Access subject and email for disclosure and closing.
+  publishing DNS. A spare session has no connector and appears in no list. The Worker rechecks the operator's permissions
+  when a device takes it. Ownership requires matching Access subject and email for disclosure and closing.
   Scoped administrators can also stop other leases. Only the owner receives connection details after a
   matching readiness report and Access check. SSH requires the pinned device key and the exact temporary operator key.
 - The agent limits routes to locally configured loopback web origins, the dedicated SSH listener or its browser

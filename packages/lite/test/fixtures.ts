@@ -19,6 +19,8 @@ vi.mock("../src/access.ts", async (orig) => ({
 	...(await orig<typeof import("../src/access.ts")>()),
 	accessReady: vi.fn(),
 }));
+// Spares would replace the provisioning that most tests observe.
+vi.mock("../src/spares.ts", () => ({ prepare: vi.fn() }));
 vi.mock("../src/broker.ts", () => ({ provision: vi.fn(), retire: vi.fn() }));
 vi.mock("jose", async (orig) => {
 	const actual = await orig<typeof import("jose")>();

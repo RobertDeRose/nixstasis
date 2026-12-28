@@ -520,6 +520,20 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
   runs once per minute and processes up to two eligible leases. Creation and cleanup locks last two minutes.
   Interrupted creation requires a second cleanup pass to catch delayed writes.
 
+## Spare sessions
+
+A spare session is published before anyone needs it. It is a `leases` row with a null `device_id`.
+
+- Each request for the [device list](#device-list) starts the missing spares of that operator in the background: one for web
+  access and, with the `ssh` permission, one for a browser terminal. Native SSH has none.
+- Only the operator named in its Access policy can sign in. No connector serves its hostname. The API never
+  returns it, and it writes no audit events.
+- Opening a device takes the spare of the same Access subject, email and route, with the same checks as a new
+  reservation. The lease keeps the ID and hostname of the spare, and its 65 minutes start at the request.
+- An unused spare expires after 12 hours. The scheduled sweep retires it then or when its operator loses permission.
+  Leases of devices come first.
+- A deployment keeps at most 20 spares. A failed one blocks its replacement until cleanup finishes.
+
 ## Physical button
 
 Run `nixstasis button-pressed` as the client account once per debounced physical press. It sends one
@@ -539,7 +553,8 @@ custom action, or null for enrollment, renaming and pinning.
   history or Activity for those cancellations. Accepted final reports record `action-succeeded`,
   `action-failed` or `action-unconfirmed`.
 - Access records `requested`, `ssh-requested` or `terminal-requested`, `provisioned`, `failed`, `stopped`, `withdrawn` and `closed`.
-  `stopped` records an operator's request. `closed` records completed cleanup.
+  `stopped` records an operator's request. `closed` records completed cleanup. An access request that takes a
+  [spare session](#spare-sessions) records no `provisioned` event.
 
 ## Device name handler
 

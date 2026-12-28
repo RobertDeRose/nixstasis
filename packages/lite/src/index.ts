@@ -11,6 +11,7 @@ import { heartbeat } from "./checkin.ts";
 import { register, decide, rename, listDevices } from "./devices.ts";
 import { button, pruneIdentification } from "./identify.ts";
 import { connect } from "./socket.ts";
+import { prepare } from "./spares.ts";
 import { pinHost } from "./ssh.ts";
 import { open, close, sweep, terminalTicket } from "./leases.ts";
 
@@ -30,7 +31,10 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext) {
 	const user = await operator(req, env);
 	if (path === "/api/operator/profile" && req.method === "GET")
 		return json(await operatorProfile(req, env, user));
-	if (path === "/api/operator/devices" && req.method === "GET") return listDevices(env, user, req);
+	if (path === "/api/operator/devices" && req.method === "GET") {
+		ctx.waitUntil(prepare(env, user));
+		return listDevices(env, user, req);
+	}
 	if (path === "/api/operator/expected" && req.method === "GET")
 		return json(await listExpected(env.DB, user));
 	if (req.method === "GET") {

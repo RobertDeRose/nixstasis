@@ -7,8 +7,9 @@ const pauses = [0, 200, 800];
 const attemptLimit = 5000;
 
 /**
- * Calls the device's object and repeats the call after a failure or a stall. Both calls can safely run twice.
- * The request behind them is already committed, so a lasting failure is only logged.
+ * Calls the device's object and repeats the call after a failure or a stall. A stalled attempt can
+ * still arrive later, and both calls tolerate duplicates. The request behind them is already
+ * committed, so a lasting failure is only logged.
  */
 async function push(id: string, call: "wake" | "refuse") {
 	for (const pause of pauses) {

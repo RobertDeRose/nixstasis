@@ -284,7 +284,9 @@ export async function open(
 	// An operator key must differ from the pinned host key. Recheck the
 	// device capabilities inside the reservation to cover concurrent heartbeats.
 	const available = `d.id=?1 AND d.scope=?2 AND d.status='approved' AND d.last_seen>=?3
-      AND ((?4='web' AND d.web=1) OR (?4='ssh' AND d.ssh_host=d.ssh_pin AND ((?5=1 AND d.terminal_key IS NOT NULL AND d.terminal_key!=d.ssh_host) OR (?5=0 AND d.ssh_host!=?6 AND ?6 IS NOT d.terminal_key))))`;
+      AND ((?4='web' AND d.web=1) OR (?4='ssh' AND d.ssh_host=d.ssh_pin AND (
+        (?5=1 AND d.terminal_key IS NOT NULL AND d.terminal_key!=d.ssh_host)
+        OR (?5=0 AND d.ssh_host!=?6 AND ?6 IS NOT d.terminal_key))))`;
 	const sessionKey = "CASE WHEN ?5=1 THEN d.terminal_key ELSE ?6 END";
 	const terms = [
 		device,

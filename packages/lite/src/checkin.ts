@@ -189,7 +189,7 @@ export async function checkIn(
 	const action = report.supportsActions
 		? await actionGrant(env, id, scope, report.catalog, data.action_result, data.action_progress)
 		: undefined;
-	// Legacy clients strictly reject unexpected fields. An empty name is an explicit reset.
+	// Only a device that applies names receives one. An empty name is an explicit reset.
 	const rename =
 		report.supportsName && device.name_sync === "pending" && device.name_revision
 			? { revision: device.name_revision, name: device.display_name ?? "" }

@@ -5,6 +5,7 @@ import {
 	config,
 	confirmation,
 	devices,
+	edKey,
 	enroll,
 	identifying,
 	quick,
@@ -94,17 +95,11 @@ it("authenticates a check-in that writes nothing", async () => {
 	expect((await send(report)).status).toBe(403);
 });
 
-const key = (byte: number) => {
-	const raw = new Uint8Array(51);
-	raw.set([0, 0, 0, 11, ...new TextEncoder().encode("ssh-ed25519"), 0, 0, 0, 32]);
-	raw.fill(byte, 19);
-	return "ssh-ed25519 " + raw.toBase64();
-};
 const terminal = {
 	...report,
 	capabilities: [...report.capabilities, "cloudflare-ssh-v1", "browser-ssh-v1"],
-	ssh_host_key: key(1),
-	terminal_key: key(2),
+	ssh_host_key: edKey(1),
+	terminal_key: edKey(2),
 };
 
 it.each([
@@ -120,8 +115,8 @@ it.each([
 		{ ...report, capabilities: [...report.capabilities, "display-name-v1"] },
 	],
 	["fault", report, { ...report, connection_status: { active: false, error: "stopped" } }],
-	["host key", terminal, { ...terminal, ssh_host_key: key(3) }],
-	["terminal key", terminal, { ...terminal, terminal_key: key(3) }],
+	["host key", terminal, { ...terminal, ssh_host_key: edKey(3) }],
+	["terminal key", terminal, { ...terminal, terminal_key: edKey(3) }],
 	["interface", report, { ...report, uplink: { ...uplink, interface: "wlan0" } }],
 	["uplink address", report, { ...report, uplink: { ...uplink, ip: "172.20.30.16" } }],
 	["missing uplink", report, { ...report, uplink: undefined }],

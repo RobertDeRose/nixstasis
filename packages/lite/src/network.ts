@@ -12,7 +12,7 @@ export async function networkHint(env: Env, address: string | null) {
 	).toHex();
 }
 
-/** Derives a separate encryption key once per heartbeat or list request. */
+/** Derives an encryption key for uplinks that differs from every other use of the seed. */
 export async function networkKey(env: Env) {
 	if (!env.TUNNEL_SEED) return null;
 	const bytes = await hmacSha256(env.TUNNEL_SEED, "lite:uplink:v1");

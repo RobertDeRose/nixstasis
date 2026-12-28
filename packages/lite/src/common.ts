@@ -87,7 +87,7 @@ export type Lease = {
 	/** A value of 1 requires a second cleanup pass for delayed provider writes. */
 	recheck: number;
 	phase: "creating" | "waiting" | "closing";
-	/** JSON checkpoint of verified provider identifiers. */
+	/** JSON with verified provider IDs, the provisioning time and the verified Access path. */
 	resources: string;
 	tunnel_id: string | null;
 	aud: string | null;

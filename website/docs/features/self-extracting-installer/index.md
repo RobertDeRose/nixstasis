@@ -16,6 +16,8 @@ Running the installer again replaces managed binaries, templates and units while
 
 The [design](design.md) proposed a separate checksum manifest and a configuration overwrite option.
 The installer uses the GoReleaser payload directly and seeds the configuration only if missing.
+The client workflow verifies the installers with the native packages and stages them in
+`release-client`. The [Release workflow](../../development/releasing.md) publishes those files after approval.
 On a running systemd host the hook reloads systemd, then enables and starts the registration
 service and polling path. The path starts polling when `/etc/nixstasis/id` exists.
 Lite SSH requires [explicit setup](../../operations/lite.md#native-ssh).

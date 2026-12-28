@@ -27,6 +27,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-24.04
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
     defaults:
       run:
         working-directory: packages/client
@@ -50,11 +52,13 @@ jobs:
       - name: Build snapshot artifacts
         if: inputs.version == ''
         run: goreleaser release --snapshot --clean
-      - name: Verify snapshot artifacts
-        if: inputs.version == ''
-        run: ./build/bin/verify_artifacts.sh
-      - name: Verify snapshot self-extracting installers
-        if: inputs.version == ''
+      - name: Build release artifacts
+        if: inputs.version != ''
+        run: |
+          # Give GoReleaser a local tag without reserving the version on GitHub.
+          git tag "v${RELEASE_VERSION}"
+          goreleaser release --clean --skip=publish
+      - name: Verify packages and self-extracting installers
         run: VERIFY_INSTALLERS=true ./build/bin/verify_artifacts.sh
       - name: Upload snapshot artifacts
         if: inputs.version == ''
@@ -62,37 +66,22 @@ jobs:
         with:
           name: nixstasis-client-snapshot
           path: packages/client/dist
-      - name: Build release artifacts
-        if: inputs.version != ''
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          # GoReleaser reads the version from a tag. The real one follows after every build succeeds.
-          git tag "v${RELEASE_VERSION}"
-          goreleaser release --clean --skip=publish
-      - name: Verify release artifacts
-        if: inputs.version != ''
-        run: ./build/bin/verify_artifacts.sh
-      - name: Verify release self-extracting installers
-        if: inputs.version != ''
-        run: VERIFY_INSTALLERS=true ./build/bin/verify_artifacts.sh
       - name: Collect release artifacts
         if: inputs.version != ''
         run: |
-          shopt -s nullglob
-          assets=(
-            dist/nixstasis_*.deb
-            dist/nixstasis-*.rpm
-            dist/nixstasis_*_linux_*.tar.gz
-            dist/makeself/*/*/nixstasis-*-linux-*.run
-            dist/nixstasis_*_checksums.txt
-          )
-          if [ "${#assets[@]}" -eq 0 ]; then
-            echo "No release artifacts found in dist/." >&2
-            exit 1
-          fi
-          mkdir dist/release
-          cp "${assets[@]}" dist/release/
+          set -euo pipefail
+          shopt -s failglob
+          cd dist
+          mkdir release
+          checksums="nixstasis_${RELEASE_VERSION}_checksums.txt"
+          cp nixstasis_"${RELEASE_VERSION}"_{amd64,arm64}.deb \
+            nixstasis-"${RELEASE_VERSION}"-*.{x86_64,aarch64}.rpm \
+            nixstasis_"${RELEASE_VERSION}"_linux_{amd64,arm64}.tar.gz \
+            makeself/*/*/nixstasis-"${RELEASE_VERSION}"-linux-{amd64,arm64}.run \
+            release/
+          # Check both directions so an omitted checksum also fails the build.
+          (cd release && sha256sum -- *) | sort | diff -u <(sort "$checksums") -
+          cp "$checksums" release/
       - name: Upload release artifacts
         if: inputs.version != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # ratchet:actions/upload-artifact@v7.0.1

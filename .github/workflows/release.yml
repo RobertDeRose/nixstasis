@@ -1,12 +1,9 @@
 name: Release
 run-name: Release ${{ github.ref_name }}
 
-# Releases build every artifact from one dev commit with the computed version.
-# Only after all builds succeed and the `release` environment is approved does
-# the publish job fast-forward main and create the tag. A failed build therefore
-# leaves no trace, and the next run computes the same version. No version commit
-# is created, so main never diverges from dev. The environment also holds the
-# deploy key allowed to update main and create release tags.
+# Build and validate one commit before approval. Failed runs can leave staged
+# images and run artifacts. Only the approved publisher can advance main,
+# create the remote version tag and promote those images.
 
 on:
   workflow_dispatch:
@@ -28,6 +25,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      baseline: ${{ steps.plan.outputs.baseline }}
       version: ${{ steps.plan.outputs.version }}
       sha: ${{ steps.plan.outputs.sha }}
     steps:
@@ -44,26 +42,17 @@ jobs:
         run: mise install --locked cocogitto
       - name: Compute version and release notes
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sha=$(git rev-parse HEAD)
-          if git ls-remote --exit-code --heads origin main >/dev/null; then
-            git fetch --no-tags origin main
-            if ! git merge-base --is-ancestor FETCH_HEAD "$sha"; then
-              echo "main is not an ancestor of dev; a fast-forward release is impossible" >&2
-              exit 1
-            fi
-          fi
+          python3 scripts/release_refs.py plan >> "$GITHUB_OUTPUT"
           tag=$(mise x -- cog bump --auto --dry-run)
-          version=${tag#v}
-          git tag "$tag" "$sha"
+          git tag "$tag"
           mise x -- cog changelog --at "$tag" | tail -n +2 > release-notes.md
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           {
-            echo "version=$version"
-            echo "sha=$sha"
-          } >> "$GITHUB_OUTPUT"
-          {
-            echo "## Release $tag from \`${sha:0:12}\`"
+            echo "## Release $tag from \`$(git rev-parse --short=12 HEAD)\`"
             echo
             cat release-notes.md
           } >> "$GITHUB_STEP_SUMMARY"
@@ -130,6 +119,7 @@ jobs:
       contents: write
       packages: write
     env:
+      BASELINE: ${{ needs.plan.outputs.baseline }}
       VERSION: ${{ needs.plan.outputs.version }}
       SHA: ${{ needs.plan.outputs.sha }}
     steps:
@@ -155,17 +145,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Fast-forward main and create the tag
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # A rerun of this job finds its own tag. Any other commit's tag stops it.
-          if ! git rev-parse --quiet --verify "refs/tags/v$VERSION" >/dev/null; then
-            git tag -a "v$VERSION" -m "release: v$VERSION" "$SHA"
-          fi
-          test "$(git rev-parse "v$VERSION^{commit}")" = "$SHA"
-          # Both refs move or neither does. An older run cannot fast-forward main.
-          git push --atomic origin "$SHA:refs/heads/main" "refs/tags/v$VERSION"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: python3 scripts/release_refs.py publish
       - name: Tag the images
         env:
           SERVER: ${{ needs.server-image.outputs.digest }}
@@ -173,6 +157,13 @@ jobs:
           FRPS: ${{ needs.frps-image.outputs.digest }}
         run: |
           set -euo pipefail
+          # Promote this build's digest even if another build moved its SHA tag.
+          # Globals:
+          #   GITHUB_REPOSITORY_OWNER, VERSION
+          # Arguments:
+          #   Image suffix, then the full image digest.
+          # Outputs:
+          #   Buildx progress and diagnostics.
           alias_image() {
             local image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nixstasis-$1"
             docker buildx imagetools create --tag "$image:$VERSION" --tag "$image:${VERSION%.*}" \

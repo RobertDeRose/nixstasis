@@ -4,40 +4,23 @@ import {
 	confirmation,
 	call,
 	devices,
-	enroll,
+	edKey,
+	ephemeral,
+	host,
 	admin,
 	support,
 	runtime,
 	present,
 	identifying,
 	quick,
+	sshFixture,
+	sshOperator,
+	sshReport,
 } from "./fixtures.ts";
 import { accessReady } from "../src/access.ts";
 import { sweep } from "../src/leases.ts";
 import { provision, retire } from "../src/broker.ts";
-
-// Real SSH wire layout, deterministic public bytes and no corresponding private keys.
-const edKey = (byte: number) =>
-	"ssh-ed25519 " + btoa("\0\0\0\x0bssh-ed25519\0\0\0\x20" + String.fromCharCode(byte).repeat(32));
-const host = edKey(1);
-const ephemeral = edKey(2);
-const sshReport = {
-	...present,
-	capabilities: [...present.capabilities, "cloudflare-ssh-v1"],
-	ssh_host_key: host,
-};
-const sshOperator = "tech@example.com";
-
-async function sshFixture() {
-	const unit = await enroll();
-	config.OPERATORS = JSON.stringify({
-		...JSON.parse(config.OPERATORS),
-		[sshOperator]: { scope: "lab", ssh: true },
-	});
-	expect((await call(unit.beat, sshReport, runtime)).status).toBe(200);
-	const fingerprint = (await devices(admin))[0].ssh?.fingerprint;
-	return { ...unit, fingerprint };
-}
+import { prepare } from "../src/spares.ts";
 
 it("separates host approval from SSH permission and validates exact public key encodings", async () => {
 	const { path, beat, fingerprint } = await sshFixture();
@@ -307,6 +290,43 @@ it("keeps the browser key and the terminal ticket bound to a live owner and pin"
 	await call(beat, { ...connected, terminal_key: edKey(3) }, runtime);
 	expect((await session())?.state).toBe("closing");
 	expect((await call(ticket, {}, sshOperator)).status).toBe(403);
+});
+
+it("opens a browser terminal, but not native SSH, with the prepared session", async () => {
+	const { path, beat, fingerprint } = await sshFixture();
+	await call(path + "/pin-ssh", { fingerprint }, admin);
+	const offer = {
+		...sshReport,
+		capabilities: [...sshReport.capabilities, "browser-ssh-v1"],
+		terminal_key: edKey(3),
+	};
+	await call(beat, offer, runtime);
+	const actual = await vi.importActual<typeof import("../src/spares.ts")>("../src/spares.ts");
+	vi.mocked(prepare).mockImplementationOnce(actual.prepare);
+	await devices(sshOperator);
+	const spare = await config.DB.prepare("SELECT id FROM leases WHERE kind='ssh'").first("id");
+	const open = async (action: string, body = {}) =>
+		(await call(path + "/" + action, body, sshOperator)).json<{ data: { lease?: string } }>();
+
+	await open("ssh", { publicKey: ephemeral });
+	const native = (await devices(sshOperator))[0].session?.id;
+	expect(native).toBeTruthy();
+	expect(native).not.toBe(spare);
+	await call(path + "/close", { lease: native }, sshOperator);
+
+	expect((await open("terminal")).data.lease).toBe(spare);
+	expect(await (await call(beat, offer, runtime)).json()).toMatchObject({
+		data: {
+			remote_access_lease_id: spare,
+			ssh_authorize: {
+				session_ref: spare,
+				public_key: edKey(3),
+				host_public_key: host,
+				terminal_secret: expect.stringMatching(/^[0-9a-f]{64}$/),
+			},
+			cloudflare: { hostname: "term-" + String(spare) + ".example.com" },
+		},
+	});
 });
 
 it.each(["open", "ssh", "terminal"])(

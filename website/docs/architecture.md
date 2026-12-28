@@ -6,8 +6,9 @@ registration endpoint and poll loop. Each deployment has its own enrollment and 
 ## Lite
 
 The [Lite Worker](modules/lite.md) serves a static dashboard and checks operator identities through
-Cloudflare Access. D1 holds enrollment, identification and lease state. The Worker creates a tunnel,
-Access policy and DNS record for each lease. The client starts `cloudflared` with the lease credential
+Cloudflare Access. D1 holds enrollment, identification and lease state. One Durable Object per device holds the
+client's WebSocket, which carries check-ins and requests to check in. The Worker creates a tunnel,
+Access policy and DNS record for each lease, usually before an operator needs it. The client starts `cloudflared` with the lease credential
 and routes traffic to a locally selected web service or dedicated SSH listener. The technician connects
 through Access. See [Lite data flow](data-flow.md#lite) and the [API reference](reference/lite.md).
 

@@ -25,14 +25,18 @@ type nameHandler struct {
 func (h *nameHandler) report() *transport.NameResult {
 	select {
 	case result := <-h.done:
-		h.done = nil
-		h.result = &result
-		if !result.Success {
-			slog.Warn("Lite display name handler failed")
-		}
+		h.finish(result)
 	default:
 	}
 	return h.result
+}
+
+func (h *nameHandler) finish(result transport.NameResult) {
+	h.done = nil
+	h.result = &result
+	if !result.Success {
+		slog.Warn("Lite display name handler failed")
+	}
 }
 
 // receive runs only the configured executable. Repeated deliveries of the same

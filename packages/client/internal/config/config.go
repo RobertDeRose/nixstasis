@@ -64,6 +64,7 @@ type IdentityConfig struct {
 
 // PollConfig holds configuration for the polling loop.
 type PollConfig struct {
+	// Interval is zero when unset. A Lite device uses it only without a socket.
 	Interval time.Duration `mapstructure:"interval"`
 }
 
@@ -173,7 +174,7 @@ func setDefaults() *viper.Viper {
 	v.SetDefault("identity.interface", "")
 	v.SetDefault("identity.icon_path", "")
 	v.SetDefault("identity.dark_icon_path", "")
-	v.SetDefault("poll.interval", 10*time.Second)
+	v.SetDefault("poll.interval", 0) // Each mode has its own default.
 	v.SetDefault("lite.enabled", false)
 	v.SetDefault("lite.ssh_enabled", false)
 	v.SetDefault("lite.dashboard_origin", "")

@@ -28,6 +28,10 @@ apply to Lite. The [Full device API](openapi/index.md) runs on Phoenix.
   slash is allowed. URLs, queries, fragments and percent escapes are invalid. An invalid path returns
   HTTP 503 on web open before provisioning. SSH always uses `/` for Access sign-in.
 
+`exports` in the same file declares the `DeviceSocket` Durable Object class, which holds
+[device sockets](#device-socket). The Worker addresses it through its own exports and needs no binding. A Worker that wraps
+`src/index.ts` must export the class and forward the socket route.
+
 All other bindings are secrets with string values.
 
 | Secret                           | Value                                                                                                                                  |
@@ -72,8 +76,8 @@ The following example shows the decoded value of `OPERATORS`.
 ## Device configuration
 
 The client reads `/etc/nixstasis/config.yaml`. Set `api.url` to the device API HTTPS origin. Its default is
-`https://localhost:4000`. `poll.interval` defaults to `10s`. The [polling limits](#polling-and-leases)
-also apply to explicitly configured intervals.
+`https://localhost:4000`. `poll.interval` defaults to `30s` with Lite enabled. It applies only while the device
+has no [socket](#device-socket). The [polling limits](#polling-and-leases) also apply to explicitly configured intervals.
 
 - `lite.enabled` and `lite.ssh_enabled` both default to `false`. All Lite string fields default to empty
   except `lite.cloudflared_path`, which defaults to `/usr/bin/cloudflared` and must be absolute.
@@ -121,8 +125,8 @@ also apply to explicitly configured intervals.
 The device and operator APIs accept `application/json` POST objects up to 32,768 bytes, except for
 heartbeats, which accept up to 65,536 bytes to accommodate both icons. Success wraps the result in
 `data`. Errors return a top-level `error` string. IDs are lowercase UUIDs and times are Unix milliseconds.
-Device requests use POST under `/api/v1/devices/`. Heartbeats and button events require
-`Authorization: Bearer <api_token>`.
+Device requests use POST under `/api/v1/devices/`, except for the [device socket](#device-socket). Heartbeats, button
+events and the socket require `Authorization: Bearer <api_token>`.
 
 ### Registration
 
@@ -166,8 +170,8 @@ key is omitted.
 - `terminal_key` is a disposable Ed25519 public key for `browser-ssh-v1`. It requires the SSH capability
   and must differ from the host key. Changing or withdrawing it closes the associated browser lease.
 - `label` and `host` provide optional display values.
-- `uplink` optionally reports the source of the previous heartbeat connection. Its `ip` is an IPv4
-  or IPv6 literal. The optional `interface` is a 1–15 character interface name using letters, digits,
+- `uplink` optionally reports the local address of the socket or, over HTTP, of the previous heartbeat
+  connection. Its `ip` is an IPv4 or IPv6 literal. The optional `interface` is a 1–15 character interface name using letters, digits,
   dots, underscores, plus signs or hyphens. Omitting the object clears the previous observation.
 - `icon_png` supplies the default image. Include `dark_icon_png` in the same heartbeat for a dark
   theme override. Each is a 128 × 128 PNG of up to 16 KiB before standard base64 encoding. The Worker
@@ -242,6 +246,26 @@ directly to `data`. Omitting the grant withdraws access.
 For browser SSH, `ssh_authorize.terminal_secret` is a per-lease signing key derived separately from
 the tunnel secret. Only the authenticated device receives it. It authorizes [terminal connections](#browser-terminal).
 
+### Device socket
+
+`GET {id}/socket` with `Upgrade: websocket` opens a connection that carries heartbeats and lets the Worker ask for one.
+It requires the runtime credential of an approved device. A missing upgrade returns HTTP 426, a missing credential
+HTTP 401 and a device that is not approved HTTP 403. Each device has one socket. A new one closes the previous
+one with code `1000`.
+
+Every message is a JSON text message.
+
+| Message                      | Sender | Meaning                                                                     |
+|------------------------------|--------|-----------------------------------------------------------------------------|
+| Heartbeat fields             | Device | One report. Wait for its reply before sending the next.                     |
+| `{"data":{…}}`               | Worker | The reply to a report, identical to an HTTP 200 body.                       |
+| `{"error":"…","status":503}` | Worker | The report failed with the status that HTTP would return. The socket stays. |
+| `{"wake":true}`              | Worker | Send a report now. It can arrive while a report is waiting for its reply.   |
+
+The Worker closes the socket with code `4403` when an administrator revokes the device, or instead of replying with
+status 403. The Worker checks the credential, approval and permissions again for every report. Neither an open socket nor
+a wake renews access.
+
 ### Button
 
 `{id}/button` takes `event_id`, a fresh UUIDv4, and returns HTTP 200 with `data.ok` set to `true`.
@@ -285,6 +309,7 @@ online status, display name (falling back to label then registered name) and MAC
 Administrators may supply `pendingMac` as a complete colon-separated MAC address. The Worker
 places that exact pending match first before applying the limit. Partial addresses and requests
 from non-administrators leave the order unchanged. The same visibility and pairing rules apply.
+Each request also starts missing [spare sessions](#spare-sessions) for the operator, which creates Cloudflare resources.
 
 `review.ids` contains the signed-in operator's saved device IDs in this scope, including eligible
 selections beyond the device list cutoff. `review.key` binds action requests and list edits to the verified
@@ -299,7 +324,8 @@ page cutoff remains eligible. Review membership grants no device access.
 
 Each device includes `id`, `name`, `mac`, `label`, `host`, `pending`, `keyed`, `lastSeen`, `online`, `web`, `failed`,
 `pressedAt` and `sharedIp`. `keyed` is true for a pending device that presented an enrollment key.
-`lastSeen` is the last heartbeat, or the last registration attempt while pending. Approval resets it to 0, so
+`lastSeen` is the last recorded heartbeat, or the last registration attempt while pending. It can trail an unchanged
+heartbeat by [up to two minutes](#polling-and-leases). Approval resets it to 0, so
 an approved device stays offline until its first heartbeat.
 `sharedIp` is true only when the device and operator share a known
 public IP. An address match grants no access. The following fields can be null.
@@ -437,9 +463,17 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
 
 ## Polling and leases
 
-- A device is online if seen within six minutes. Idle poll intervals range from one second to five minutes, capped at
-  30 seconds with local actions enabled. An active lease or reported failure caps the delay at ten seconds.
-  A tracked job caps the delay at five seconds until its result is acknowledged.
+- The Worker authenticates every heartbeat. It records one immediately if a reported value, the public
+  address or the source address changed, if it carries a name result or icon, or if the device has a lease. Otherwise it
+  records a heartbeat only when the last one is at least two minutes old, or 30 seconds over the socket.
+- A device is online if seen within six minutes. With an open [socket](#device-socket), an idle device reports every five
+  minutes and whenever the Worker asks. Without one it polls over HTTP. Idle poll intervals range from one second to
+  three minutes, capped at 30 seconds with local actions enabled.
+- Over either path, an active lease caps the delay at ten seconds. So does a failure until a later report clears it.
+  A tracked job or unacknowledged progress report caps the delay at five seconds.
+- When the socket is lost, the device polls at once and keeps polling until it reconnects. The first attempt follows after
+  a random delay of 1 to 31 seconds. The range doubles after each failure up to ten minutes and starts again after a
+  connection that lasted at least a minute.
 - A web or SSH lease starts with a deadline 65 minutes after the request. For web access granted
   by group membership, the Worker uses the earlier of that deadline and the original Access
   assertion's expiry. It stores the assertion expiry in `leases.group_expires`. Hostnames are
@@ -454,6 +488,7 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
 - On an active heartbeat the Worker checks the unsigned HTTPS route in the background. It expects a
   302 to the configured Access team with the lease hostname, audience and destination path, then a
   200 HTML page naming the lease application. It sends no credentials and follows no further redirects.
+  The first attempt waits until ten seconds after provisioning, so that public DNS has the hostname.
   Each attempt has five seconds to find the application within the first 128 KiB. The Worker retries
   on matching heartbeats until successful, then records the verified path in `leases.resources`.
   Changing the path requires a new check. Waiting never extends the lease.
@@ -479,12 +514,29 @@ queue overflows. Reconnecting requires a new ticket and starts a new shell.
   to the Worker. Device heartbeats, edge connections and dashboard refreshes alone do not count.
 - The client stops the connector on withdrawal, invalid grant, expiry or 30 seconds without renewed authorization.
   A heartbeat has a five-second deadline. An SSH timeout ends local SSH access immediately. Other network
-  failures leave the existing timers running. A non-network heartbeat error stops the connector
-  immediately. Losing web capability cancels a web lease permanently. Losing or changing the pinned host
-  key cancels an SSH lease permanently.
+  failures, including a lost socket, leave the existing timers running. A non-network heartbeat error, an invalid socket
+  message or socket close code `4403` stops the connector immediately. An open socket or a wake never extends these
+  timers. Losing web capability cancels a web lease permanently. Losing or changing the pinned host key cancels an
+  SSH lease permanently.
 - The Worker rechecks the owner's scope and any required SSH permission on heartbeat. The scheduled sweep
   runs once per minute and processes up to two eligible leases. Creation and cleanup locks last two minutes.
   Interrupted creation requires a second cleanup pass to catch delayed writes.
+
+## Spare sessions
+
+A spare session is published before anyone needs it. It is a `leases` row with a null `device_id`.
+
+- Each request for the [device list](#device-list) starts the missing spares of that operator in the background: one for web
+  access and, with the `ssh` permission, one for a browser terminal if its hostname fits the [zone](#device-configuration).
+  Native SSH has none.
+- Only the operator named in its Access policy can sign in. No connector serves its hostname. The API never
+  returns it, and it writes no audit events.
+- Opening a device takes the spare of the same Access subject, email and route, with the same checks as a new
+  reservation. The lease keeps the ID and hostname of the spare. Its 65 minutes start at the request, and a group
+  assertion can [end it earlier](#polling-and-leases).
+- An unused spare expires after 12 hours. The scheduled sweep retires it then or when its operator loses permission.
+  While both kinds are waiting, each sweep handles one lease of a device and one spare, those with the oldest attempt first.
+- A deployment keeps at most 20 spares. A failed one blocks its replacement until cleanup finishes.
 
 ## Physical button
 
@@ -505,7 +557,8 @@ custom action, or null for enrollment, renaming and pinning.
   history or Activity for those cancellations. Accepted final reports record `action-succeeded`,
   `action-failed` or `action-unconfirmed`.
 - Access records `requested`, `ssh-requested` or `terminal-requested`, `provisioned`, `failed`, `stopped`, `withdrawn` and `closed`.
-  `stopped` records an operator's request. `closed` records completed cleanup.
+  `stopped` records an operator's request. `closed` records completed cleanup. An access request that takes a
+  [spare session](#spare-sessions) records no `provisioned` event.
 
 ## Device name handler
 

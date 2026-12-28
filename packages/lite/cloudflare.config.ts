@@ -1,4 +1,4 @@
-import { bindings, defineConfig, triggers } from "cf/config";
+import { bindings, defineConfig, exports, triggers } from "cf/config";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 export default defineConfig(({ mode }) => ({
@@ -36,5 +36,7 @@ export default defineConfig(({ mode }) => ({
 			CF_IDP_ID: bindings.secret(),
 			CF_API_TOKEN: bindings.secret(),
 		},
+		// One object per device holds its outbound connection. The free plan allows only SQLite classes.
+		exports: { DeviceSocket: exports.durableObject({ storage: "sqlite" }) },
 	},
 }));

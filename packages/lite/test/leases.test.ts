@@ -67,6 +67,7 @@ it("reserves a single lease and shows the URL only to its owner after the matchi
 it("waits for the exact web path and retries Access until ready without disclosing early", async () => {
 	const { id, path, beat } = await enroll();
 	config.WEB_PATHS = { [id]: "/cockpit/device-configuration" };
+	const start = Date.now();
 	expect((await call(path + "/open", {}, support)).status).toBe(200);
 	const lease = (await devices(support))[0].session?.id;
 	const report = { ...present, remote_access_lease_id: lease, connection_status: { active: true } };
@@ -80,7 +81,9 @@ it("waits for the exact web path and retries Access until ready without disclosi
 	expect((await devices(support))[0].session).toMatchObject({ state: "ready", url });
 	await call(beat, report, runtime);
 	expect(accessReady).toHaveBeenCalledTimes(2);
-	expect(vi.mocked(accessReady).mock.calls[1][2]).toBe("/cockpit/device-configuration");
+	const [, checked, checkedPath] = vi.mocked(accessReady).mock.calls[1];
+	expect(checked.provisioned).toBeGreaterThanOrEqual(start);
+	expect(checkedPath).toBe("/cockpit/device-configuration");
 	config.WEB_PATHS = {};
 	expect((await devices(support))[0].session?.url).toBeNull();
 	await call(beat, report, runtime);

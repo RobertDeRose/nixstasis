@@ -360,10 +360,21 @@ sequenceDiagram
         Worker-->>Device: Device ID and approved token
     end
     Device->>Worker: Heartbeat with capabilities
+    Device->>Worker: Open a socket for later heartbeats, or keep polling over HTTP
+    opt Dashboard open and no spare session
+        Tech->>Worker: Request device list
+        Worker->>DB: Reserve a spare session without a device
+        Worker->>CF: Create tunnel, verify Access policy and publish DNS
+    end
     Tech->>Worker: Request web or SSH access
-    Worker->>DB: Reserve the device
-    Worker->>CF: Create tunnel, verify Access policy and publish DNS
-    Worker->>DB: Record resources and mark lease waiting
+    alt Spare session ready
+        Worker->>DB: Assign it to the device
+    else No spare session or native SSH
+        Worker->>DB: Reserve the device
+        Worker->>CF: Create tunnel, verify Access policy and publish DNS
+        Worker->>DB: Record resources and mark lease waiting
+    end
+    Worker-->>Device: Ask for a heartbeat if a socket is open
     Device->>Worker: Authenticated heartbeat
     Worker-->>Device: Grant for one tunnel
     Device->>CF: Start outbound connector
@@ -376,6 +387,7 @@ sequenceDiagram
     Tech->>CF: Connect through Access
     Tech->>Worker: Stop access
     Worker->>DB: Mark lease closing
+    Worker-->>Device: Ask for a heartbeat if a socket is open
     Worker->>CF: Remove DNS, tunnel and Access application
     Worker->>DB: Release reservation after cleanup
 ```
@@ -386,6 +398,9 @@ sequenceDiagram
    after approval.
 2. The Worker checks the technician's scope and permissions. SSH also requires a pinned device key and
    a temporary public key. Only the owner receives connection details once the device confirms readiness
-   and the Worker verifies the Access sign-in route for the configured path.
-3. Closing the lease prevents further grants. The next heartbeat without a grant stops the connector.
+   and the Worker verifies the Access sign-in route for the configured path. A
+   [spare session](reference/lite.md#spare-sessions) reuses existing Cloudflare resources, but its DNS record and sign-in page
+   may still need time to become available.
+3. Closing the lease prevents further grants. The next heartbeat without a grant stops the connector. A connected
+   device sends it at once, and a polling device at its next interval.
    Local deadlines protect a disconnected device. The Worker retries incomplete [cleanup](operations/lite.md#recovery-and-cleanup).

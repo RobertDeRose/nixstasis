@@ -9,8 +9,8 @@ import {
 	type Operator,
 	limit,
 } from "./common.ts";
-import { actionGrant, actionView, catalogJSON, runColumns, type ActionRow } from "./actions.ts";
-import { credential, credentialHash } from "./auth.ts";
+import { actionView, runColumns, type ActionRow } from "./actions.ts";
+import { credential } from "./auth.ts";
 import {
 	consumeEntry,
 	enrollmentKeyHash,
@@ -20,19 +20,11 @@ import {
 	type Grant,
 } from "./expected.ts";
 import { readReview } from "./review.ts";
+import { disconnect, wake } from "./push.ts";
 import { visibleDevice, visibilityArgs } from "./visibility.ts";
-import { iconChange } from "./icons.ts";
-import { networkKey, networkView, sealNetwork, networkHint } from "./network.ts";
-import { publicKey } from "./keys.ts";
+import { networkHint, networkKey, networkView } from "./network.ts";
 import { fingerprint } from "./ssh.ts";
-import {
-	grantFor,
-	cleanup,
-	rejectLease,
-	leaseView,
-	ownerMatch,
-	type LeaseViewRow,
-} from "./leases.ts";
+import { cleanup, rejectLease, leaseView, ownerMatch, type LeaseViewRow } from "./leases.ts";
 import { validDisplayName, type Snapshot } from "./operator.ts";
 import {
 	deviceListLimit,
@@ -159,118 +151,6 @@ function admit(db: D1Database, mac: string, proof: string, proposed: string, gra
 	];
 }
 
-/**
- * Updates the authenticated device report and returns any still-authorized work.
- *
- * @param id Device whose capabilities and readiness are refreshed.
- * @param ctx Extends the Worker lifetime for a pending Access check.
- * @return Device response containing only currently approved grants.
- * @throws Problem if the bearer credential does not belong to an approved device.
- */
-export async function heartbeat(req: Request, env: Env, id: string, ctx: ExecutionContext) {
-	const token = await credentialHash(req);
-	// Two base64-encoded 16 KiB images plus the action catalog and connection status.
-	const data = await body(req, 64 * 1024);
-	const features = Array.isArray(data.capabilities) ? data.capabilities : [];
-	const web = features.includes("cloudflare-web-v1");
-	const sshHost = features.includes("cloudflare-ssh-v1") ? publicKey(data.ssh_host_key) : null;
-
-	const terminal =
-		sshHost && features.includes("browser-ssh-v1") ? publicKey(data.terminal_key) : null;
-	const supportsName = features.includes("display-name-v1");
-	const result = data.name_result;
-	const ack =
-		result &&
-		typeof result === "object" &&
-		"revision" in result &&
-		typeof result.revision === "string" &&
-		uuid.test(result.revision) &&
-		"success" in result &&
-		typeof result.success === "boolean"
-			? result
-			: null;
-	const supportsActions = features.includes("actions-v1");
-	const catalog = supportsActions ? catalogJSON(data.actions) : null;
-	const label =
-		typeof data.label === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_. -]{0,47}$/.test(data.label)
-			? data.label
-			: null;
-	const host =
-		typeof data.host === "string" && /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,126}$/.test(data.host)
-			? data.host
-			: null;
-	const connection = data.connection_status as
-		| { active?: boolean; in_use?: boolean; error?: unknown }
-		| undefined;
-	const lease = data.remote_access_lease_id;
-	const active =
-		connection?.active === true && typeof lease === "string" && uuid.test(lease) ? lease : null;
-	// A ready report must identify the waiting lease and prove the capability.
-	// SSH also requires the exact operator key and the pinned host key.
-	// An idle poll can offer a new key. A delayed lease report must never
-	// replace the next terminal's key and trigger its withdrawal.
-	const seen = Date.now();
-	const report = env.DB.prepare(`UPDATE devices SET last_seen=?1,web=?2,ssh_host=?3,
-    active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
-      AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
-    fault=?6,label=?7,host=?8,network=?9,action_catalog=?12,
-    name_revision=CASE WHEN ?15 THEN coalesce(name_revision,?18) END,
-    name_sync=CASE WHEN ?15 THEN
-      CASE WHEN name_sync='pending' AND name_revision=?16 THEN ?17
-           ELSE coalesce(name_sync,'ready') END
-    END,
-    terminal_key=CASE WHEN ?14 IS NULL OR EXISTS (
-      SELECT 1 FROM leases WHERE id=?14 AND device_id=devices.id AND kind='ssh'
-        AND hostname LIKE 'term-%' AND phase='waiting'
-    ) THEN ?13 ELSE terminal_key END
-    WHERE id=?10 AND status='approved' AND runtime_hash=?11 RETURNING scope,active_id,name_sync,name_revision,display_name`).bind(
-		seen,
-		Number(web),
-		sshHost,
-		active,
-		publicKey(data.ssh_authorized_key),
-		connection?.error ? 1 : 0,
-
-		label,
-		host,
-		await sealNetwork(req, env, id, seen, data.uplink),
-		id,
-		token,
-		catalog,
-		terminal === sshHost ? null : terminal,
-		typeof lease === "string" && lease ? lease : null,
-		Number(supportsName),
-		ack?.revision ?? null,
-		ack?.success ? "applied" : "failed",
-		supportsName ? crypto.randomUUID() : null,
-	);
-	const icon = await iconChange(env.DB, id, data.icon_png, data.dark_icon_png);
-	type HeartbeatRow = {
-		scope: string;
-		active_id: string | null;
-		name_sync: string | null;
-		name_revision: string | null;
-		display_name: string | null;
-	};
-	// Keep these statements adjacent. The icon mutation checks changes() from the authenticated update.
-	const device = icon
-		? (await env.DB.batch<HeartbeatRow>([report, icon]))[0].results[0]
-		: await report.first<HeartbeatRow>();
-	check(device, 403, "Device is not approved");
-	const used = connection?.in_use === true ? device.active_id : null;
-	const grant = await grantFor(env, id, device.scope, ctx, used);
-
-	const selected = supportsActions
-		? await actionGrant(env, id, device.scope, catalog, data.action_result, data.action_progress)
-		: undefined;
-	// Legacy clients strictly reject unexpected fields. An empty name is an explicit reset.
-	const rename =
-		supportsName && device.name_sync === "pending" && device.name_revision
-			? { revision: device.name_revision, name: device.display_name ?? "" }
-			: undefined;
-	return json({ commands: [], ...grant, action: selected, rename });
-}
-
 /** Checks a decision against the device's pairing code or the enrollment key it presented. */
 async function provesDevice(env: Env, proof: string, keyHash: string | null, code: unknown) {
 	if (typeof code !== "string") return false;
@@ -341,6 +221,8 @@ export async function decide(
 	]);
 	check(updated.results.length === 1, 409, "Device state changed");
 	const lease = closing.results[0];
+	// Only an approved device can hold a socket.
+	if (device.status === "approved") disconnect(id);
 	if (lease) await cleanup(env, lease.id);
 }
 
@@ -376,6 +258,8 @@ export async function rename(
 		audit(db, id, user.subject, "renamed"),
 	]);
 	check(result.meta.changes === 1, 409, "The device changed. Cancel and check the current name.");
+	// Only a device that applies names has a revision.
+	if (nameRevision) wake(id);
 }
 
 type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash" | "key_hash"> & {
@@ -393,7 +277,7 @@ type DeviceRow = Omit<Device, "proof_hash" | "proposed_hash" | "runtime_hash" | 
  * @return A snapshot with no runtime credentials or provider secrets.
  */
 export async function listDevices(env: Env, user: Operator, req: Request) {
-	const operatorHint = await networkHint(req, env);
+	const operatorHint = await networkHint(env, req.headers.get("CF-Connecting-IP"));
 	const key = await networkKey(env);
 	const now = Date.now();
 	const mac = new URL(req.url).searchParams.get("pendingMac") ?? "";

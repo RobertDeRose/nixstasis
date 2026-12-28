@@ -82,14 +82,20 @@ func TestSSHAuthoritySocketPathUsesFixedTrustedPath(t *testing.T) {
 	}
 }
 
-func TestPollIntervalUsesConfiguredValue(t *testing.T) {
-	configured := &config.Config{Poll: config.PollConfig{Interval: 45 * time.Second}}
-	if got := pollInterval(configured); got != 45*time.Second {
-		t.Fatalf("pollInterval() = %s", got)
+func TestPollInterval(t *testing.T) {
+	configured := config.PollConfig{Interval: 45 * time.Second}
+	enabled := config.LiteConfig{Enabled: true}
+	for want, cfg := range map[time.Duration]config.Config{
+		10 * time.Second: {},
+		30 * time.Second: {Lite: enabled},
+		45 * time.Second: {Lite: enabled, Poll: configured},
+	} {
+		if got := pollInterval(&cfg); got != want {
+			t.Errorf("pollInterval() = %s, want %s", got, want)
+		}
 	}
-
-	if got := pollInterval(&config.Config{}); got != 30*time.Second {
-		t.Fatalf("pollInterval() fallback = %s", got)
+	if got := pollInterval(&config.Config{Poll: configured}); got != 45*time.Second {
+		t.Errorf("pollInterval() = %s in Full mode", got)
 	}
 }
 

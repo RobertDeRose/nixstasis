@@ -196,6 +196,40 @@ npm run build
 npm run deploy -- --prebuilt --secrets-file /secure/path/lite.json
 ```
 
+The `deploy` script applies the new version to running Durable Objects immediately. Without that option, a device
+with an active session can keep using the previous code and operator map for up to five minutes. Idle device
+sockets stay connected. If you publish or change a secret another way, pass `--durable-objects-code-update-mode immediate`
+to `cf deploy` or run this script afterwards.
+
+### Plan for the free limits
+
+On the Workers Free plan each of these limits applies to the whole account and resets daily at 00:00 UTC.
+[Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) have limits separate from
+[Workers](https://developers.cloudflare.com/workers/platform/limits/) and [D1](https://developers.cloudflare.com/d1/platform/pricing/).
+
+- An idle connected device writes about 288 D1 rows per day, one for each check-in. It uses a Worker request only
+  to connect.
+- A device that polls every 30 seconds uses 2,880 Worker requests and writes about 720 rows per day. Its attempts to
+  reconnect add up to about 300 requests. Around 30 devices polling all day use the whole Worker request limit.
+- A visible dashboard tab refreshes every five seconds. In eight hours that is up to 5,760 Worker requests, each reading
+  about three D1 rows per device in the scope. With 100 devices, one tab reads about 1.7 million of the 5 million rows
+  that the plan allows per day. A hidden tab does not refresh.
+- The scheduled cleanup reads about one row per device every minute, or about 150,000 rows per day with 100 devices.
+
+| Limit reached                       | Effect                                                                                          |
+|-------------------------------------|-------------------------------------------------------------------------------------------------|
+| Durable Object requests or duration | Devices poll over HTTP. Operator requests wait for the next poll.                               |
+| Worker requests                     | The dashboard, HTTP polling and new sockets fail. Sockets that are already open keep reporting. |
+| D1 rows read or written             | Check-ins and operator requests fail. Devices keep their sockets and retry every ten seconds.   |
+
+Reaching a limit never extends access. Each device stops its connector if it cannot renew authorization in time.
+
+Every open or [spare session](../reference/lite.md#spare-sessions) uses a tunnel, an Access application and a DNS record. A deployment
+keeps at most 20 spare sessions. Compare the total with the [Access](https://developers.cloudflare.com/cloudflare-one/account-limits/)
+and [DNS record](https://developers.cloudflare.com/dns/manage-dns-records/#dns-records-quota) limits, which deployments in the same account or zone share.
+
+### Check the deployment
+
 Verify that a visitor who has signed out cannot read the dashboard or `/api/operator/devices`. Sign in with an
 approved account and confirm the expected scope. Check that a device registration reaches the Worker
 without a browser redirect. Verify the cleanup schedule and confirm the production D1 binding points to
@@ -224,6 +258,9 @@ lite:
   label: AP-4821
   host: apollo-4821.local
 ```
+
+The device keeps one outbound WebSocket open to `api.url`. `poll.interval` applies only when that connection is
+unavailable. An explicit value replaces the 30-second default.
 
 This example uses one host for the dashboard and device API. If yours differ, see
 [Use a separate device API host](#use-a-separate-device-api-host).
@@ -384,7 +421,8 @@ dark to override it for this dashboard in the current browser.
 
 Search by display name, full label, the four digits after AP, MAC address, interface or IP.
 **Devices**, **Review** and device details show the source of the board's connection to Lite,
-for example `eth0: 172.20.30.15`. The address appears after the second successful check-in.
+for example `eth0: 172.20.30.15`. The address appears once the device has connected, or after its second successful
+check-in while it polls.
 If the interface is unknown, only the IP appears. Older clients and offline devices omit this row.
 Use **Open device** for access.
 
@@ -430,6 +468,9 @@ are preserved. Clearing the list leaves approvals and active connections unchang
 Choose **Open device** on a device row, then **Web UI** or **SSH terminal**. If only one destination
 is available, the row opens it directly. A new tab waits for the device and Cloudflare Access, then
 opens only the reservation it requested. Sign in if prompted. The list stays open in the original tab.
+The dashboard prepares a [spare session](../reference/lite.md#spare-sessions) while it is open, so that a device usually opens
+within seconds. Right after you load the dashboard or open another device, the next session may not be ready yet, so opening
+can take about a minute.
 The new tab polls for up to six minutes and 30 seconds to allow for a slow idle heartbeat.
 If it times out, open the device details to resume or stop the existing reservation.
 
@@ -726,9 +767,16 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   [pending enrollment recovery procedure](#recover-an-abandoned-pending-enrollment).
   **Revoke device** withdraws an approved enrollment. After rejection or revocation,
   [reset the device identity](#reset-the-device-identity).
+- **A device responds slowly to requests.** It may be polling because it has no socket. Look for `Lite connection failed` or
+  `Lite connection ended` in `journalctl -u nixstasis-poll.service`. Check the [free limits](#plan-for-the-free-limits).
+  If the device uses a proxy, use an `http` or `socks5` proxy URL and allow WebSocket upgrades to `api.url`.
+  The device reconnects by itself, which can take up to ten minutes after a long outage. Restart the poll
+  service to reconnect sooner.
 - **Access never becomes ready.** Check `journalctl -u nixstasis-poll.service`, the team and zone,
   local service, connector path and outbound connectivity. For SSH check the dedicated daemon and pin.
-- **Waiting for Cloudflare Access persists.** Check the lease hostname, proxied DNS record, Access
+- **Waiting for Cloudflare Access persists.** Without a spare session, Cloudflare can take about a minute to publish the
+  sign-in page. `Lite spare session unavailable` in the Worker logs means that the Worker could not prepare one. It tries
+  again after cleanup. If the wait takes longer, check the lease hostname, proxied DNS record, Access
   application and team sign-in page. Lite expects the team page to name the application before any
   identity provider redirect. The check retries automatically within the original lease deadline.
 - **SSH is missing on an online device.** Check the dedicated unit and [listener files](#enable-a-device)
@@ -744,11 +792,10 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   Revoke the user's Access sessions and have a scoped administrator stop outstanding leases.
   Directory changes alone do not update claims already issued. Removing an individual entry alone
   can leave standard access through a group. If a bad map disabled access, correct and republish it.
-  Request fresh leases for withdrawn sessions. Rotate `TUNNEL_SEED` only after closing all leases.
-  Rotation also invalidates every pre-approval, so add those devices again. An enrollment key can
-  approve a pending device again after its next registration retry. Its pairing code keeps working.
+  Request fresh leases for withdrawn sessions.
+- **The tunnel seed, zone or account changes.** First [retire every session](#change-the-tunnel-seed-zone-or-account).
 - **A device stays reserved.** Use the following read-only queries in the bound D1 database. Correlate
-  the device and lease IDs with [audit events](../reference/lite.md#audit-events).
+  the device and lease IDs with [audit events](../reference/lite.md#audit-events). A row without a device is a spare session.
 
 ```sql
 SELECT id, device_id, phase, expires, busy_until, recheck, resources FROM leases;
@@ -760,7 +807,27 @@ disconnects and retires the tunnel, then removes Access. A failed cleanup retain
 retry. During cleanup, a scoped administrator can still choose **Revoke device** to invalidate the
 enrollment. The Worker continues cleanup after revocation. Leave the lease row intact so the Worker
 can find the remaining resources. Allow a second pass after interrupted creation. Confirm the lease row
-disappears and `closed` appears in the audit log.
+disappears. For a device, `closed` also appears in the audit log. A spare session writes no audit events.
+
+### Change the tunnel seed, zone or account
+
+A session works only with the seed it was created with, and the Worker cannot clean up sessions in a zone or account
+that it no longer uses. Retire every session before you change `TUNNEL_SEED`, `TUNNEL_ZONE` or the Cloudflare account:
+
+1. Ask operators to stop access and close every dashboard tab until you finish. Pause any script that requests the device
+   list. Each of these requests prepares missing [spare sessions](../reference/lite.md#spare-sessions).
+2. Stop the remaining leases as an administrator of each scope, then close your own dashboard.
+3. Retire the spare sessions in the bound D1 database:
+
+   ```sql
+   UPDATE leases SET expires=0 WHERE device_id IS NULL;
+   ```
+
+4. Wait until `SELECT count(*) FROM leases;` returns 0. The scheduled cleanup handles two sessions per minute.
+5. Change the setting, publish it and reopen the dashboard.
+
+A new seed also invalidates every pre-approval, so add those devices again. An enrollment key can
+approve a pending device again after its next registration retry. Its pairing code keeps working.
 
 ### Recover an abandoned pending enrollment
 

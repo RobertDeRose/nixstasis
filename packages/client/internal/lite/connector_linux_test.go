@@ -12,8 +12,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/script"
@@ -97,6 +100,10 @@ func TestLiteRun(t *testing.T) {
 	grant := webGrant()
 	n := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/socket") {
+			http.NotFound(w, r)
+			return
+		}
 		n++
 		body, _ := io.ReadAll(r.Body)
 		switch n {
@@ -134,6 +141,81 @@ func TestLiteRun(t *testing.T) {
 	addr, err := os.ReadFile("metrics.addr")
 	if err != nil || probe(t.Context(), string(addr)) {
 		t.Error("connector did not stop on withdrawal")
+	}
+}
+
+// TestLiteRunOverSocket serves a whole lease without a second HTTP heartbeat.
+func TestLiteRunOverSocket(t *testing.T) {
+	t.Chdir(t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	grant, err := json.Marshal(map[string]any{"data": struct {
+		transport.LiteGrant
+		Commands []string `json:"commands"`
+	}{webGrant(), []string{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var polls atomic.Int32
+	stopped := make(chan bool, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/socket") {
+			polls.Add(1)
+			io.WriteString(w, `{"data":{"commands":[]}}`)
+			return
+		}
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		defer cancel()
+		exchange := func(reply string) string {
+			_, report, err := conn.ReadMessage()
+			if err != nil {
+				t.Error(err)
+			}
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(reply))
+			return string(report)
+		}
+		exchange(`{"data":{"commands":[]}}`)
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"wake":true}`))
+		exchange(string(grant))
+		if report := exchange(string(grant)); !strings.Contains(report, `"active":true`) {
+			t.Errorf("missing readiness: %s", report)
+		}
+		addr, err := os.ReadFile("metrics.addr")
+		if err != nil {
+			t.Error(err)
+		}
+		// Revocation closes the socket. The client must stop access without another report.
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(4403, ""))
+		until := time.Now().Add(3 * time.Second)
+		for probe(r.Context(), string(addr)) && time.Now().Before(until) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		stopped <- !probe(r.Context(), string(addr))
+	}))
+	defer server.Close()
+	client, err := transport.NewClient(config.APIConfig{URL: server.URL, AllowLoopbackHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetAPIKey("test-token")
+	if err := Run(ctx, localConfig(), time.Hour, client, "device", script.RuntimeConfig{}, transport.LiteIcons{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ok := <-stopped:
+		if !ok {
+			t.Error("connector survived the revocation")
+		}
+	default:
+		t.Error("the socket did not carry a lease")
+	}
+	if n := polls.Load(); n > 2 {
+		t.Errorf("sent %d HTTP heartbeats", n)
 	}
 }
 
@@ -195,7 +277,7 @@ func TestConnectorDeadlinesWithoutPolling(t *testing.T) {
 				requested = now.Add(-29 * time.Second)
 			}
 			s.apply(t.Context(), g, requested)
-			s.awaitReady(t.Context())
+			s.awaitReady(t.Context(), nil)
 			if !s.status(t.Context()).Active {
 				t.Fatal("connector did not become ready")
 			}

@@ -8,6 +8,7 @@ const lease = {
 	id,
 	hostname: "web-" + id + ".example.org",
 	aud: "a".repeat(64),
+	provisioned: 0,
 } as const;
 const path = "/cockpit/device-configuration";
 const team = "https://lab.cloudflareaccess.com";
@@ -63,6 +64,21 @@ it("checks the signed-out redirect and exact Access application without any cred
 		expect(opts?.redirect).toBe("manual");
 		expect(opts?.headers).toEqual({ Accept: "text/html" });
 		expect(opts?.signal).toBeDefined();
+	}
+});
+
+it("leaves a new hostname alone until public DNS has it", async () => {
+	const request = vi.fn<typeof fetch>().mockResolvedValue(html("", 530));
+	vi.stubGlobal("fetch", request);
+	const clock = vi.spyOn(Date, "now").mockReturnValue(9_999);
+	try {
+		expect(await accessReady(env, lease, path)).toBe(false);
+		expect(request).not.toHaveBeenCalled();
+		clock.mockReturnValue(10_000);
+		expect(await accessReady(env, lease, path)).toBe(false);
+		expect(request).toHaveBeenCalledOnce();
+	} finally {
+		clock.mockRestore();
 	}
 });
 

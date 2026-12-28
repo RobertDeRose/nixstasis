@@ -74,7 +74,8 @@ export type Lease = {
 	access_group: string | null;
 	group_expires: number | null;
 	id: string;
-	device_id: string;
+	/** Null for a spare session that no device has taken yet. */
+	device_id: string | null;
 	kind: Session["kind"];
 	ssh_key: string | null;
 	email: string;
@@ -86,7 +87,7 @@ export type Lease = {
 	/** A value of 1 requires a second cleanup pass for delayed provider writes. */
 	recheck: number;
 	phase: "creating" | "waiting" | "closing";
-	/** JSON checkpoint of verified provider identifiers. */
+	/** JSON with verified provider IDs, the provisioning time and the verified Access path. */
 	resources: string;
 	tunnel_id: string | null;
 	aud: string | null;
@@ -107,12 +108,15 @@ export function json(data: unknown, status = 200) {
  * @return A non-cacheable error response.
  */
 export function problem(error: unknown) {
-	const expected = error instanceof Problem;
-	if (!expected) console.error("Lite request failed");
-	return Response.json(
-		{ error: expected ? error.message : "Service unavailable" },
-		{ status: expected ? error.status : 503, headers: apiHeaders },
-	);
+	const { status, ...message } = failure(error);
+	return Response.json(message, { status, headers: apiHeaders });
+}
+
+/** Describes an exception without exposing the details of an unexpected one. */
+export function failure(error: unknown) {
+	if (error instanceof Problem) return { error: error.message, status: error.status };
+	console.error("Lite request failed");
+	return { error: "Service unavailable", status: 503 };
 }
 
 /**
@@ -161,9 +165,14 @@ export async function body(req: Request, max = 32 * 1024): Promise<Body> {
 		if (size > max || declared > max) await reader.cancel().catch(() => {});
 		reader.releaseLock();
 	}
+	return parseObject(text + decoder.decode());
+}
+
+/** Parses one JSON object from an untrusted request or socket message. */
+export function parseObject(text: string): Body {
 	let data;
 	try {
-		data = JSON.parse(text + decoder.decode());
+		data = JSON.parse(text);
 	} catch {
 		throw new Problem(400, "Invalid JSON");
 	}

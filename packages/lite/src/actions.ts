@@ -2,6 +2,7 @@
 import { roleFor } from "./auth.ts";
 import { audit, check, operatorKey, type Operator } from "./common.ts";
 import { onlineWindow, uuid } from "./constants.ts";
+import { wake } from "./push.ts";
 import {
 	validCatalog,
 	validPercent,
@@ -74,6 +75,7 @@ export async function queueAction(
 		409,
 		"Device changed or action unavailable. Refresh and review the action again.",
 	);
+	wake(device);
 	return id;
 }
 

@@ -12,7 +12,9 @@ import {
 	present,
 	runtime,
 } from "./fixtures.ts";
+import { provision } from "../src/broker.ts";
 import { sweep } from "../src/leases.ts";
+import { prepare } from "../src/spares.ts";
 import type { Snapshot } from "../src/operator.ts";
 import { runInput } from "../dashboard/state.js";
 
@@ -101,24 +103,34 @@ it("keeps enrollment, key pinning and SSH unavailable to group operators", async
 	}
 });
 
-it("keeps group web access until the signed deadline and cleans up after a scope change", async () => {
-	config.OPERATOR_GROUPS = { [group]: "lab" };
-	const { beat, path } = await enroll();
-	const h = await headers({ groups: [group] });
-	expect((await call(path + "/open", {}, undefined, h)).status).toBe(200);
-	await sweep(config);
-	const row = await config.DB.prepare(
-		"SELECT id,access_group,group_expires,expires FROM leases",
-	).first();
-	expect(row?.access_group).toBe(group);
-	expect(row?.expires).toBe(row?.group_expires);
-	expect(await (await call(beat, present, runtime)).json()).toMatchObject({
-		data: { remote_access_lease_id: row?.id },
-	});
-	config.OPERATOR_GROUPS = { [group]: "store" };
-	await sweep(config);
-	expect(await config.DB.prepare("SELECT id FROM leases").first()).toBeNull();
-});
+it.each([false, true])(
+	"keeps group web access until the signed deadline and cleans up after a scope change, prepared: %s",
+	async (prepared) => {
+		config.OPERATOR_GROUPS = { [group]: "lab" };
+		const { beat, path } = await enroll();
+		const h = await headers({ groups: [group] });
+		if (prepared) {
+			const actual = await vi.importActual<typeof import("../src/spares.ts")>("../src/spares.ts");
+			vi.mocked(prepare).mockImplementationOnce(actual.prepare);
+			await call(api, undefined, undefined, h);
+			await sweep(config);
+		}
+		expect((await call(path + "/open", {}, undefined, h)).status).toBe(200);
+		expect(provision).toHaveBeenCalledOnce();
+		await sweep(config);
+		const row = await config.DB.prepare(
+			"SELECT id,access_group,group_expires,expires FROM leases",
+		).first();
+		expect(row?.access_group).toBe(group);
+		expect(row?.expires).toBe(row?.group_expires);
+		expect(await (await call(beat, present, runtime)).json()).toMatchObject({
+			data: { remote_access_lease_id: row?.id },
+		});
+		config.OPERATOR_GROUPS = { [group]: "store" };
+		await sweep(config);
+		expect(await config.DB.prepare("SELECT id FROM leases").first()).toBeNull();
+	},
+);
 
 async function queueGroupAction(h: Record<string, string>) {
 	config.OPERATOR_GROUPS = { [group]: "lab" };

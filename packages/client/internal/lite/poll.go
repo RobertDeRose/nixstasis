@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/RobertDeRose/nixstasis/packages/client/internal/config"
@@ -19,8 +20,12 @@ import (
 )
 
 const (
-	activeInterval    = 10 * time.Second
-	maxIdleInterval   = 5 * time.Minute
+	activeInterval = 10 * time.Second
+	jobInterval    = 5 * time.Second
+	// The Worker can skip recording a report, so these stay well below its
+	// six-minute online window. It records polls less often than socket reports.
+	connectedInterval = 5 * time.Minute
+	maxPollInterval   = 3 * time.Minute
 	maxActionInterval = 30 * time.Second
 	heartbeatTimeout  = 5 * time.Second
 	readinessTimeout  = 5 * time.Second
@@ -49,6 +54,9 @@ type lease struct {
 func (l lease) ssh() bool { return l.authorization.SessionRef != "" }
 
 type session struct {
+	opened <-chan connection
+	socket connection // Nil while polling over HTTP.
+
 	names   nameHandler
 	actions actionRunner
 	icons   transport.LiteIcons // Offered until the first successful heartbeat.
@@ -61,6 +69,8 @@ type session struct {
 	access   sshAccess
 	browser  terminalIdentity
 	failure  string
+	faulted  bool              // The Worker still shows a failure from the last report.
+	starting bool              // A new connector still has time to connect.
 	current  [sha256.Size]byte // Digest of the running connector's route and credentials.
 	process  *connector        // Kept until stop joins the connector, even after cancellation.
 	cancel   context.CancelFunc
@@ -68,9 +78,10 @@ type session struct {
 	canceled <-chan struct{} // Cancellation can precede process exit.
 }
 
-// Run polls the Lite API until ctx is done. It returns an error if local
-// validation, action loading or job recovery fails. If SSH IPC fails to
-// start, Run logs a warning and continues without SSH.
+// Run reports to the Lite API until ctx is done, over a socket when one is open
+// and by polling otherwise. It returns an error if local validation, action
+// loading or job recovery fails. If SSH IPC fails to start, Run logs a warning
+// and continues without SSH.
 func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client *transport.Client, id string, runtime script.RuntimeConfig, icons transport.LiteIcons) error {
 	if err := validateLocal(cfg); err != nil {
 		return err
@@ -94,6 +105,19 @@ func Run(ctx context.Context, cfg config.LiteConfig, idle time.Duration, client 
 			s.access = sshAccess{store: store, loadHostKey: daemonHostKey, checkAuthority: authorityReady}
 		}
 	}
+	opened := make(chan connection)
+	s.opened = opened
+	var link sync.WaitGroup
+	defer link.Wait()
+	link.Go(func() {
+		keepConnected(ctx, func(ctx context.Context) (connection, error) {
+			socket, err := client.OpenLiteSocket(ctx, id)
+			if err != nil {
+				return nil, err // Returning socket would make a non-nil connection.
+			}
+			return socket, nil
+		}, opened)
+	})
 	s.poll(ctx, idle, client, id)
 	return nil
 }
@@ -107,43 +131,60 @@ func dashboardOrigin(cfg config.LiteConfig, client *transport.Client) string {
 func (s *session) poll(ctx context.Context, idle time.Duration, client heartbeatClient, id string) {
 	defer s.stop()
 
+	// Each report picks its path again, because the socket can end in between.
+	report := func() { s.heartbeat(ctx, s.via(client), id) }
 	for ctx.Err() == nil {
 		hadJob := s.actions.job != nil
 		before := s.active.leaseID
 		wasTerminal := s.active.authorization.TerminalSecret != ""
-		s.heartbeat(ctx, client, id)
+		report()
 		// Probe new leases immediately without delaying later polls.
 		if s.active.leaseID != "" && s.active.leaseID != before {
-			s.awaitReady(ctx)
-			s.heartbeat(ctx, client, id)
+			s.awaitReady(ctx, report)
+			report()
 		} else if wasTerminal && s.active.leaseID == "" && s.failure == "" && ctx.Err() == nil {
 			// Publish a fresh key before a long idle interval after Stop access.
-			s.heartbeat(ctx, client, id)
+			report()
 		}
 		if hadJob && s.actions.job == nil {
 			// Publish availability promptly after the final report and cleanup.
 			continue
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case result := <-s.actions.done:
-			s.actions.finish(result)
-		case <-time.After(s.delay(idle)):
-		}
+		s.wait(ctx, idle)
 	}
 }
 
-func (s *session) delay(idle time.Duration) time.Duration {
-	delay := min(max(idle, time.Second), maxIdleInterval)
-	// Allow multiple polls within the 90-second action pickup window.
-	if s.actions.job != nil {
-		delay = min(delay, 5*time.Second)
+// wait returns when the next report is due.
+func (s *session) wait(ctx context.Context, idle time.Duration) {
+	select {
+	case <-ctx.Done():
+	case result := <-s.actions.done:
+		s.actions.finish(result)
+	case result := <-s.names.done:
+		s.names.finish(result)
+	case s.socket = <-s.opened:
+		// Report at once to pick up anything requested while disconnected.
+	case <-s.woken():
+	case <-s.lost():
+		s.disconnected()
+	case <-time.After(s.delay(idle)):
 	}
-	if s.actions.catalog != nil {
+}
+
+// delay bounds the wait for the next report. The Worker announces new work over
+// a socket, so only a polling device has to look for it.
+func (s *session) delay(idle time.Duration) time.Duration {
+	delay := min(max(idle, time.Second), maxPollInterval)
+	if s.socket != nil {
+		delay = connectedInterval
+	} else if s.actions.catalog != nil {
+		// Allow multiple polls within the 90-second action pickup window.
 		delay = min(delay, maxActionInterval)
 	}
-	if s.active.leaseID != "" || s.failure != "" {
+	if s.actions.job != nil || s.actions.progress != nil {
+		delay = min(delay, jobInterval)
+	}
+	if s.active.leaseID != "" || s.failure != "" || s.faulted {
 		return min(delay, activeInterval)
 	}
 	return delay
@@ -203,6 +244,7 @@ func (s *session) heartbeat(ctx context.Context, client heartbeatClient, id stri
 		return
 	}
 	s.icons = transport.LiteIcons{}
+	s.faulted = report.Status.Error != ""
 	s.apply(ctx, response.LiteGrant, requested)
 	s.actions.receive(ctx, response.Action)
 	s.names.receive(ctx, s.cfg.NameHandler, response.Rename)
@@ -352,6 +394,9 @@ func (s *session) status(ctx context.Context) telemetry.ConnectionStatus {
 		return telemetry.ConnectionStatus{Error: "cloudflared stopped"}
 	// Both probes can block while the connector exits or its watchdog fires.
 	case !s.process.ready(ctx) || !s.running() || s.active.expires <= time.Now().UnixMilli():
+		if s.starting {
+			return telemetry.ConnectionStatus{} // Not a failure yet.
+		}
 		return telemetry.ConnectionStatus{Error: "cloudflared not ready"}
 	case s.active.ssh() && (!s.access.authorized(ctx, s.active.authorization) || !s.running()):
 		return telemetry.ConnectionStatus{Error: "SSH authorization unavailable"}
@@ -360,15 +405,26 @@ func (s *session) status(ctx context.Context) telemetry.ConnectionStatus {
 	}
 }
 
-func (s *session) awaitReady(ctx context.Context) {
+// awaitReady gives a new connector time to connect. It calls report when the
+// Worker asks for one or the socket ends, which can withdraw the lease.
+func (s *session) awaitReady(ctx context.Context, report func()) {
 	ctx, cancel := context.WithTimeout(ctx, readinessTimeout)
 	defer cancel()
+	s.starting = true
+	defer func() { s.starting = false }()
 	for s.running() && !s.process.ready(ctx) {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.process.done:
 			return
+		case <-s.lost():
+			s.disconnected()
+			if s.running() {
+				report()
+			}
+		case <-s.woken():
+			report()
 		case <-time.After(probeInterval):
 		}
 	}

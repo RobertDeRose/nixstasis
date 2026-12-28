@@ -4,15 +4,15 @@ import { day, onlineWindow } from "./constants.ts";
 import { ipLiteral, parseUplink } from "./operator.ts";
 
 /** Compares public addresses by a daily digest without returning them to operators. */
-export async function networkHint(req: Request, env: Env) {
-	const ip = ipLiteral(req.headers.get("CF-Connecting-IP"));
+export async function networkHint(env: Env, address: string | null) {
+	const ip = ipLiteral(address);
 	if (!ip || !env.TUNNEL_SEED) return null;
 	return (
 		await hmacSha256(env.TUNNEL_SEED, "lite:network:" + Math.floor(Date.now() / day) + ":" + ip)
 	).toHex();
 }
 
-/** Derives a separate encryption key once per heartbeat or list request. */
+/** Derives an encryption key for uplinks that differs from every other use of the seed. */
 export async function networkKey(env: Env) {
 	if (!env.TUNNEL_SEED) return null;
 	const bytes = await hmacSha256(env.TUNNEL_SEED, "lite:uplink:v1");
@@ -21,13 +21,13 @@ export async function networkKey(env: Env) {
 
 /** Binds encrypted details to this heartbeat. Stores only the digest without an uplink. */
 export async function sealNetwork(
-	req: Request,
 	env: Env,
 	id: string,
 	seen: number,
+	address: string | null,
 	value: unknown,
 ) {
-	const hint = await networkHint(req, env);
+	const hint = await networkHint(env, address);
 	const uplink = parseUplink(value);
 	if (!uplink) return hint;
 	const key = await networkKey(env);
@@ -41,18 +41,12 @@ export async function sealNetwork(
 	return (hint ?? "") + "." + iv.toBase64() + "." + new Uint8Array(data).toBase64();
 }
 
-/** Reads only fresh approved devices after the list query enforces scope. Hints never grant access. */
-export async function networkView(
-	d: Pick<Device, "network" | "status" | "last_seen" | "id">,
-	key: CryptoKey | null,
-	operatorHint: string | null,
-	now: number,
-) {
-	if (d.status !== "approved" || !d.network || now - d.last_seen > onlineWindow)
-		return { uplink: null, sharedIp: false };
-	const [hint, iv, data] = d.network.split(".");
-	const sharedIp = !!operatorHint && operatorHint === hint;
-	if (!key || !iv || !data) return { uplink: null, sharedIp };
+type StoredNetwork = Pick<Device, "network" | "last_seen" | "id">;
+
+/** Splits a stored record. A rotated seed or damaged row has no readable uplink. */
+async function openNetwork(d: StoredNetwork, key: CryptoKey | null) {
+	const [hint, iv, data] = (d.network ?? "").split(".");
+	if (!key || !iv || !data) return { hint, uplink: null };
 	try {
 		const plain = await crypto.subtle.decrypt(
 			{
@@ -63,9 +57,40 @@ export async function networkView(
 			key,
 			Uint8Array.fromBase64(data),
 		);
-		return { uplink: parseUplink(JSON.parse(new TextDecoder().decode(plain))), sharedIp };
+		return { hint, uplink: parseUplink(JSON.parse(new TextDecoder().decode(plain))) };
 	} catch {
-		// A rotated seed or damaged row must not prevent the rest of the list from loading.
-		return { uplink: null, sharedIp };
+		return { hint, uplink: null };
 	}
+}
+
+/**
+ * Compares a stored record with a new report. Sealing the report again always gives a different
+ * record, so this compares the contents. The digest also changes once a day.
+ */
+export async function sameNetwork(
+	env: Env,
+	d: StoredNetwork,
+	address: string | null,
+	value: unknown,
+) {
+	const { hint, uplink } = await openNetwork(d, await networkKey(env));
+	const next = parseUplink(value);
+	return (
+		hint === ((await networkHint(env, address)) ?? "") &&
+		uplink?.ip === next?.ip &&
+		uplink?.interface === next?.interface
+	);
+}
+
+/** Reads only fresh approved devices after the list query enforces scope. Hints never grant access. */
+export async function networkView(
+	d: StoredNetwork & Pick<Device, "status">,
+	key: CryptoKey | null,
+	operatorHint: string | null,
+	now: number,
+) {
+	if (d.status !== "approved" || !d.network || now - d.last_seen > onlineWindow)
+		return { uplink: null, sharedIp: false };
+	const { hint, uplink } = await openNetwork(d, key);
+	return { uplink, sharedIp: !!operatorHint && operatorHint === hint };
 }

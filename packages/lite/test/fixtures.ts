@@ -6,7 +6,7 @@ import {
 	reset,
 	type D1Migration,
 } from "cloudflare:test";
-import { beforeEach, expect, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, vi } from "vite-plus/test";
 import { generateKeyPair, SignJWT } from "jose";
 import { runInput } from "../dashboard/state.js";
 import worker from "../src/index.ts";
@@ -15,10 +15,18 @@ import { hash } from "../src/common.ts";
 import { accessReady } from "../src/access.ts";
 import { provision } from "../src/broker.ts";
 
+const background: Promise<unknown>[] = [];
+// Unlike the context's method, the imported waitUntil is not tracked by the test runner.
+vi.mock("cloudflare:workers", async (orig) => ({
+	...(await orig<typeof import("cloudflare:workers")>()),
+	waitUntil: (promise: Promise<unknown>) => void background.push(promise),
+}));
 vi.mock("../src/access.ts", async (orig) => ({
 	...(await orig<typeof import("../src/access.ts")>()),
 	accessReady: vi.fn(),
 }));
+// Spares would replace the provisioning that most tests observe.
+vi.mock("../src/spares.ts", () => ({ prepare: vi.fn() }));
 vi.mock("../src/broker.ts", () => ({ provision: vi.fn(), retire: vi.fn() }));
 vi.mock("jose", async (orig) => {
 	const actual = await orig<typeof import("jose")>();
@@ -105,6 +113,11 @@ async function enroll() {
 	return { id, path, beat };
 }
 
+// A push that outlives its test would reach into the next one.
+afterEach(async () => {
+	await Promise.all(background.splice(0));
+});
+
 beforeEach(async () => {
 	await reset();
 	config = {
@@ -145,6 +158,29 @@ const identifying = {
 	label: "AP-4821",
 	host: "apollo-4821.local",
 };
+// Real SSH wire layout, deterministic public bytes and no corresponding private keys.
+const edKey = (byte: number) =>
+	"ssh-ed25519 " + btoa("\0\0\0\x0bssh-ed25519\0\0\0\x20" + String.fromCharCode(byte).repeat(32));
+const host = edKey(1);
+const ephemeral = edKey(2);
+const sshReport = {
+	...present,
+	capabilities: [...present.capabilities, "cloudflare-ssh-v1"],
+	ssh_host_key: host,
+};
+const sshOperator = "tech@example.com";
+
+async function sshFixture() {
+	const unit = await enroll();
+	config.OPERATORS = JSON.stringify({
+		...JSON.parse(config.OPERATORS),
+		[sshOperator]: { scope: "lab", ssh: true },
+	});
+	expect((await call(unit.beat, sshReport, runtime)).status).toBe(200);
+	const fingerprint = (await devices(admin))[0].ssh?.fingerprint;
+	return { ...unit, fingerprint };
+}
+
 export {
 	confirmation,
 	config,
@@ -166,4 +202,10 @@ export {
 	identifying,
 	quick,
 	audience,
+	edKey,
+	host,
+	ephemeral,
+	sshReport,
+	sshOperator,
+	sshFixture,
 };

@@ -11,11 +11,31 @@ The Worker decides who can connect. The agent controls which local service the t
   and the assertion expiry on leases. This lets heartbeat and cleanup handlers recheck the current
   mapping without retaining sign-in tokens.
   `src/devices.ts`, `src/identify.ts` and `src/ssh.ts`
-  handle enrollment, heartbeats, physical signals and host key approval.
+  handle enrollment, physical signals and host key approval.
+- `src/checkin.ts` authenticates each heartbeat, stores the report and returns the device's current work. It first
+  reads the row for the approved device and credential digest. If the report matches that row, the
+  device has no lease and `last_seen` is recent, it skips the write. Otherwise a single
+  update authenticates again and applies the conditional columns. The stored uplink never encrypts to the same value
+  twice, so `src/network.ts` decrypts it to compare. `refreshAge` sets what counts as recent for each path, so
+  a skipped write can never push the next recorded check-in past the online window.
+- `src/socket.ts` holds each device's outbound WebSocket in its own Durable Object, addressed by the device ID.
+  The object passes every report to the same check-in as HTTP, so an open socket grants nothing. It uses
+  the WebSocket Hibernation API and no storage. The socket's attachment keeps the device ID, credential digest and
+  public address. `src/push.ts` asks a device to check in after a lease opens or closes, an action is queued or
+  a rename is saved, and closes the socket when an administrator revokes the device. A push never carries a decision. It
+  runs in the background with `waitUntil`, so the operator's request neither waits for it nor fails with it. An attempt
+  that fails or takes longer than five seconds is repeated, at most twice. Cleanup that clears a browser terminal key
+  also asks for a check-in, because only the device can offer a key again.
 - `src/leases.ts` reserves devices and issues grants. `src/broker.ts` creates and retires Cloudflare resources.
+  `src/spares.ts` publishes a spare session per route for each operator who has the dashboard open, because Cloudflare
+  can take a minute to publish one. A spare is a `leases` row without a device. It uses the same creation, cleanup and
+  retry steps, and its Access policy already names its only operator. `open` assigns it to a device with the
+  same conditions as a new reservation. Without a matching spare, `open` publishes a new session. Each session serves one
+  reservation and is then retired.
   `src/access.ts` validates web paths and checks the public Access sign-in route. Heartbeats schedule
-  these checks with `waitUntil` so propagation delays cannot block device grants. Only an active,
-  unexpired reservation can record a successful check.
+  these checks with `waitUntil` so propagation delays cannot block device grants. The first check waits ten
+  seconds after provisioning. A check before public DNS has the new hostname makes Cloudflare remember it as
+  missing for about 90 seconds. Only an active, unexpired reservation can record a successful check.
   In `migrations/0001_mini.sql`, `devices` holds credential hashes, scope, capabilities, labels, hostnames,
   the encrypted uplink, the daily network digest and the reported and pinned SSH keys.
   `src/network.ts` binds each encrypted address to the device ID and heartbeat time. The scoped list
@@ -32,7 +52,7 @@ The Worker decides who can connect. The agent controls which local service the t
   `dashboard/profile.js` loads the profile once per Access session. It discards replies and
   photo callbacks after the account, scope or session changes. Profile fields never grant access.
 - `src/icons.ts` prepares the optional change to the default and dark icons in `device_icons` and
-  checks the approved scope when serving either image. `src/devices.ts` executes the mutation immediately
+  checks the approved scope when serving either image. `src/checkin.ts` executes the mutation immediately
   after the authenticated heartbeat update in one transaction so SQLite `changes()` guards the write. The device list includes only digests. The dashboard requests the current theme's image as
   rows come into view and switches images when the dashboard or system theme changes.
 - `src/actions.ts` validates device registrations and handles scoped requests. `migrations/0002_actions.sql`
@@ -87,7 +107,10 @@ The Worker decides who can connect. The agent controls which local service the t
   before the first paint on the dashboard and connection page. `dashboard/theme.js` handles changes
   and keeps tabs in sync. `dashboard.css` follows Full's default Coherent Current colors in both modes.
   `test/theme.test.mjs` checks them against the server's `assets/css/app.css`.
-- In `packages/client/internal/lite`, `poll.go` coordinates grants, `grant.go` validates routes,
+- In `packages/client/internal/lite`, `poll.go` coordinates grants and alone owns the session state. `link.go` opens
+  the [device socket](../reference/lite.md#device-socket), reconnects with increasing random delays and hands each
+  connection to the poll loop. The loop reports over the socket while one is open and over HTTP otherwise.
+  `grant.go` validates routes,
   `connector_linux.go` supervises `cloudflared` and `ssh.go` checks SSH readiness.
   `terminal.go` manages the in-memory browser key, validates join tickets and bridges one WebSocket
   to a pinned local SSH shell. A bounded queue separates SSH writes from WebSocket reads so the
@@ -105,9 +128,10 @@ The Worker decides who can connect. The agent controls which local service the t
   pending proof locally. With `lite.enabled`, `nixstasis poll` enters `lite.Run` before periodic script discovery or
   command handling. A local button handler invokes `nixstasis button-pressed`.
 - [Client Transport](client-transport.md) sends registration, heartbeat and button requests to
-  `/api/v1/devices/`. Heartbeats advertise `cloudflare-web-v1` and optionally `actions-v1`,
-  `cloudflare-ssh-v1` and `browser-ssh-v1`. The HTTP connection trace captures the local TCP address
-  and its unique interface owner for the next heartbeat, including on reused connections.
+  `/api/v1/devices/` and opens the device socket there. Heartbeats advertise `cloudflare-web-v1` and optionally
+  `actions-v1`, `cloudflare-ssh-v1` and `browser-ssh-v1`. A socket reports its own local TCP address and that address's
+  unique interface owner. Over HTTP a connection trace captures both for the next heartbeat, including on
+  reused connections.
   Enrollment interface selection stays independent of routing.
 - The dashboard reads the [device list](../reference/lite.md#device-list) and posts [actions](../reference/lite.md#actions).
   `dashboard/access-menu.js` offers the permitted browser destinations. `dashboard/launch.js` passes
@@ -130,12 +154,14 @@ The Worker decides who can connect. The agent controls which local service the t
   Approval binds the proposed runtime token. A retry cannot substitute another token. Subsequent
   device requests require the runtime credential.
 - Operator actions require a verified Access identity and an individual or group role under the
-  [operator map rules](../reference/lite.md#operator-map). Writes require a matching origin
-  and `X-Lite-Action: 1`. Administrators can pin host keys. Opening SSH also requires explicit `ssh` permission.
+  [operator map rules](../reference/lite.md#operator-map). Actions are POST requests that require a matching origin
+  and `X-Lite-Action: 1`. The only GET request that creates anything is the device list, which prepares the
+  verified operator's own spare sessions. Administrators can pin host keys. Opening SSH also requires explicit `ssh` permission.
   The Worker rechecks scope and any required SSH permission before issuing a grant. Network hints, button presses and
   visit selections confer no permissions.
 - Web and SSH share a single reservation per device. The broker verifies the operator's Entra policy before
-  publishing DNS. Ownership requires matching Access subject and email for disclosure and closing.
+  publishing DNS. A spare session has no connector and appears in no list. The Worker rechecks the operator's permissions
+  when a device takes it. Ownership requires matching Access subject and email for disclosure and closing.
   Scoped administrators can also stop other leases. Only the owner receives connection details after a
   matching readiness report and Access check. SSH requires the pinned device key and the exact temporary operator key.
 - The agent limits routes to locally configured loopback web origins, the dedicated SSH listener or its browser

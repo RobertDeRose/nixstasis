@@ -32,7 +32,7 @@ class WorkflowTest(unittest.TestCase):
         concurrency = RELEASE_WORKFLOW["concurrency"]
         assert concurrency["cancel-in-progress"] is False
         assert concurrency["queue"] == "max"
-        assert "prerelease" in concurrency["group"] and "release" in concurrency["group"]
+        assert concurrency["group"] == "${{ github.event_name == 'push' && 'prerelease' || 'release' }}"
 
     def test_publish_requires_approval_and_every_job(self):
         """Stable publication needs approval; dev prereleases run automatically without the release environment."""

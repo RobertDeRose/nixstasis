@@ -200,5 +200,6 @@ cannot sign rebased commits. A pull request needs passing `validate`, `server-te
 resolved review threads. Never push directly to `dev` and never create a merge commit; local merges stay
 fast-forward only.
 
-`main` moves only through the Release workflow, which fast-forwards it to a validated `dev` commit and tags the
-release. Never push to `main` or create `v*` tags directly; see `website/docs/development/releasing.md`.
+Every `dev` push automatically publishes a validated prerelease. Only an approved manual Release run on `dev`
+fast-forwards `main` and tags a stable release. Never push to `main` or create `v*` tags directly.
+See `website/docs/development/releasing.md`.

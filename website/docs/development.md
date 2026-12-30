@@ -17,7 +17,7 @@ does not establish native support for that platform, and native client packaging
   and published [results](development/e2e/results.md).
 - [Local Stack](development/local-stack.md): running the full stack with device simulators, and the deployment
   contract checks.
-- [Releasing](development/releasing.md): cutting a release from `dev` to `main`.
+- [Releasing](development/releasing.md): automatic `dev` prereleases and approved promotions to `main`.
 - [GitHub Pages Deployment](development/github-pages.md): enabling and running the documentation site deployment.
 
 ## Local stack

@@ -1,21 +1,5 @@
 import ApexCharts from "../../vendor/apexcharts"
-
-// Resolve a theme colour to hex through the cascade. Reading the custom property
-// directly returns its raw text, such as light-dark(...), which ApexCharts cannot parse.
-const cssColor = (name, fallback) => {
-  const probe = document.createElement("span")
-  probe.style.display = "none"
-  probe.style.color = `var(${name}, ${fallback})`
-  document.body.appendChild(probe)
-  const channels = getComputedStyle(probe).color.match(/\d+(\.\d+)?/g)
-  probe.remove()
-
-  if (!channels) {
-    return fallback
-  }
-
-  return `#${channels.slice(0, 3).map((n) => Math.round(Number(n)).toString(16).padStart(2, "0")).join("")}`
-}
+import {cssColor} from "../css_color"
 
 // Resolves a var(--token) colour to hex; any other colour passes through.
 const resolveColor = (color) => {

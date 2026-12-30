@@ -5,7 +5,9 @@ import test from "node:test";
 
 test("Lite uses Full's default day and night colors", () => {
 	const full = readFileSync(new URL("../../server/assets/css/app.css", import.meta.url), "utf8");
-	const lite = readFileSync(new URL("../dashboard.css", import.meta.url), "utf8");
+	const lite = ["theme.css", "dashboard.css", "terminal/terminal.css"]
+		.map((path) => readFileSync(new URL("../" + path, import.meta.url), "utf8"))
+		.join("\n");
 	const themes = new Map();
 	for (const [, block] of full.matchAll(/@plugin\s+"[^"]*daisyui-theme"\s*\{([^}]+)\}/g)) {
 		const name = block.match(/name:\s*"([^"]+)"/)?.[1];

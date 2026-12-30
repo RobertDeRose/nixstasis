@@ -6,7 +6,7 @@ import { updateActivity } from "./activity.js";
 import { updateBulk } from "./bulk.js";
 import { browserUrl, launchChoice } from "./launch.js";
 import { actionStatus, menuItems, updateProgress } from "./actions.js";
-import { child, el, message, text } from "./dom.js";
+import { child, el, message, pageTitle, text } from "./dom.js";
 import {
 	operatorLabels,
 	accessKind,
@@ -424,8 +424,7 @@ export function render(view) {
 	if (!selected && !detail.hidden) clearInactive(detail);
 	finder.hidden = activity || !!selected;
 	el("activity").hidden = !activity;
-	document.title =
-		(activity ? "Activity" : page === "#review" ? "Review" : "Devices") + " · Nixstasis Lite";
+	pageTitle(activity ? "Activity" : page === "#review" ? "Review" : "Devices");
 	const refresh = el("refresh");
 	refresh.title = activity ? "Refresh activity" : "Refresh devices";
 	refresh.setAttribute("aria-label", refresh.title);

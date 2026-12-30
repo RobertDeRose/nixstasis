@@ -55,7 +55,7 @@ export type Route = Pick<Lease, "id" | "kind" | "hostname" | "aud"> & { provisio
  * @return False for a hostname that is too new, and on propagation delays, malformed redirects or network errors.
  */
 export async function accessReady(
-	env: Pick<Env, "ACCESS_TEAM" | "TUNNEL_ZONE">,
+	env: Pick<Env, "ACCESS_TEAM" | "TUNNEL_ZONE" | "LEASE_PREFIX">,
 	lease: Route,
 	path: string,
 ) {
@@ -106,7 +106,7 @@ export async function accessReady(
 			await page.body?.cancel();
 			return false;
 		}
-		return await namesApplication(page, leaseName(id));
+		return await namesApplication(page, leaseName(env.LEASE_PREFIX, id));
 	} catch {
 		return false;
 	}

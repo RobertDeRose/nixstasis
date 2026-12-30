@@ -1,7 +1,7 @@
 /** @fileoverview Isolated SSH terminal. One foreground shell per authorized lease. */
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { child, el, text } from "../dashboard/dom.js";
+import { child, el, pageTitle, text } from "../dashboard/dom.js";
 import { postAction, postDevice } from "../dashboard/api.js";
 import { uuid, leaseHost } from "../src/constants.ts";
 
@@ -10,6 +10,16 @@ const screen = el("screen");
 const stop = el("stop", HTMLButtonElement);
 const retry = el("retry", HTMLButtonElement);
 const status = el("status");
+/**
+ * @param {string} token Color token from theme.css.
+ * @return {string} The color as the browser resolves it, because xterm.js cannot read light-dark().
+ */
+function color(token) {
+	screen.style.color = "var(" + token + ")";
+	const value = getComputedStyle(screen).color;
+	screen.style.color = "";
+	return value;
+}
 const terminal = new Terminal({
 	cursorBlink: true,
 	fontSize: matchMedia("(max-width:540px)").matches ? 13 : 15,
@@ -17,10 +27,10 @@ const terminal = new Terminal({
 	scrollback: 2500,
 	allowProposedApi: false,
 	theme: {
-		background: "#061322",
-		foreground: "#d8edf6",
-		cursor: "#4bded1",
-		selectionBackground: "#1d4c5a",
+		background: color("--color-base-100"),
+		foreground: color("--color-base-content"),
+		cursor: color("--color-primary"),
+		selectionBackground: color("--color-base-300"),
 	},
 });
 const fit = new FitAddon();
@@ -140,7 +150,7 @@ async function connect() {
 		policy.httpEquiv = "Content-Security-Policy";
 		policy.content = "connect-src 'self' wss://" + join.hostname;
 		document.head.append(policy);
-		document.title = join.name + " · SSH · Nixstasis Lite";
+		pageTitle(join.name + " · SSH");
 		text(el("identity"), "nixstasis-support" + (join.host ? " @ " + join.host : ""));
 		stop.hidden = false;
 		terminal.reset();

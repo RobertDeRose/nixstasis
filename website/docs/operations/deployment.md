@@ -38,18 +38,23 @@ trusts `X-Token-*` claims only together with the `NIXSTASIS_PROXY_AUTH_TOKEN` cr
 
 6. Confirm the stack with [Health Checks](health-checks.md).
 
+To show your own name, logo and colors, see [White Labeling](white-labeling.md).
+
 ## Hostnames
 
 | Host                                        | Serves                                                                           |
 |---------------------------------------------|----------------------------------------------------------------------------------|
-| `nixstasis.<base-domain>`                   | The operator UI and the device and E2E APIs.                                     |
+| `PHX_HOST`                                  | The operator UI and the device and E2E APIs.                                     |
 | `auth.<base-domain>`                        | AuthCrunch sign-in and OIDC callbacks.                                           |
 | `frp-admin.<base-domain>`                   | The FRPS dashboard, for `nixstasis/admin` only, behind FRPS's own login as well. |
 | `atom-<normalized-device-id>.<base-domain>` | Device remote access through FRPS, with certificates approved by `check_domain`. |
 
+`PHX_HOST` is `nixstasis.<base-domain>` in the example settings and can be any other direct subdomain that is not reserved.
+See [Deployment Configuration](../reference/deployment-configuration.md#phoenix).
+
 ## Managed devices
 
-Devices point their API URL at `https://nixstasis.<base-domain>`; see
+Devices point their API URL at `https://<PHX_HOST>`; see
 [Client Installation](client-installation.md). They verify certificates, so a deployment that uses a private CA must
 install its public certificate on each device.
 

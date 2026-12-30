@@ -140,6 +140,7 @@ if [ ! -f "$ENV_FILE" ]; then
   fail "missing env file: $ENV_FILE"
 fi
 
+require_env_value PHX_HOST
 require_env_value AUTHORIZED_ROLES
 require_env_value AUTHORIZED_GROUPS
 require_env_value NIXSTASIS_VIEWER_GROUPS

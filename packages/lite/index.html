@@ -9,18 +9,20 @@
 		/>
 		<meta name="referrer" content="same-origin" />
 		<meta name="color-scheme" content="light dark" />
-		<link rel="icon" href="../server/priv/static/images/logo.svg" />
+		<meta name="application-name" content="%BRAND_NAME%" />
+		<link rel="icon" type="image/png" href="/brand/favicon.png" />
 		<link rel="license" href="../server/priv/static/fonts/noto-sans/OFL.txt" />
-		<title>Devices · Nixstasis Lite</title>
+		<title>Devices · %BRAND_NAME%</title>
 		<script src="/appearance.js"></script>
 		<link rel="stylesheet" href="./dashboard.css" />
+		<link rel="stylesheet" href="/brand/theme.css" />
 		<script type="module" src="./dashboard.js"></script>
 	</head>
 	<body>
 		<header class="sidebar">
 			<a class="brand flex" href="#devices">
-				<img src="../server/priv/static/images/logo.svg" alt="" width="40" height="42" />
-				<span>Nixstasis <small>Lite</small></span>
+				<img src="/brand/logo.svg" alt="" width="40" height="42" />
+				<span>%BRAND_NAME%<small>%BRAND_TAGLINE%</small></span>
 			</a>
 			<nav aria-label="Dashboard">
 				<a href="#devices" aria-current="page"
@@ -393,6 +395,16 @@
 				</div>
 			</section>
 			<div id="live" role="status" class="visually-hidden"></div>
+			<!-- White-labeled deployments must keep this link. -->
+			<footer>
+				Powered by
+				<a
+					href="https://github.com/RobertDeRose/nixstasis"
+					target="_blank"
+					rel="noopener noreferrer"
+					>Nixstasis</a
+				>
+			</footer>
 		</main>
 
 		<div id="access-options" popover="auto" role="group" aria-label="Open in a new tab">

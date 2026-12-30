@@ -25,6 +25,11 @@ services:
       NIXSTASIS_PROXY_AUTH_TOKEN: ${NIXSTASIS_PROXY_AUTH_TOKEN}
       FRPS_TCPMUX_PORT: ${FRPS_TCPMUX_PORT}
       NIXSTASIS_SSH_FRP_HOST: ${NIXSTASIS_SSH_FRP_HOST:-frps}
+      NIXSTASIS_BRAND_NAME: ${NIXSTASIS_BRAND_NAME:-}
+      NIXSTASIS_BRAND_TAGLINE: ${NIXSTASIS_BRAND_TAGLINE:-}
+      NIXSTASIS_BRAND_DIR: ${NIXSTASIS_BRAND_DIR:+/brand}
+    volumes:
+      - ${NIXSTASIS_BRAND_DIR:-../../packages/server/priv/brand}:/brand:ro
     ports:
       - "${PHOENIX_BIND_HOST:-127.0.0.1}:${PORT:-4000}:${PORT:-4000}"
     depends_on:
@@ -36,14 +41,16 @@ services:
     networks:
       default:
         aliases:
-          - nixstasis.${BASE_DOMAIN}
+          - ${PHX_HOST}
     image: ${NIXSTASIS_CADDY_IMAGE_REF:-nixstasis-caddy:dev}
     build:
       context: ../../packages/caddy
       dockerfile: Dockerfile
     environment:
       PORT: ${PORT:-4000}
+      PHX_HOST: ${PHX_HOST}
       BASE_DOMAIN: ${BASE_DOMAIN}
+      NIXSTASIS_BRAND_NAME: ${NIXSTASIS_BRAND_NAME:-Nixstasis}
       ACME_EMAIL: ${ACME_EMAIL:-}
       CLIENT_ID: ${CLIENT_ID}
       CLIENT_SECRET: ${CLIENT_SECRET}
@@ -62,6 +69,8 @@ services:
       - "${BIND_HOST:-0.0.0.0}:443:443"
     volumes:
       - ${CADDY_CONFIG:-./caddy/Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ./caddy/portal.css:/etc/caddy/portal.css:ro
+      - ${NIXSTASIS_BRAND_DIR:-../../packages/server/priv/brand}:/brand:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
@@ -123,7 +132,7 @@ services:
         FRP_LINUX_AMD64_SHA256: ${FRP_LINUX_AMD64_SHA256}
         FRP_LINUX_ARM64_SHA256: ${FRP_LINUX_ARM64_SHA256}
     environment:
-      NIXSTASIS_API_URL: ${NIXSTASIS_API_URL:-https://nixstasis.${BASE_DOMAIN}}
+      NIXSTASIS_API_URL: ${NIXSTASIS_API_URL:-https://${PHX_HOST}}
       NIXSTASIS_FRP_SERVER_ADDR: frps
       NIXSTASIS_FRP_SERVER_PORT: ${FRPS_BIND_PORT}
       NIXSTASIS_FRP_HTTP_LOCAL_ADDR: ${NIXSTASIS_FRP_HTTP_LOCAL_ADDR:-127.0.0.1:443}

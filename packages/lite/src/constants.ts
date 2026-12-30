@@ -20,9 +20,16 @@ export const enrollmentKey = /^[!-~]{16,128}$/;
 export const pairingCode = /^[a-fA-F\d]{12}$/;
 /** Canonical lowercase identifier shared by Lite devices, leases and events. */
 export const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
-/** Stable Cloudflare resource name for provisioning, login checks and cleanup. */
-export function leaseName(id: string) {
-	return "nixstasis-lite-" + id;
+/** Lowercase text that starts Cloudflare resource names and needs no escaping on the Access login page. */
+const leasePrefix = /^[a-z\d][a-z\d-]{0,30}-$/;
+/**
+ * Stable Cloudflare resource name for provisioning, login checks and cleanup.
+ * @param prefix The deployment's LEASE_PREFIX setting.
+ * @throws When the prefix is invalid.
+ */
+export function leaseName(prefix: string, id: string) {
+	if (!leasePrefix.test(prefix)) throw new Error("Invalid LEASE_PREFIX");
+	return prefix + id;
 }
 /** Cloudflare account, zone and DNS record identifiers. */
 export const dnsId = /^[\da-f]{32}$/i;

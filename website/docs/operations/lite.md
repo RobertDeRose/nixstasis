@@ -91,6 +91,8 @@ WEB_PATHS: bindings.json<Record<string, string>>({
 Leave `lite.origin` on the device as a bare loopback origin. Unlisted devices open at `/`.
 Update the map if a replacement enrollment receives a new UUID.
 
+To show your own name, logo and colors, follow [Brand Lite](white-labeling.md#brand-lite) before you build.
+
 ### Name a dashboard group
 
 To give a scope a readable name, set `SCOPE_NAMES` in the Worker's `env` configuration. For example,
@@ -794,7 +796,8 @@ To disable SSH, close the lease, set `lite.ssh_enabled: false`, restart the poll
   Directory changes alone do not update claims already issued. Removing an individual entry alone
   can leave standard access through a group. If a bad map disabled access, correct and republish it.
   Request fresh leases for withdrawn sessions.
-- **The tunnel seed, zone or account changes.** First [retire every session](#change-the-tunnel-seed-zone-or-account).
+- **The tunnel seed, zone, account or lease prefix changes.** First
+  [retire every session](#change-the-tunnel-seed-zone-account-or-lease-prefix).
 - **A device stays reserved.** Use the following read-only queries in the bound D1 database. Correlate
   the device and lease IDs with [audit events](../reference/lite.md#audit-events). A row without a device is a spare session.
 
@@ -810,10 +813,11 @@ enrollment. The Worker continues cleanup after revocation. Leave the lease row i
 can find the remaining resources. Allow a second pass after interrupted creation. Confirm the lease row
 disappears. For a device, `closed` also appears in the audit log. A spare session writes no audit events.
 
-### Change the tunnel seed, zone or account
+### Change the tunnel seed, zone, account or lease prefix
 
 A session works only with the seed it was created with, and the Worker cannot clean up sessions in a zone or account
-that it no longer uses. Retire every session before you change `TUNNEL_SEED`, `TUNNEL_ZONE` or the Cloudflare account:
+that it no longer uses or under a name that it no longer expects. Retire every session before you change `TUNNEL_SEED`,
+`TUNNEL_ZONE`, `LEASE_PREFIX` or the Cloudflare account:
 
 1. Ask operators to stop access and close every dashboard tab until you finish. Pause any script that requests the device
    list. Each of these requests prepares missing [spare sessions](../reference/lite.md#spare-sessions).

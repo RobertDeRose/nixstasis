@@ -22,4 +22,5 @@ Use an isolated development account for any integration that can create or remov
 
 - [Deploy Lite, enroll devices and open web or SSH access](../../website/docs/operations/lite.md)
 - [Worker bindings, device configuration, APIs and local actions](../../website/docs/reference/lite.md)
+- [Your own name, logo and colors](../../website/docs/operations/white-labeling.md)
 - [Worker, dashboard and client architecture](../../website/docs/modules/lite.md)

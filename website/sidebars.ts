@@ -100,6 +100,7 @@ const sidebars: SidebarsConfig = {
     category('Operations', [
       doc('operations/deployment', 'Deployment'),
       doc('operations/lite', 'Operate Nixstasis Lite'),
+      doc('operations/white-labeling', 'White Labeling'),
       doc('operations/client-installation', 'Client Installation'),
       doc('operations/backup-restore', 'Backup And Restore'),
       doc('operations/secret-rotation', 'Secret Rotation'),

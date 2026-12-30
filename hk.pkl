@@ -118,7 +118,8 @@ local linters = new Mapping<String, Step> {
     glob = List(
       "packages/lite/**",
       "packages/server/assets/css/app.css",
-      "packages/server/priv/static/images/logo.svg",
+      "packages/server/priv/brand/**",
+      "examples/brand/**",
       "packages/server/priv/static/fonts/noto-sans/**"
     )
     check = "mise run lite:check"

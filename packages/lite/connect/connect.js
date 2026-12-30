@@ -1,6 +1,6 @@
 /** @fileoverview Wait in the foreground tab for the exact reservation requested from the list. */
 import { fetchDevices, postAction } from "../dashboard/api.js";
-import { child, el, text } from "../dashboard/dom.js";
+import { child, el, pageTitle, text } from "../dashboard/dom.js";
 import { browserUrl, launchDevice, takeLaunch } from "../dashboard/launch.js";
 import { accessStatus, name } from "../dashboard/state.js";
 import { bindTheme } from "../dashboard/theme.js";
@@ -20,7 +20,7 @@ async function connect() {
 	const initial = await fetchDevices(controller.signal);
 	const device = launchDevice(initial, job);
 	const title = (job.action === "open" ? "Web UI" : "SSH terminal") + " · " + name(device);
-	document.title = title + " · Nixstasis Lite";
+	pageTitle(title);
 	text(heading, title);
 	text(progress, "Preparing access…");
 	const { lease } = await postAction(job.id, job.action, {});

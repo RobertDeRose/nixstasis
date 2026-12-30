@@ -10,7 +10,7 @@ auth.{$BASE_DOMAIN} {
   respond "Local dev/test mode uses loopback-only access and Phoenix local auth fallback." 200
 }
 
-nixstasis.{$BASE_DOMAIN} {
+{$PHX_HOST} {
   tls internal
 
   @frp_internal path /internal/frp/*

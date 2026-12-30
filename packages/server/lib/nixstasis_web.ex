@@ -17,7 +17,7 @@ defmodule NixstasisWeb do
   those modules here.
   """
 
-  def static_paths, do: ~w(assets codemirror fonts images favicon.ico robots.txt openapi.yaml)
+  def static_paths, do: ~w(assets brand codemirror fonts images robots.txt openapi.yaml)
 
   def router do
     quote do

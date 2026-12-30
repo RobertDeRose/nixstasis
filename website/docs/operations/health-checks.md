@@ -38,10 +38,10 @@ The server listens only on loopback, and redirects plain HTTP unless the request
 
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Forwarded-Proto: https' \
-  "http://127.0.0.1:${PORT:-4000}/api/v1/check_domain?domain=nixstasis.<base-domain>"
+  "http://127.0.0.1:${PORT:-4000}/api/v1/check_domain?domain=<PHX_HOST>"
 ```
 
-Healthy: `204`. The reserved `nixstasis`, `auth`, and `frp-admin` hosts are always approved.
+Healthy: `204`. `PHX_HOST` and the reserved `auth` and `frp-admin` hosts are always approved.
 
 ## Certificate approval for device hosts
 
@@ -57,7 +57,7 @@ always `401`.
 
 ## Operator sign-in and roles
 
-In a browser, open `https://nixstasis.<base-domain>`. Healthy:
+In a browser, open `https://<PHX_HOST>`. Healthy:
 
 - sign-in completes through AuthCrunch and LiveView pages load without origin or session errors;
 - a `nixstasis/viewer` user cannot start remote access or manage reports, and an operator or admin can;

@@ -8,23 +8,21 @@
 		/>
 		<meta name="referrer" content="no-referrer" />
 		<meta name="color-scheme" content="dark" />
-		<link rel="icon" href="../../server/priv/static/images/logo.svg" />
-		<title>Terminal · Nixstasis Lite</title>
+		<meta name="application-name" content="%BRAND_NAME%" />
+		<link rel="icon" type="image/png" href="/brand/favicon.png" />
+		<title>Terminal · %BRAND_NAME%</title>
 		<link rel="stylesheet" href="./terminal.css" />
+		<link rel="stylesheet" href="/brand/theme.css" />
 		<script type="module" src="./terminal.js"></script>
 	</head>
 	<body>
 		<header>
 			<a id="device" href="/" aria-label="Back to device"
-				><img
-					src="../../server/priv/static/images/logo.svg"
-					width="33"
-					height="36"
-					alt="Nixstasis Lite"
+				><img src="/brand/logo.svg" width="33" height="36" alt="%BRAND_NAME%"
 			/></a>
 			<div class="context">
 				<h1 id="name">SSH terminal</h1>
-				<span id="identity">Nixstasis Lite</span>
+				<span id="identity">%BRAND_NAME%</span>
 			</div>
 			<button type="button" id="stop" hidden>Stop access</button>
 		</header>

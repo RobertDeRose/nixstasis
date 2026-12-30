@@ -24,6 +24,7 @@ import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/nixstasis"
 import topbar from "../vendor/topbar"
+import {cssColor} from "./css_color"
 import ApexChart from "./hooks/apex_charts"
 import IndeterminateCheckbox from "./hooks/indeterminate_checkbox"
 import TerminalHook from "./hooks/terminal"
@@ -557,8 +558,11 @@ const liveSocket = new LiveSocket("/live", Socket, {
 })
 
 // Show progress bar on live navigation and form submits
-topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
-window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
+window.addEventListener("phx:page-loading-start", _info => {
+  // Read the colour each time, because operators can change the palette or mode.
+  topbar.config({barColors: {0: cssColor("--color-primary", "#29d")}, shadowColor: "rgba(0, 0, 0, .3)"})
+  topbar.show(300)
+})
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 window.addEventListener("phx:focus_column_title", event => {
   const id = event?.detail?.id

@@ -37,6 +37,13 @@ defmodule NixstasisWeb.Endpoint do
     only: NixstasisWeb.static_paths()
   )
 
+  # The brand files are not digested, so browsers revalidate them and show a new brand at once.
+  plug(Plug.Static,
+    at: "/brand",
+    from: {Nixstasis.Brand, :dir, []},
+    cache_control_for_etags: "no-cache"
+  )
+
   # Code reloading can be explicitly enabled under the
   # :code_reloader configuration of your endpoint.
   if code_reloading? do

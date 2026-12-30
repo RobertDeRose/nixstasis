@@ -49,6 +49,18 @@ Request and response shapes are in the [OpenAPI Contracts](../reference/openapi/
   authorization itself ([Server Scripts](server-scripts.md)), and the alert LiveViews call `Nixstasis.Monitoring`
   ([Server Monitoring](server-monitoring.md)).
 
+## Brand and theme
+
+- `Nixstasis.Brand` holds the name, tagline and folder from the [brand settings](../operations/white-labeling.md), which
+  `config/runtime.exs` reads at startup. The layouts show them, and `Nixstasis.Notifications.Email` signs alert email with
+  the name.
+- `NixstasisWeb.Endpoint` serves the brand folder at `/brand`. Browsers revalidate those files on every load.
+- `/brand/theme.css` holds unlayered `:root` tokens, which replace the default palette in `assets/css/app.css`. The more
+  specific `:root[data-palette]` and `:root[data-highlight]` rules still apply when an operator picks another palette or
+  highlight.
+- Scripts that need a color use `cssColor` in `assets/js/css_color.js`, which resolves any CSS color to hex.
+- `Layouts.attribution/1` renders the "Powered by Nixstasis" link on every page. No setting removes it.
+
 ## LiveDashboard hooks
 
 The dashboard loads `assets/js/dashboard.js` synchronously so LiveDashboard registers hooks before mounting.

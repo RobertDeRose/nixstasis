@@ -1,5 +1,6 @@
 import Config
 
+alias Nixstasis.Brand
 alias Nixstasis.Deployment
 
 # config/runtime.exs is executed for all environments, including
@@ -21,6 +22,8 @@ alias Nixstasis.Deployment
 if System.get_env("PHX_SERVER") do
   config :nixstasis, NixstasisWeb.Endpoint, server: true
 end
+
+config :nixstasis, :brand, Brand.from_env!()
 
 if config_env() == :prod do
   database_url =
@@ -44,8 +47,6 @@ if config_env() == :prod do
   secret_key_base =
     Deployment.required_env!("SECRET_KEY_BASE")
 
-  host = Deployment.required_env!("PHX_HOST")
-
   port =
     case Deployment.port() do
       4000 ->
@@ -56,6 +57,7 @@ if config_env() == :prod do
     end
 
   base_domain = Deployment.required_env!("BASE_DOMAIN")
+  host = "PHX_HOST" |> Deployment.required_env!() |> Deployment.validate_app_host!(base_domain)
   proxy_auth_token = Deployment.required_env!("NIXSTASIS_PROXY_AUTH_TOKEN")
 
   if byte_size(proxy_auth_token) < 32 do

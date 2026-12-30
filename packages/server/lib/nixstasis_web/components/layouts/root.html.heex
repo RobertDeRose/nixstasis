@@ -6,10 +6,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="csrf-token" content={get_csrf_token()} />
-    <.live_title default="Nixstasis" suffix=" · Nixstasis">
+    <.live_title default={Nixstasis.Brand.name()} suffix={" · " <> Nixstasis.Brand.name()}>
       {assigns[:page_title]}
     </.live_title>
+    <link rel="icon" type="image/png" href={~p"/brand/favicon.png"} />
     <link phx-track-static rel="stylesheet" href={~p"/assets/css/app.css"} />
+    <%!-- Unlayered :root tokens here replace the default palette. The more specific [data-palette] and
+    [data-highlight] rules in app.css still win. --%>
+    <link rel="stylesheet" href={~p"/brand/theme.css"} />
     <script defer phx-track-static type="text/javascript" src={~p"/assets/js/app.js"}>
     </script>
     <script

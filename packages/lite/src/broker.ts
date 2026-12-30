@@ -1,7 +1,10 @@
 /** @fileoverview Provisions and retires one Cloudflare route per Lite lease. */
 import { dnsId, emailPattern, fqdn, leaseName, uuid } from "./constants.ts";
 
-type Config = Pick<Env, "CF_ACCOUNT_ID" | "CF_ZONE_ID" | "CF_API_TOKEN" | "CF_IDP_ID">;
+type Config = Pick<
+	Env,
+	"CF_ACCOUNT_ID" | "CF_ZONE_ID" | "CF_API_TOKEN" | "CF_IDP_ID" | "LEASE_PREFIX"
+>;
 type Resources = Partial<Record<"tunnel_id" | "app_id" | "dns_id", string>>;
 /** Minimal lease data for provider calls. Checkpoints contain identifiers only. */
 export interface BrokerLease {
@@ -125,7 +128,7 @@ function broker(env: Config, lease: BrokerLease) {
 			fqdn.test(hostname),
 		"Invalid Cloudflare configuration or lease",
 	);
-	const name = leaseName(id);
+	const name = leaseName(env.LEASE_PREFIX, id);
 	/** Requires a result unless the operation explicitly allows a missing resource. */
 	function api<T = ProviderObject>(
 		path: string,

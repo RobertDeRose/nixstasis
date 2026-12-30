@@ -63,7 +63,7 @@ private key and pinned host key in a `0700` temporary directory with `0600` file
 | Phoenix    | `PORT` on `PHOENIX_BIND_HOST`, which stays `127.0.0.1` in production, for local diagnostics only.              |
 | PostgreSQL | Internal, unless `DATABASE_URL` points at an external database.                                                |
 
-Devices call the server at the configured `api.url`, normally `https://nixstasis.<base-domain>` through Caddy. Caddy
+Devices call the server at the configured `api.url`, normally `https://<PHX_HOST>` through Caddy. Caddy
 reaches Phoenix and FRPS on the internal Compose network, and FRPS reaches Phoenix's `/internal/frp` plugin endpoint the
 same way.
 

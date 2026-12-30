@@ -73,9 +73,8 @@ jobs:
           cd dist
           mkdir release
           checksums="nixstasis_${RELEASE_VERSION}_checksums.txt"
-          pkg_version="${RELEASE_VERSION/-/\~}"
-          cp nixstasis_"${pkg_version}"_{amd64,arm64}.deb \
-            nixstasis-"${pkg_version}"-*.{x86_64,aarch64}.rpm \
+          cp nixstasis_"${RELEASE_VERSION}"_{amd64,arm64}.deb \
+            nixstasis-"${RELEASE_VERSION}"-*.{x86_64,aarch64}.rpm \
             nixstasis_"${RELEASE_VERSION}"_linux_{amd64,arm64}.tar.gz \
             makeself/*/*/nixstasis-"${RELEASE_VERSION}"-linux-{amd64,arm64}.run \
             release/

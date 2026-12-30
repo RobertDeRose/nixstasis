@@ -97,7 +97,8 @@ before approval if the commits do not warrant a stable bump.
 Builds receive the version as an input:
 
 - The client gets it from GoReleaser's default `-X main.version` linker flag and reports it with `nixstasis --version`.
-  Debian and RPM filenames use `~` for prerelease separators (for example, `0.6.0~dev.1`) per native packaging rules.
+  Debian and RPM filenames replace `~` with `-` so GitHub Releases preserves the filenames recorded in
+  `checksums.txt`, while package metadata retains native prerelease ordering.
 - The server reads `NIXSTASIS_VERSION` in `mix.exs`. The server image passes it as a Docker build argument.
 - Local `go build` reports `dev`, branch CI snapshots report `0.0.0-snapshot-<commit>`, and non-release server
   builds report `0.0.0-dev`.

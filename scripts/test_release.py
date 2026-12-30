@@ -41,15 +41,15 @@ class WorkflowTest(unittest.TestCase):
         assert prerelease["if"] == "github.event_name == 'push'"
 
     def test_collection_requires_both_architectures_and_checksums(self):
-        """Even a consistent checksum file cannot excuse a missing package, for stable or prerelease versions."""
+        """Even a consistent checksum file cannot excuse a missing or non-upload-safe package."""
         steps = yaml.safe_load((WORKFLOWS / "release_client.yml").read_text())["jobs"]["release"]["steps"]
         collect = next(step["run"] for step in steps if step.get("name") == "Collect release artifacts")
-        for version, pkg_version in (("0.6.0", "0.6.0"), ("0.6.0-dev.1", "0.6.0~dev.1")):
-            packages = [f"nixstasis-{pkg_version}-1.aarch64.rpm", f"nixstasis-{pkg_version}-1.x86_64.rpm"]
+        for version in ("0.6.0", "0.6.0-dev.1"):
+            packages = [f"nixstasis-{version}-1.aarch64.rpm", f"nixstasis-{version}-1.x86_64.rpm"]
             for arch in ("amd64", "arm64"):
                 packages.extend(
                     [
-                        f"nixstasis_{pkg_version}_{arch}.deb",
+                        f"nixstasis_{version}_{arch}.deb",
                         f"nixstasis_{version}_linux_{arch}.tar.gz",
                         f"makeself/installer/{arch}/nixstasis-{version}-linux-{arch}.run",
                     ]
@@ -85,6 +85,7 @@ class WorkflowTest(unittest.TestCase):
                     assert result.returncode == 0, result.stderr
                     staged = {p.name for p in (dist / "release").iterdir()}
                     assert staged == {Path(p).name for p in [manifest, *packages]}
+                    assert all("~" not in name for name in staged), staged
 
 
 class ReleaseTest(unittest.TestCase):

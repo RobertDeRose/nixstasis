@@ -43,7 +43,7 @@ nfpms:
     ids:
       - nixstasis
     package_name: nixstasis
-    file_name_template: "{{ .ConventionalFileName }}"
+    file_name_template: '{{ replace .ConventionalFileName "~" "-" }}'
     vendor: RobertDeRose
     homepage: https://github.com/RobertDeRose/nixstasis
     description: Nixstasis client with bundled frpc

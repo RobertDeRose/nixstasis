@@ -18,65 +18,82 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-JOBS = yaml.safe_load((WORKFLOWS / "release.yml").read_text())["jobs"]
+RELEASE_WORKFLOW = yaml.safe_load((WORKFLOWS / "release.yml").read_text())
+JOBS = RELEASE_WORKFLOW["jobs"]
 BASH = shutil.which("bash")
 GIT = shutil.which("git")
 
 
 class WorkflowTest(unittest.TestCase):
-    """Check the release gate and its required client payload."""
+    """Check the release gates and their required client payload."""
+
+    def test_concurrency_queues_pending_runs_in_separate_groups(self):
+        """Pending prereleases must queue sequentially without colliding with stable promotions."""
+        concurrency = RELEASE_WORKFLOW["concurrency"]
+        assert concurrency["cancel-in-progress"] is False
+        assert concurrency["queue"] == "max"
+        assert concurrency["group"] == "${{ github.event_name == 'push' && 'prerelease' || 'release' }}"
 
     def test_publish_requires_approval_and_every_job(self):
-        """Publication must depend on each successful job and the release environment."""
+        """Stable publication needs approval; dev prereleases run automatically without the release environment."""
+        expected_needs = {"plan", "validate", "server-image", "caddy-image", "frps-image", "client"}
+
         publish = JOBS["publish"]
         assert publish["environment"] == "release"
-        assert set(publish["needs"]) == {"plan", "validate", "server-image", "caddy-image", "frps-image", "client"}
-        assert publish.get("if", "success()") == "success()"
+        assert set(publish["needs"]) == expected_needs
+        assert publish["if"] == "github.event_name == 'workflow_dispatch'"
+
+        prerelease = JOBS["publish-prerelease"]
+        assert "environment" not in prerelease
+        assert set(prerelease["needs"]) == expected_needs
+        assert prerelease["if"] == "github.event_name == 'push'"
 
     def test_collection_requires_both_architectures_and_checksums(self):
-        """Even a consistent checksum file cannot excuse a missing package."""
+        """Even a consistent checksum file cannot excuse a missing or non-upload-safe package."""
         steps = yaml.safe_load((WORKFLOWS / "release_client.yml").read_text())["jobs"]["release"]["steps"]
         collect = next(step["run"] for step in steps if step.get("name") == "Collect release artifacts")
-        packages = ["nixstasis-0.6.0-1.aarch64.rpm", "nixstasis-0.6.0-1.x86_64.rpm"]
-        for arch in ("amd64", "arm64"):
-            packages.extend(
-                [
-                    f"nixstasis_0.6.0_{arch}.deb",
-                    f"nixstasis_0.6.0_linux_{arch}.tar.gz",
-                    f"makeself/installer/{arch}/nixstasis-0.6.0-linux-{arch}.run",
-                ]
-            )
-        manifest = "nixstasis_0.6.0_checksums.txt"
-        for fault in [None, manifest, *packages, "bad-digest", "missing-digest"]:
-            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
-                dist = Path(tmp) / "dist"
-                checksums = []
-                for package in packages:
-                    if package == fault:
-                        continue
-                    path = dist / package
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.touch()
-                    checksums.append(f"{hashlib.sha256(b'').hexdigest()}  {path.name}\n")
-                if fault == "bad-digest":
-                    (dist / packages[0]).write_text("corrupt")
-                if fault == "missing-digest":
-                    checksums.pop()
-                if fault != manifest:
-                    (dist / manifest).write_text("".join(checksums))
-                result = subprocess.run(
-                    [BASH, "-e", "-c", collect],
-                    cwd=tmp,
-                    capture_output=True,
-                    text=True,
-                    env={"PATH": os.environ["PATH"], "RELEASE_VERSION": "0.6.0"},
+        for version in ("0.6.0", "0.6.0-dev.1"):
+            packages = [f"nixstasis-{version}-1.aarch64.rpm", f"nixstasis-{version}-1.x86_64.rpm"]
+            for arch in ("amd64", "arm64"):
+                packages.extend(
+                    [
+                        f"nixstasis_{version}_{arch}.deb",
+                        f"nixstasis_{version}_linux_{arch}.tar.gz",
+                        f"makeself/installer/{arch}/nixstasis-{version}-linux-{arch}.run",
+                    ]
                 )
-                if fault:
-                    assert result.returncode != 0, f"Collector accepted {fault}"
-                    continue
-                assert result.returncode == 0, result.stderr
-                staged = {p.name for p in (dist / "release").iterdir()}
-                assert staged == {Path(p).name for p in [manifest, *packages]}
+            manifest = f"nixstasis_{version}_checksums.txt"
+            for fault in [None, manifest, *packages, "bad-digest", "missing-digest"]:
+                with self.subTest(version=version, fault=fault), tempfile.TemporaryDirectory() as tmp:
+                    dist = Path(tmp) / "dist"
+                    checksums = []
+                    for package in packages:
+                        if package == fault:
+                            continue
+                        path = dist / package
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.touch()
+                        checksums.append(f"{hashlib.sha256(b'').hexdigest()}  {path.name}\n")
+                    if fault == "bad-digest":
+                        (dist / packages[0]).write_text("corrupt")
+                    if fault == "missing-digest":
+                        checksums.pop()
+                    if fault != manifest:
+                        (dist / manifest).write_text("".join(checksums))
+                    result = subprocess.run(
+                        [BASH, "-e", "-c", collect],
+                        cwd=tmp,
+                        capture_output=True,
+                        text=True,
+                        env={"PATH": os.environ["PATH"], "RELEASE_VERSION": version},
+                    )
+                    if fault:
+                        assert result.returncode != 0, f"Collector accepted {fault}"
+                        continue
+                    assert result.returncode == 0, result.stderr
+                    staged = {p.name for p in (dist / "release").iterdir()}
+                    assert staged == {Path(p).name for p in [manifest, *packages]}
+                    assert all("~" not in name for name in staged), staged
 
 
 class ReleaseTest(unittest.TestCase):
@@ -157,14 +174,14 @@ if [[ $* == *nixstasis-caddy* && -f "$SERVICE/fail-caddy" ]]; then exit 1; fi"""
         """Run the job's shell steps in a fresh checkout.
 
         Args:
-            name: Either plan or publish.
+            name: One of plan, publish, or publish-prerelease.
             env: Run inputs, updated in place with the plan outputs and notes.
             error: Expected failure message, or None for a successful job.
         """
         work = Path(tempfile.mkdtemp(dir=self.root))
         self.git("clone", "-q", "-b", "dev", str(self.remote), str(work))
         self.git("-C", str(work), "checkout", "-q", env["SHA"])
-        if name == "publish":
+        if name in {"publish", "publish-prerelease"}:
             (work / "release-client").mkdir()
             (work / "release-client/client.deb").touch()
             (work / "release-notes.md").write_text(env["NOTES"])
@@ -192,9 +209,10 @@ if [[ $* == *nixstasis-caddy* && -f "$SERVICE/fail-caddy" ]]; then exit 1; fi"""
                 env[key.upper()] = value
             env["NOTES"] = (work / "release-notes.md").read_text()
 
-    def plan(self, run_id, *, error=None):
+    def plan(self, run_id, *, event="workflow_dispatch", error=None):
         """Save one plan and its build outputs for later retries."""
         env = dict(
+            GITHUB_EVENT_NAME=event,
             GITHUB_RUN_ID=str(run_id),
             SHA=self.git("rev-parse", "HEAD"),
             SERVER=f"sha256:{run_id}",
@@ -204,20 +222,25 @@ if [[ $* == *nixstasis-caddy* && -f "$SERVICE/fail-caddy" ]]; then exit 1; fi"""
         self.job("plan", env, error=error)
         return env
 
-    def test_publish_promotes_each_build_digest(self):
-        """Each image must receive all three release tags from its own build."""
-        self.commit("fix(repo): first patch")
-        plan = self.plan(1)
-        self.job("publish", plan)
-
+    def parse_promotions(self, lines):
+        """Extract image digest -> tag set mappings from recorded docker buildx calls."""
         promotions = {}
-        for call in self.calls.read_text().splitlines():
+        for call in lines:
             if call.startswith("buildx "):
                 options, source = call.rsplit(" ", 1)
                 command, *tags = options.split(" --tag ")
                 assert command == "buildx imagetools create", call
                 assert source not in promotions, call
                 promotions[source] = set(tags)
+        return promotions
+
+    def test_publish_promotes_each_build_digest(self):
+        """Each image must receive all three release tags from its own build."""
+        self.commit("fix(repo): first patch")
+        plan = self.plan(1)
+        self.job("publish", plan)
+
+        promotions = self.parse_promotions(self.calls.read_text().splitlines())
 
         # The local runner supplies digests directly, so also check which build feeds each variable.
         bindings = next(step["env"] for step in JOBS["publish"]["steps"] if step["name"] == "Tag the images")
@@ -231,6 +254,87 @@ if [[ $* == *nixstasis-caddy* && -f "$SERVICE/fail-caddy" ]]; then exit 1; fi"""
             expected = {f"{image}:{tag}" for tag in ("0.5.3", "0.5", "latest")}
             actual = promotions.get(source)
             assert actual == expected, f"Unexpected tags for {source}: {actual}"
+
+    def test_dev_prerelease_reuses_last_stable_tag_and_resets_after_promotion(self):
+        """Dev builds append -dev.N to the last stable tag, avoid stable aliases, and reset after promotion."""
+        main_before = self.git("ls-remote", "--refs", "origin", "refs/heads/main")
+        self.commit("docs(docs): clarify install steps")
+        dev1 = self.plan(1, event="push")
+        assert dev1["VERSION"] == "0.5.2-dev.1"
+        assert "Build from `" in dev1["NOTES"]
+        self.job("publish-prerelease", dev1)
+
+        # main must stay untouched and images must receive only the prerelease tag.
+        assert self.git("ls-remote", "--refs", "origin", "refs/heads/main") == main_before
+        calls = self.calls.read_text().splitlines()
+        promotions = self.parse_promotions(calls)
+        bindings = next(
+            step["env"] for step in JOBS["publish-prerelease"]["steps"] if step["name"] == "Tag the images"
+        )
+        for name in ("server", "caddy", "frps"):
+            key = name.upper()
+            assert bindings[key] == "${{ needs." + name + "-image.outputs.digest }}", key
+            image = f"ghcr.io/owner/nixstasis-{name}"
+            assert promotions[f"{image}@{dev1[key]}"] == {f"{image}:0.5.2-dev.1"}
+        assert any("release create v0.5.2-dev.1" in line and "--prerelease --latest=false" in line for line in calls)
+
+        # Subsequent dev builds increment sequentially and sort multi-digit numbers numerically.
+        self.commit("fix(server): prevent timeout")
+        dev2 = self.plan(2, event="push")
+        assert dev2["VERSION"] == "0.5.2-dev.2"
+        self.job("publish-prerelease", dev2)
+
+        for num in (9, 10):
+            tag = f"v0.5.2-dev.{num}"
+            self.git("tag", "-a", tag, "-m", f"prerelease: {tag}")
+            self.git("push", "-q", "origin", tag)
+            (self.root / tag).write_text('{"isDraft":false}')
+
+        self.commit("feat(client): add diagnostics")
+        dev11 = self.plan(3, event="push")
+        assert dev11["VERSION"] == "0.5.2-dev.11"
+        self.job("publish-prerelease", dev11)
+
+        # Stable promotion ignores dev tags for both version calculation and unified release notes.
+        stable = self.plan(4, event="workflow_dispatch")
+        assert stable["VERSION"] == "0.6.0"
+        assert "Prevent timeout" in stable["NOTES"]
+        assert "Add diagnostics" in stable["NOTES"]
+        assert "v0.5.2-dev" not in stable["NOTES"]
+        self.job("publish", stable)
+
+        # The next dev build after v0.6.0 resets to v0.6.0-dev.1.
+        self.commit("fix(client): tighten check")
+        next_dev = self.plan(5, event="push")
+        assert next_dev["VERSION"] == "0.6.0-dev.1"
+
+    def test_dev_prerelease_bootstraps_before_first_stable_tag(self):
+        """Before any stable vX.Y.Z tag exists, dev builds use v0.0.0-dev.1."""
+        self.git("tag", "-d", "v0.5.2")
+        self.git("push", "-q", "origin", ":refs/tags/v0.5.2")
+        self.commit("feat(repo): bootstrap")
+        dev1 = self.plan(1, event="push")
+        assert dev1["VERSION"] == "0.0.0-dev.1"
+        self.job("publish-prerelease", dev1)
+        assert "release create v0.0.0-dev.1" in self.calls.read_text()
+
+    def test_partial_prerelease_requires_its_own_retry_without_blocking_stable(self):
+        """A failed dev promotion blocks later dev plans until retried, without blocking stable promotion."""
+        self.commit("fix(repo): first patch")
+        owner, other = self.plan(1, event="push"), self.plan(2, event="push")
+        failure = self.root / "fail-caddy"
+        failure.touch()
+        self.job("publish-prerelease", owner, error="Tag the images")
+        failure.unlink()
+        calls = self.calls.read_text()
+        assert "nixstasis-caddy" in calls
+        self.job("publish-prerelease", other, error="Only the original run")
+        assert self.calls.read_text() == calls
+        self.commit("fix(repo): second patch")
+        self.plan(3, event="push", error="Check Release run 1")
+        assert self.plan(4, event="workflow_dispatch")["VERSION"] == "0.5.3"
+        self.job("publish-prerelease", owner)
+        assert self.plan(5, event="push")["VERSION"] == "0.5.2-dev.2"
 
     def test_same_commit_cannot_replace_a_published_release(self):
         """Rebuilding the same commit can yield different image digests."""

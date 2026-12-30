@@ -28,8 +28,7 @@ on:
         description: Digest of the pushed image
         value: ${{ jobs.build.outputs.digest }}
   push:
-    branches:
-      - "**"
+    branches-ignore: [dev, main]
     paths:
       - packages/caddy/**
       - deploy/compose/**

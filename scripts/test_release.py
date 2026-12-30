@@ -18,13 +18,21 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-JOBS = yaml.safe_load((WORKFLOWS / "release.yml").read_text())["jobs"]
+RELEASE_WORKFLOW = yaml.safe_load((WORKFLOWS / "release.yml").read_text())
+JOBS = RELEASE_WORKFLOW["jobs"]
 BASH = shutil.which("bash")
 GIT = shutil.which("git")
 
 
 class WorkflowTest(unittest.TestCase):
     """Check the release gates and their required client payload."""
+
+    def test_concurrency_queues_pending_runs_in_separate_groups(self):
+        """Pending prereleases must queue sequentially without colliding with stable promotions."""
+        concurrency = RELEASE_WORKFLOW["concurrency"]
+        assert concurrency["cancel-in-progress"] is False
+        assert concurrency["queue"] == "max"
+        assert "prerelease" in concurrency["group"] and "release" in concurrency["group"]
 
     def test_publish_requires_approval_and_every_job(self):
         """Stable publication needs approval; dev prereleases run automatically without the release environment."""

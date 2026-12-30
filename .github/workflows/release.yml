@@ -14,11 +14,12 @@ on:
 permissions: {}
 
 concurrency:
-  # Serialize dev prereleases so sequential dev.N tags do not collide, while
-  # keeping manual promotions in their own group so dev pushes never wait on
-  # or displace a pending approval.
+  # Serialize dev prereleases with a full queue so sequential dev.N tags do not
+  # collide and rapid pushes are not dropped, while keeping manual promotions
+  # in their own group so dev pushes never wait on or displace a pending approval.
   group: ${{ github.event_name == 'push' && 'prerelease' || 'release' }}
   cancel-in-progress: false
+  queue: max
 
 env:
   MISE_IGNORED_CONFIG_PATHS: /home/runner/.config/mise/config.toml

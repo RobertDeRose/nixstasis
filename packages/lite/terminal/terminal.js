@@ -12,14 +12,15 @@ const retry = el("retry", HTMLButtonElement);
 const status = el("status");
 /**
  * Converts any CSS color to rgba(), because xterm.js ignores light-dark() and translucent colors such as oklch().
- * Mixing the color with itself makes the browser return "color(srgb <red> <green> <blue> / <alpha>)".
+ * Mixing the color with itself makes the browser return "color(srgb <red> <green> <blue> / <alpha>)", where a value
+ * can be "none", which means 0.
  * @param {string} token Color token from theme.css.
  */
 function color(token) {
 	screen.style.color = "color-mix(in srgb, var(" + token + "), var(" + token + "))";
-	const mixed = getComputedStyle(screen).color.match(/-?\d*\.?\d+(e-?\d+)?/g) ?? [];
+	const mixed = getComputedStyle(screen).color.match(/none|-?\d*\.?\d+(e-?\d+)?/g) ?? [];
 	screen.style.color = "";
-	const [red, green, blue, alpha = 1] = mixed.map((value) => Math.min(1, Math.max(0, +value)));
+	const [red, green, blue, alpha = 1] = mixed.map((value) => Math.min(1, Math.max(0, +value || 0)));
 	const channels = [red, green, blue].map((value) => Math.round(value * 255));
 	return "rgba(" + channels.join() + "," + alpha.toFixed(3) + ")";
 }

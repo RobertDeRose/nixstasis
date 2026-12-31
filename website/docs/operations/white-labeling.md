@@ -80,7 +80,6 @@ that color.
    NIXSTASIS_BRAND_DIR=/etc/acme-fleet/brand
    ```
 
-   The name cannot contain a backtick, which Caddy uses to quote it.
 2. To use your own address, set `PHX_HOST` to a direct subdomain of `BASE_DOMAIN`, such as `fleet.acme.com`, in
    lowercase. The sign-in cookie covers only those names. `auth`, `frp-admin` and names starting with `atom-` or `tls-validate-` are reserved.
    Point DNS at the server and update `api.url` on devices that are already enrolled.

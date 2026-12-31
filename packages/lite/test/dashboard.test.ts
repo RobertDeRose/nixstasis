@@ -492,7 +492,12 @@ describe("SSH", () => {
 			expect(sshRequest("ssh", bad, "")).toBeNull();
 		expect(singleLine("OpenSSH private key")).toBeNull();
 		expect(singleLine("one\u2028two")).toBeNull();
-		expect(sshRequest("pin-ssh", "SHA256:wrong", "SHA256:pin")).toBeNull();
+		for (const typed of ["sha256:pin", "Sha256:pin", " SHA256:pin "])
+			expect(sshRequest("pin-ssh", typed, "SHA256:pin")).toEqual({
+				fingerprint: "SHA256:pin",
+			});
+		for (const bad of ["SHA256:wrong", "sha256:PIN", "pin", "MD5:pin", ""])
+			expect(sshRequest("pin-ssh", bad, "SHA256:pin")).toBeNull();
 	});
 });
 
@@ -1336,6 +1341,21 @@ describe("device panel handlers", () => {
 		expect(control("#ssh-line").select).not.toHaveBeenCalled();
 		panel.updateSsh(view);
 		expect(control("#ssh-line").value).toBe("");
+	});
+	it("explains a fingerprint mismatch without revealing the reported one", () => {
+		const reported = "SHA256:reported";
+		const { view, change } = setup({
+			...device,
+			ssh: { fingerprint: reported, pinned: false, changed: false },
+		});
+		view.model = { ...operator, admin: true };
+		panel.updateSsh(view);
+		control("#ssh-input").value = "SHA256:old";
+		control("#ssh-form").onsubmit({ preventDefault: vi.fn() });
+		expect(change).not.toHaveBeenCalled();
+		expect(control("#ssh-problem").textContent).toContain("the key the device reports now");
+		expect(control("#ssh-problem").textContent).not.toContain(reported);
+		expect(control("#ssh-input").value).toBe("SHA256:old");
 	});
 	it("does not put a failed pin on a replacement fingerprint", () => {
 		const pin = { fingerprint: "SHA256:old", pinned: false, changed: false };

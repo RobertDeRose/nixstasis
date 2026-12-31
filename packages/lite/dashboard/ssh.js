@@ -206,7 +206,7 @@ export function bindSsh(getView, change) {
 			if (action === "pin-ssh")
 				return message(
 					"ssh-problem",
-					"Fingerprint mismatch. Verify it independently and try again.",
+					"This is not the fingerprint of the key the device reports now. Reinstalling the device or replacing its key changes the fingerprint. Get the current one from the device and try again.",
 				);
 			sshInput.value = "";
 			return message("ssh-problem", "Paste the one-line ssh-ed25519 public key without a comment.");

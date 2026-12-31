@@ -1,6 +1,6 @@
 /** @fileoverview Exercise the brand build step without running a full Vite build. */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -34,6 +34,17 @@ test("a build publishes only the current brand folder", (t) => {
 		readFileSync(join(root, "../../examples/brand/logo.svg")),
 	);
 	assert.throws(() => readFileSync(join(publicDir, "brand/old.png")));
+});
+
+test("a build refuses its own output as the brand folder and keeps the files", (t) => {
+	const publicDir = mkdtempSync(join(tmpdir(), "lite-brand-"));
+	t.after(() => rmSync(publicDir, { recursive: true }));
+	for (const folder of [join(publicDir, "brand"), join(publicDir, "brand/acme")]) {
+		cpSync(join(root, "../../examples/brand"), folder, { recursive: true });
+		const plugin = brand({ NIXSTASIS_BRAND_DIR: folder }, root);
+		assert.throws(() => plugin.configResolved({ publicDir }), /must be outside/);
+		assert.ok(readFileSync(join(folder, "logo.svg")).length);
+	}
 });
 
 test("a build names every missing file", (t) => {

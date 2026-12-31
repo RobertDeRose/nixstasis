@@ -106,6 +106,7 @@ Lite adds the brand when it builds, so build and deploy again after every change
    NIXSTASIS_BRAND_DIR=/etc/acme-fleet/brand
    ```
 
+   Keep the brand folder outside `packages/lite/public/brand`, which every build replaces.
 2. Build and deploy as in [Operate Nixstasis Lite](lite.md#supply-secrets-and-publish).
 3. Brand the sign-in page in Cloudflare, which owns it. Set the organization name, logo and colors under
    [Access login page](https://developers.cloudflare.com/cloudflare-one/reusable-components/custom-pages/access-login-page/).

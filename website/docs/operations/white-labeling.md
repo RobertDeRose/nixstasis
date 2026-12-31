@@ -16,7 +16,7 @@ An empty value counts as unset. You can set the name without a folder, which kee
 
 ## Create the brand folder
 
-Copy the example, a fictional company called Acme Fleet, and replace its files:
+From the repository root, copy the example, a fictional company called Acme Fleet, and replace its files:
 
 ```sh
 sudo mkdir -p /etc/acme-fleet
@@ -82,14 +82,24 @@ that color.
 
 2. To use your own address, set `PHX_HOST` to a direct subdomain of `BASE_DOMAIN`, such as `fleet.acme.com`, in
    lowercase. The sign-in cookie covers only those names. `auth`, `frp-admin` and names starting with `atom-` or `tls-validate-` are reserved.
-   Point DNS at the server and update `api.url` on devices that are already enrolled.
+   Point DNS at the server.
 3. Recreate the two services that use the brand:
 
    ```sh
    docker compose --env-file .env up -d nixstasis caddy
    ```
 
-4. Open the sign-in page, then the dashboard, in light and dark mode.
+4. If you changed `PHX_HOST`, update every device that is already enrolled. It cannot report or open remote access until
+   you do, so reach it another way. In its [configuration](client-installation.md#point-the-client-at-the-server), change
+   the host in `api.url`, and in `frp.server_addr` if that names the old host. Then restart the poller, which reads the
+   configuration only when it starts:
+
+   ```sh
+   sudo systemctl restart nixstasis-poll.service
+   ```
+
+   Keep the old DNS record until every device uses the new host.
+5. Open the sign-in page, then the dashboard, in light and dark mode.
 
 After you change a file in the folder, run `docker compose --env-file .env restart caddy`. Caddy reads the files when it
 starts. Phoenix serves the new files at once.
@@ -98,21 +108,22 @@ starts. Phoenix serves the new files at once.
 
 Lite adds the brand when it builds, so build and deploy again after every change.
 
-1. Create `packages/lite/.env`, which Git ignores, or set the same variables in the shell:
+1. Create `packages/lite/.env`, which Git ignores. To use the shell instead, put `export` before each line:
 
    ```sh
-   NIXSTASIS_BRAND_NAME=Acme Fleet
-   NIXSTASIS_BRAND_TAGLINE=Every device, one view
+   NIXSTASIS_BRAND_NAME="Acme Fleet"
+   NIXSTASIS_BRAND_TAGLINE="Every device, one view"
    NIXSTASIS_BRAND_DIR=/etc/acme-fleet/brand
    ```
 
    Keep the brand folder outside `packages/lite/public/brand`, which every build replaces.
-2. Build and deploy as in [Operate Nixstasis Lite](lite.md#supply-secrets-and-publish).
-3. Brand the sign-in page in Cloudflare, which owns it. Set the organization name, logo and colors under
-   [Access login page](https://developers.cloudflare.com/cloudflare-one/reusable-components/custom-pages/access-login-page/).
-4. Before the first session, set [`LEASE_PREFIX`](../reference/lite.md#worker-bindings) to change the
-   `nixstasis-lite-<id>` name that operators see when they sign in to a device. To change it later, first
+2. Before the first deployment, set [`LEASE_PREFIX`](../reference/lite.md#worker-bindings) in `cloudflare.config.ts` to
+   change the `nixstasis-lite-<id>` name that operators see when they sign in to a device. Opening the dashboard already
+   creates sessions with this name. To change it later, first
    [retire every session](lite.md#change-the-tunnel-seed-zone-account-or-lease-prefix).
+3. Build and deploy as in [Operate Nixstasis Lite](lite.md#supply-secrets-and-publish).
+4. Brand the sign-in page in Cloudflare, which owns it. Set the organization name, logo and colors under
+   [Access login page](https://developers.cloudflare.com/cloudflare-one/reusable-components/custom-pages/access-login-page/).
 
 ## Keep the attribution link
 

@@ -11,18 +11,21 @@ const stop = el("stop", HTMLButtonElement);
 const retry = el("retry", HTMLButtonElement);
 const status = el("status");
 /**
- * Converts any CSS color to rgba(), because xterm.js ignores light-dark() and translucent colors such as oklch().
- * Mixing the color with itself makes the browser return "color(srgb <red> <green> <blue> / <alpha>)", where a value
- * can be "none", which means 0.
+ * Converts any CSS color to hex, because xterm.js ignores light-dark() and translucent colors such as oklch().
+ * Mixing 100% of the color with "transparent" keeps it the same, but the browser then returns every notation as
+ * "color(srgb <red> <green> <blue> / <alpha>)", with 0 for missing channels and no alpha for opaque colors.
  * @param {string} token Color token from theme.css.
  */
 function color(token) {
-	screen.style.color = "color-mix(in srgb, var(" + token + "), var(" + token + "))";
-	const mixed = getComputedStyle(screen).color.match(/none|-?\d*\.?\d+(e-?\d+)?/g) ?? [];
+	screen.style.color = "color-mix(in srgb, var(" + token + ") 100%, transparent)";
+	const channels = getComputedStyle(screen).color.match(/-?\d*\.?\d+(e-?\d+)?/g) ?? [];
 	screen.style.color = "";
-	const [red, green, blue, alpha = 1] = mixed.map((value) => Math.min(1, Math.max(0, +value || 0)));
-	const channels = [red, green, blue].map((value) => Math.round(value * 255));
-	return "rgba(" + channels.join() + "," + alpha.toFixed(3) + ")";
+	const hex = channels.map((value) =>
+		Math.round(Math.min(1, Math.max(0, +value)) * 255)
+			.toString(16)
+			.padStart(2, "0"),
+	);
+	return "#" + hex.join("");
 }
 const terminal = new Terminal({
 	cursorBlink: true,

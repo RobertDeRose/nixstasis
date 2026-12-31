@@ -516,7 +516,7 @@ export function sshRequest(action, input, fingerprint) {
 	const value = singleLine(input);
 	if (action === "pin-ssh")
 		// Only the algorithm name ignores case. The digest is Base64, where case matters.
-		return value?.replace(/^sha256:/i, "SHA256:") === fingerprint ? { fingerprint } : null;
+		return value?.trim().replace(/^sha256:/i, "SHA256:") === fingerprint ? { fingerprint } : null;
 	const key = publicKey(value);
 	return key ? { publicKey: key } : null;
 }

@@ -492,8 +492,8 @@ describe("SSH", () => {
 			expect(sshRequest("ssh", bad, "")).toBeNull();
 		expect(singleLine("OpenSSH private key")).toBeNull();
 		expect(singleLine("one\u2028two")).toBeNull();
-		for (const prefix of ["sha256:", "Sha256:"])
-			expect(sshRequest("pin-ssh", prefix + "pin", "SHA256:pin")).toEqual({
+		for (const typed of ["sha256:pin", "Sha256:pin", " SHA256:pin "])
+			expect(sshRequest("pin-ssh", typed, "SHA256:pin")).toEqual({
 				fingerprint: "SHA256:pin",
 			});
 		for (const bad of ["SHA256:wrong", "sha256:PIN", "pin", "MD5:pin", ""])

@@ -692,9 +692,9 @@ during the session persist.
 3. As a scoped administrator, obtain the fingerprint from a trusted inventory or run
    `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` at a trusted device console. Wait for an
    online device with no lease. Enter just the `SHA256:…` field on the detail page and choose **Pin host key**.
-   Reinstalling the device's operating system creates a new key. Investigate any other change. After
-   rotating the host key, restart the dedicated daemon and verify the replacement independently before
-   pinning it.
+   Reinstalling the device's operating system creates a new key unless you restore the old one.
+   Investigate any other change. After rotating the host key, restart the dedicated daemon and verify
+   the replacement independently before pinning it.
 4. Grant the technician `"ssh": true` in the [operator map](../reference/lite.md#operator-map) and publish
    the updated secrets.
 

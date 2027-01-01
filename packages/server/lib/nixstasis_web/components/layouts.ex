@@ -5,6 +5,8 @@ defmodule NixstasisWeb.Layouts do
   """
   use NixstasisWeb, :html
 
+  alias Nixstasis.Brand
+
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML
   # skeleton of your application, namely HTML headers
@@ -55,6 +57,33 @@ defmodule NixstasisWeb.Layouts do
     """
   end
 
+  @doc "Renders the deployment's logo, which always appears beside its name."
+  def brand_logo(assigns) do
+    ~H"""
+    <img src={~p"/brand/logo.svg"} width="40" alt="" />
+    """
+  end
+
+  @doc """
+  Renders the link to the Nixstasis project.
+
+  White-labeled deployments must keep it, so no setting removes it. Its bottom
+  padding clears the bottom navigation on small screens.
+  """
+  def attribution(assigns) do
+    ~H"""
+    <footer class="px-4 pt-2 pb-24 lg:pb-6 text-center text-xs text-base-content/70">
+      Powered by
+      <a
+        href="https://github.com/RobertDeRose/nixstasis"
+        class="link"
+        target="_blank"
+        rel="noopener noreferrer"
+      >Nixstasis</a>
+    </footer>
+    """
+  end
+
   @doc """
   Renders the desktop sidebar as the main navigation landmark.
 
@@ -74,10 +103,10 @@ defmodule NixstasisWeb.Layouts do
       <label for="drawer" aria-label="close sidebar" class="drawer-overlay"></label>
       <div class="menu bg-base-200 text-base-content min-h-full w-fit p-4">
         <div class="mb-8 px-2 flex items-center gap-3">
-          <img src={~p"/images/logo.svg"} class="dark:invert" width="40" alt="Nixstasis Logo" />
+          <.brand_logo />
           <div>
-            <div class="font-bold text-xl tracking-tight">Nixstasis</div>
-            <div class="text-xs opacity-70">Atomic Coherence</div>
+            <div class="font-bold text-xl tracking-tight">{Brand.name()}</div>
+            <div :if={Brand.tagline()} class="text-xs opacity-70">{Brand.tagline()}</div>
           </div>
         </div>
 

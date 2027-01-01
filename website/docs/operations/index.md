@@ -13,6 +13,7 @@ lifecycle. The remaining sections cover the Full deployment under Compose.
 - [Deployment](deployment.md) covers Compose services, hostnames and exposure.
 - [Client Installation](client-installation.md) covers Linux installation for both deployments.
 - [Deployment Configuration](../reference/deployment-configuration.md) lists environment variables.
+- [White Labeling](white-labeling.md) replaces the name, logo, icon and colors of Full or Lite.
 
 ## Run
 

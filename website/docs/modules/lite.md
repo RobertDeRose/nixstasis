@@ -103,10 +103,13 @@ The Worker decides who can connect. The agent controls which local service the t
 - `internal/lite/name.go` runs the configured name handler independently of actions and access.
   It reports the result of one revision on the next heartbeat. The Worker returns the latest
   pending edit until the matching result arrives or the device withdraws support.
-- The dashboard bundles Full's logo and Noto Sans font. `public/appearance.js` applies the saved theme
+- The dashboard bundles Full's Noto Sans font. `public/appearance.js` applies the saved theme
   before the first paint on the dashboard and connection page. `dashboard/theme.js` handles changes
-  and keeps tabs in sync. `dashboard.css` follows Full's default Coherent Current colors in both modes.
+  and keeps tabs in sync. `theme.css` follows Full's default Coherent Current colors in both modes.
   `test/theme.test.mjs` checks them against the server's `assets/css/app.css`.
+- `brand.ts` is a Vite plugin that applies the [brand settings](../operations/white-labeling.md) at build time. It copies the
+  brand folder to `public/brand/`, which Git ignores, and fills the name and tagline into the HTML pages. The tokens in `theme.css`
+  are in a CSS layer, so the brand's own theme replaces them. The terminal uses the same tokens in dark mode.
 - In `packages/client/internal/lite`, `poll.go` coordinates grants and alone owns the session state. `link.go` opens
   the [device socket](../reference/lite.md#device-socket), reconnects with increasing random delays and hands each
   connection to the poll loop. The loop reports over the socket while one is open and over HTTP otherwise.

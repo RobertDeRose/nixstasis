@@ -9,7 +9,7 @@ defmodule NixstasisWeb.AshJsonApiRouter do
   use AshJsonApi.Router,
     domains: [Nixstasis.Domain],
     open_api: "/open_api",
-    open_api_title: "Nixstasis JSON API",
+    open_api_title: "JSON API",
     open_api_version: "1.0.0",
     open_api_servers: ["/"],
     modify_open_api: {__MODULE__, :modify_open_api, []},

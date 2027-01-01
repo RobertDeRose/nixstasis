@@ -548,7 +548,7 @@ Wrong-device or invalid-token response:
 Caddy asks this endpoint before issuing an on-demand certificate, passing the host as `domain`. It answers HTTP `204`
 with an empty body when the host is allowed.
 
-Allowed reserved host example:
+Allowed fixed host example (the value of `PHX_HOST`, `auth.<base-domain>`, or `frp-admin.<base-domain>`):
 
 ```http
 GET /api/v1/check_domain?domain=nixstasis.devices.example.com

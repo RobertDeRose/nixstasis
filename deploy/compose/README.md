@@ -41,7 +41,7 @@ mise run deploy:dev -- up --clients 2
 
 `up` is the dev-lab bootstrap command: it starts Postgres, runs migrations,
 starts the full stack, scales client containers, and pre-approves the running
-client simulators. Clients use `https://nixstasis.${BASE_DOMAIN}` through a
+client simulators. Clients use `https://${PHX_HOST}` through a
 Compose alias for Caddy instead of plaintext Phoenix. During dev bootstrap,
 only Caddy's public local CA certificate is copied into each client's OS trust
 store before registration is restarted; private CA keys are never shared.
@@ -94,8 +94,10 @@ mise run deploy:dev -- exec nixstasis /bin/bash
 
 ## Production
 
-1. Copy `.env.example` to `.env` and fill every required value, including
-   `DATABASE_URL`, `BASE_DOMAIN`, `AUTHORIZED_ROLES`, `AUTHORIZED_GROUPS`, the
+1. Check out the whole repository on the server, because the default brand
+   folder is outside `deploy/compose`. Copy `.env.example` to `.env` and fill
+   every required value, including `DATABASE_URL`, `BASE_DOMAIN`, `PHX_HOST`,
+   `AUTHORIZED_ROLES`, `AUTHORIZED_GROUPS`, the
    `NIXSTASIS_*_GROUPS` group-to-role mapping values, and a fresh
    `NIXSTASIS_PROXY_AUTH_TOKEN` generated with `openssl rand -hex 32`.
    Matching single or double quotes around this value do not count toward its
@@ -196,12 +198,15 @@ targeting the compose `postgres` host.
 - The tracked dev/test env builds the Phoenix release with non-secure session
   cookies so the loopback `http://127.0.0.1:4000` diagnostic UI can keep
   LiveView sessions. Production images must keep secure session cookies enabled.
+- Branding: `NIXSTASIS_BRAND_NAME`, `NIXSTASIS_BRAND_TAGLINE`, and `NIXSTASIS_BRAND_DIR`. The folder is mounted
+  read-only at `/brand` in the `nixstasis` and `caddy` services. See
+  [White Labeling](../../website/docs/operations/white-labeling.md).
 - Caddy TLS approval: `GET /api/v1/check_domain`.
 - Caddy asks `http://nixstasis:${PORT}/api/v1/check_domain` before issuing device certs.
 - The tracked dev/test Caddyfile uses Caddy's internal CA directly instead of
   on-demand TLS so local HTTPS is deterministic without public ACME or OIDC.
-- Reserved hosts: `nixstasis.<base-domain>`, `auth.<base-domain>`,
-  `frp-admin.<base-domain>`. Production and laptop AuthCrunch configurations
+- Fixed hosts: `PHX_HOST` for the operator UI and APIs, `auth.<base-domain>`, and
+  `frp-admin.<base-domain>`. `PHX_HOST` must be a direct subdomain of `BASE_DOMAIN`. Production and laptop AuthCrunch configurations
   restrict the FRPS dashboard host to the normalized `nixstasis/admin` role
   before FRPS applies its own dashboard credentials.
 - Wildcard device hosts require `authorize with entra_policy` and a Phoenix

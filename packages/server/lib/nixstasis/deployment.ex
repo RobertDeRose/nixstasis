@@ -4,7 +4,8 @@ defmodule Nixstasis.Deployment do
   alias Nixstasis.Devices
 
   @default_port 4000
-  @reserved_subdomains ~w(nixstasis auth frp-admin)
+  @infrastructure_subdomains ~w(auth frp-admin)
+  @dns_label "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
 
   def default_port, do: @default_port
 
@@ -44,11 +45,51 @@ defmodule Nixstasis.Deployment do
     Application.get_env(:nixstasis, :base_domain) || System.get_env("BASE_DOMAIN")
   end
 
+  @doc "Returns the public host of the operator UI and APIs, `PHX_HOST` in production."
+  def app_host do
+    :nixstasis
+    |> Application.get_env(:deployment, [])
+    |> Keyword.get(:phoenix_host, "nixstasis.#{base_domain()}")
+  end
+
+  @doc """
+  Returns `host` when it can serve the operator UI, and raises otherwise.
+
+  The sign-in cookie covers `base_domain` and `check_domain` approves only its
+  direct subdomains, so the host must be one. Names that Caddy routes elsewhere
+  are refused. The host must also be written as browsers send it, because the
+  LiveView origin check compares the text.
+  """
+  def validate_app_host!(host, base_domain) do
+    case subdomain_for(host, base_domain) do
+      {:ok, subdomain} when subdomain in @infrastructure_subdomains ->
+        raise ArgumentError, "PHX_HOST cannot use the reserved subdomain #{subdomain}"
+
+      {:ok, "atom-" <> _device} ->
+        raise ArgumentError, "PHX_HOST cannot start with atom-, which is reserved for devices"
+
+      {:ok, "tls-validate-" <> _nonce} ->
+        raise ArgumentError, "PHX_HOST cannot start with tls-validate-, which is reserved for diagnostics"
+
+      {:ok, _subdomain} ->
+        if byte_size(host) <= 253 and Regex.match?(~r/\A#{@dns_label}(\.#{@dns_label})+\z/, host) do
+          host
+        else
+          raise ArgumentError,
+                "PHX_HOST must be a lowercase host name without a port or trailing dot, " <>
+                  "with at most 63 characters between dots and 253 in total, got: #{host}"
+        end
+
+      :error ->
+        raise ArgumentError, "PHX_HOST must be a direct subdomain of BASE_DOMAIN (#{base_domain}), got: #{host}"
+    end
+  end
+
   def approved_tls_domain?(domain, remote_access_requested? \\ &active_device_authorization?/1)
 
   def approved_tls_domain?(domain, remote_access_requested?) when is_binary(domain) do
     case subdomain_for(domain) do
-      {:ok, subdomain} when subdomain in @reserved_subdomains ->
+      {:ok, subdomain} when subdomain in @infrastructure_subdomains ->
         true
 
       {:ok, "tls-validate-" <> _nonce} ->
@@ -63,7 +104,10 @@ defmodule Nixstasis.Deployment do
           _ -> false
         end
 
-      _ ->
+      {:ok, subdomain} ->
+        subdomain_for(app_host()) == {:ok, subdomain}
+
+      :error ->
         false
     end
   end
@@ -77,7 +121,9 @@ defmodule Nixstasis.Deployment do
     end
   end
 
-  def subdomain_for(domain) when is_binary(domain) do
+  def subdomain_for(domain, base_domain \\ base_domain())
+
+  def subdomain_for(domain, base_domain) when is_binary(domain) do
     normalized_domain =
       domain
       |> String.trim()
@@ -85,7 +131,7 @@ defmodule Nixstasis.Deployment do
       |> String.downcase()
 
     normalized_base_domain =
-      base_domain()
+      base_domain
       |> to_string()
       |> String.trim()
       |> String.trim_trailing(".")
@@ -111,7 +157,7 @@ defmodule Nixstasis.Deployment do
     end
   end
 
-  def subdomain_for(_), do: :error
+  def subdomain_for(_domain, _base_domain), do: :error
 
   defp parse_strict_boolean!(name, value) do
     case String.downcase(String.trim(value)) do

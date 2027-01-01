@@ -13,6 +13,12 @@ apply to Lite. The [Full device API](openapi/index.md) runs on Phoenix.
   exclusively for this limiter in the account, or choose an unused namespace. Registration uses the client IP
   (fallback `unknown`), pairing attempts use `pair:<Access subject>` and button events use
   `press:<runtime token hash>`. Exceeding the limit returns HTTP 429.
+- `LEASE_PREFIX` starts the name of each session's tunnel and Access application, which operators see when they sign in to
+  a device. The default is `nixstasis-lite-`. Use up to 32 lowercase letters, digits and hyphens, starting with a letter
+  or digit and ending with a hyphen. It cannot be `web-`, `ssh-`, `term-` or the end of one, such as `b-`, because
+  session hostnames start with these. Sessions do not open with an invalid prefix, and no device is reserved.
+  [Retire every session](../operations/lite.md#change-the-tunnel-seed-zone-account-or-lease-prefix) before
+  changing it.
 - `OPERATOR_GROUPS` maps lowercase Entra group object IDs to Lite scope IDs. The default is `{}`.
   See [group setup](../operations/lite.md#grant-a-group-standard-access).
 - `SCOPE_NAMES` is an optional JSON map from Lite scope IDs to display names. The default is `{}`.

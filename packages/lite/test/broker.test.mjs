@@ -7,6 +7,7 @@ const env = {
 	CF_ZONE_ID: "b".repeat(32),
 	CF_API_TOKEN: "stub-management-token",
 	CF_IDP_ID: "c".repeat(32),
+	LEASE_PREFIX: "nixstasis-lite-",
 };
 const secret = Buffer.alloc(32, 255).toString("base64");
 const aud = "d".repeat(64);
@@ -384,6 +385,17 @@ void test("rejects malformed provider identifiers before making any request", as
 			await assert.rejects(provision(invalid, lease, secret, assert.fail));
 			if (key !== "CF_IDP_ID") await assert.rejects(retire(invalid, lease));
 		}
+	}
+	assert.equal(calls.length, 0);
+});
+
+void test("rejects a lease prefix that the Access login page would alter or show in every hostname", async (t) => {
+	const { lease, calls } = fixture(t);
+	const altered = ["", "acme", "Acme-", "a&b-", "-acme-", "a".repeat(32) + "-"];
+	for (const LEASE_PREFIX of [...altered, "web-", "ssh-", "term-", "b-"]) {
+		await assert.rejects(provision({ ...env, LEASE_PREFIX }, lease, secret, assert.fail), {
+			message: "Invalid LEASE_PREFIX",
+		});
 	}
 	assert.equal(calls.length, 0);
 });

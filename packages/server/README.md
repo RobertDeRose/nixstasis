@@ -104,8 +104,7 @@ your local database before continuing.
 - When `NIXSTASIS_E2E_ENABLED=true`, Phoenix also requires a dedicated E2E runner ID and a 32-byte-or-longer runner token. These credentials authorize only `/e2e`; browser/AuthCrunch identities are not accepted as E2E credentials.
 - Canonical internal Phoenix port: `4000`
 - Canonical TLS approval path: `GET /api/v1/check_domain`
-- Reserved public hosts: `nixstasis.<base-domain>`, `auth.<base-domain>`,
-  and `frp-admin.<base-domain>`
+- Public hosts: `PHX_HOST`, `auth.<base-domain>`, and `frp-admin.<base-domain>`
 - Laptop diagnostics: `NIXSTASIS_TLS_OBSERVATIONS_ENABLED=true` and
   `NIXSTASIS_TLS_OBSERVATIONS_TOKEN` enable token-protected TLS ask observations
   for local validation only.

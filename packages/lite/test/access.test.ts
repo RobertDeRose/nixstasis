@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { accessReady, webPath } from "../src/access.ts";
 
 const id = "0d3823fd-b83d-4153-a320-53c244ac2308";
-const env = { TUNNEL_ZONE: "example.org", ACCESS_TEAM: "lab" };
+const env = { TUNNEL_ZONE: "example.org", ACCESS_TEAM: "lab", LEASE_PREFIX: "acme-fleet-" };
 const lease = {
 	kind: "web",
 	id,
@@ -15,7 +15,7 @@ const team = "https://lab.cloudflareaccess.com";
 const login = team + "/cdn-cgi/access/login/" + lease.hostname;
 const params = new URLSearchParams({ kid: lease.aud, redirect_url: path });
 const target = login + "?" + params.toString();
-const app = "nixstasis-lite-" + id;
+const app = env.LEASE_PREFIX + id;
 
 function html(body: string, status = 200) {
 	return new Response(body, { status, headers: { "Content-Type": "text/html; charset=UTF-8" } });
@@ -110,7 +110,7 @@ it("hides routes through failed propagation and never follows an identity provid
 	expect(await accessReady(env, lease, path)).toBe(false);
 	for (const response of [
 		html("Unable to find your Access application!"),
-		html("nixstasis-lite-other"),
+		html(env.LEASE_PREFIX + "other"),
 		html(app, 503),
 		new Response(app),
 		Response.redirect("https://idp.example.org/", 302),

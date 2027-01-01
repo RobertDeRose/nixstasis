@@ -22,8 +22,12 @@ ROOT = Path(__file__).resolve().parents[3]
 JWT_KEY = "proxy-test-jwt-signing-secret-0123456789abcdef"
 PROXY_TOKEN = "proxy-test-proxy-secret-0123456789abcdef"
 DEVICE_ID = "11111111-1111-4111-8111-111111111111"
+# A custom name shows that no route depends on the default "nixstasis" host.
+APP_HOST = "fleet.proxy.test"
 ENV = {
     "BASE_DOMAIN": "proxy.test",
+    "PHX_HOST": APP_HOST,
+    "NIXSTASIS_BRAND_NAME": "Acme Fleet",
     "PORT": "4000",
     "ACME_EMAIL": "proxy@example.test",
     "CLIENT_ID": "00000000-0000-0000-0000-000000000001",
@@ -141,7 +145,7 @@ def local_config(caddy, filename, backend_port, listen_port):
               for route in server["routes"]
               if any(host in match.get("host", [])
                      for match in route.get("match", [])
-                     for host in ["nixstasis.proxy.test", "frp-admin.proxy.test",
+                     for host in [APP_HOST, "frp-admin.proxy.test",
                                   "*.proxy.test"])]
     if len(routes) != 3:
         raise AssertionError(
@@ -254,7 +258,7 @@ class ProxyClaimsTest(unittest.TestCase):
                         process.wait()
 
     def request(self, port, method, path, authenticated=False, extra_headers=(),
-                scoped=False, host="nixstasis.proxy.test", role="nixstasis/viewer"):
+                scoped=False, host=APP_HOST, role="nixstasis/viewer"):
         """Send a local proxy test request and close its connection.
 
         Args:

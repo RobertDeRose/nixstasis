@@ -34,6 +34,15 @@ export function text(node, value) {
 }
 
 /**
+ * Titles the browser tab, followed by the deployment's brand name from the page's own markup.
+ * @param {string} value Page or device.
+ */
+export function pageTitle(value) {
+	document.title =
+		value + " · " + child(document, "meta[name=application-name]", HTMLMetaElement).content;
+}
+
+/**
  * @param {string} id Optional message container.
  * @param {string=} value Plain text, empty to hide.
  */

@@ -1,7 +1,7 @@
 /** @fileoverview Isolated SSH terminal. One foreground shell per authorized lease. */
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { child, el, text } from "../dashboard/dom.js";
+import { child, el, pageTitle, text } from "../dashboard/dom.js";
 import { postAction, postDevice } from "../dashboard/api.js";
 import { uuid, leaseHost } from "../src/constants.ts";
 
@@ -10,6 +10,23 @@ const screen = el("screen");
 const stop = el("stop", HTMLButtonElement);
 const retry = el("retry", HTMLButtonElement);
 const status = el("status");
+/**
+ * Converts any CSS color to hex, because xterm.js ignores light-dark() and translucent colors such as oklch().
+ * Mixing 100% of the color with "transparent" keeps it the same, but the browser then returns every notation as
+ * "color(srgb <red> <green> <blue> / <alpha>)", with 0 for missing channels and no alpha for opaque colors.
+ * @param {string} token Color token from theme.css.
+ */
+function color(token) {
+	screen.style.color = "color-mix(in srgb, var(" + token + ") 100%, transparent)";
+	const channels = getComputedStyle(screen).color.match(/-?\d*\.?\d+(e-?\d+)?/g) ?? [];
+	screen.style.color = "";
+	const hex = channels.map((value) =>
+		Math.round(Math.min(1, Math.max(0, +value)) * 255)
+			.toString(16)
+			.padStart(2, "0"),
+	);
+	return "#" + hex.join("");
+}
 const terminal = new Terminal({
 	cursorBlink: true,
 	fontSize: matchMedia("(max-width:540px)").matches ? 13 : 15,
@@ -17,10 +34,10 @@ const terminal = new Terminal({
 	scrollback: 2500,
 	allowProposedApi: false,
 	theme: {
-		background: "#061322",
-		foreground: "#d8edf6",
-		cursor: "#4bded1",
-		selectionBackground: "#1d4c5a",
+		background: color("--color-base-100"),
+		foreground: color("--color-base-content"),
+		cursor: color("--color-primary"),
+		selectionBackground: color("--color-base-300"),
 	},
 });
 const fit = new FitAddon();
@@ -140,7 +157,7 @@ async function connect() {
 		policy.httpEquiv = "Content-Security-Policy";
 		policy.content = "connect-src 'self' wss://" + join.hostname;
 		document.head.append(policy);
-		document.title = join.name + " · SSH · Nixstasis Lite";
+		pageTitle(join.name + " · SSH");
 		text(el("identity"), "nixstasis-support" + (join.host ? " @ " + join.host : ""));
 		stop.hidden = false;
 		terminal.reset();

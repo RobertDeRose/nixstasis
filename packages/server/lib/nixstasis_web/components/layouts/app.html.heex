@@ -4,18 +4,19 @@
     <!-- Navbar for mobile -->
     <div class="w-full navbar bg-base-100 lg:hidden shadow-sm z-40">
       <div class="flex-none px-2 mx-2">
-        <img src={~p"/images/logo.svg"} class="dark:invert" width="40" alt="Nixstasis Logo" />
+        <.brand_logo />
       </div>
-      <div class="flex-1 font-bold text-lg">Nixstasis</div>
+      <div class="flex-1 font-bold text-lg">{Nixstasis.Brand.name()}</div>
       <div class="flex-none">
         <.theme_toggle id="mobile-theme-toggle" />
       </div>
     </div>
     <!-- Main Content -->
-    <main class="flex-1 p-4 md:p-8 pt-6 pb-24 lg:pb-8">
+    <main class="flex-1 p-4 md:p-8 pt-6">
       <.flash_group flash={@flash} />
       {@inner_content}
     </main>
+    <.attribution />
     <!-- Bottom Nav (Mobile) -->
     <.bottom_nav current_path={assigns[:current_path]} />
   </div>

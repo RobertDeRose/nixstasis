@@ -28,11 +28,18 @@ authorization policy is named after the example, not tied to it. The role mappin
 puts in the user's claims, so for a provider that sends no groups, write `transform user` rules that match another
 claim, such as email.
 
+## Sign-in page
+
+The `ui` block of `nixstasis_portal` sets the page title, logo and icon from the deployment's
+[brand](../operations/white-labeling.md). `caddy/portal.css` applies the brand's color tokens to AuthCrunch's pages. It
+relies on class names from AuthCrunch's page templates, so check the sign-in page after updating the AuthCrunch version
+pinned in `packages/caddy/Dockerfile`.
+
 ## Entry points
 
 | Host                      | Purpose                                                                                           |
 |---------------------------|---------------------------------------------------------------------------------------------------|
-| `nixstasis.<base-domain>` | Operator UI and APIs, authenticated by AuthCrunch, plus the device and E2E routes that skip it.   |
+| `PHX_HOST`                | Operator UI and APIs, authenticated by AuthCrunch, plus the device and E2E routes that skip it.   |
 | `*.<base-domain>`         | Device remote-access hosts, forwarded to the FRPS HTTP vhost after Phoenix authorizes the device. |
 | `frp-admin.<base-domain>` | The FRPS dashboard, limited to the `nixstasis/admin` role.                                        |
 

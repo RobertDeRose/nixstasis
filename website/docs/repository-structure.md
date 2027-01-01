@@ -14,6 +14,7 @@ Both use the same Go client.
 | `packages/frp`                                    | The FRPS image, the pinned FRP download script, and the FRPS config renderer.                                                |
 | `packages/shared/e2e_log_viewer`                  | The E2E log viewer shared by the static report export and LiveDashboard.                                                     |
 | `deploy/compose`                                  | The Full deployment includes the Compose file, Caddyfiles, `frps.toml`, environment templates, and validation scripts.       |
+| `examples/brand`                                  | An example brand folder for [white labeling](operations/white-labeling.md) Full or Lite.                                     |
 | `website`                                         | The Docusaurus site: `docs/` holds the content, `sidebars.ts` the navigation, and `src/` the styles, fonts, and client code. |
 | `site`                                            | The product page at the GitHub Pages root, the brand tokens it shares with the docs, and the share image both sites use.     |
 | `scripts`                                         | Release checks, GitHub Pages deployment setup and local site preview.                                                        |
@@ -31,6 +32,7 @@ Both use the same Go client.
 | `lib/nixstasis_web/`       | The router, endpoint, controllers, LiveViews, components, channels, plugs, and LiveDashboard pages.                                      |
 | `lib/mix/tasks/`           | Custom Mix tasks, such as `db.ensure` and `e2e.export_static`.                                                                           |
 | `priv/repo/migrations/`    | Database migrations.                                                                                                                     |
+| `priv/brand/`              | The default brand: logo, icon and theme, also used by Lite and the sign-in page.                                                         |
 | `priv/static/openapi.yaml` | The generated Ash JSON:API specification.                                                                                                |
 | `config/`                  | Compile-time and runtime configuration.                                                                                                  |
 | `Dockerfile`, `mise.toml`  | The release image and the pinned Elixir and Erlang versions.                                                                             |
@@ -53,6 +55,7 @@ Both use the same Go client.
 | `src/`                                   | Worker handlers, Cloudflare resource management and shared operator contracts.     |
 | `dashboard.js`, `dashboard/`             | Browser entry point, requests, state, controls and views.                          |
 | `index.html`, `dashboard.css`, `public/` | Dashboard markup, styles, initial theme and static response headers.               |
+| `brand.ts`, `theme.css`                  | Build step that applies the brand, and the default color tokens.                   |
 | `connect/`                               | Browser handoff and readiness checks for a requested reservation.                  |
 | `terminal/`                              | Browser SSH terminal and touch controls.                                           |
 | `photo/`                                 | Isolated callback for Microsoft sign-in.                                           |

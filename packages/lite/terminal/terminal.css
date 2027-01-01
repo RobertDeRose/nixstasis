@@ -1,4 +1,5 @@
 @import "@xterm/xterm/css/xterm.css";
+@import "../theme.css";
 @font-face {
 	font-family: "Noto Sans";
 	font-display: swap;
@@ -7,15 +8,8 @@
 }
 :root {
 	color-scheme: dark;
-	--page: #061322;
-	--bar: #0b1f2c;
-	--line: #1d4c5a;
-	--accent: #4bded1;
-	--muted: #a3b9ca;
-	--text: #d8edf6;
-	--danger: #ff9b9b;
-	background: var(--page);
-	color: var(--text);
+	background: var(--color-base-100);
+	color: var(--color-base-content);
 	font:
 		14px/1.45 "Noto Sans",
 		system-ui,
@@ -40,11 +34,11 @@ footer {
 	align-items: center;
 	gap: 12px;
 	padding: 12px 18px;
-	background: var(--bar);
-	border-bottom: 1px solid var(--line);
+	background: var(--color-base-200);
+	border-bottom: 1px solid var(--color-base-300);
 }
 a {
-	color: var(--accent);
+	color: var(--color-primary);
 	font-weight: 600;
 	text-decoration: none;
 	display: inline-flex;
@@ -76,14 +70,14 @@ button {
 	font-weight: 600;
 	min-height: 44px;
 	padding: 6px 13px;
-	color: var(--text);
-	background: var(--page);
-	border: 1px solid #436476;
+	color: var(--color-base-content);
+	background: var(--color-base-100);
+	border: 1px solid var(--field-border);
 	border-radius: 5px;
 	cursor: pointer;
 }
 #stop {
-	color: var(--danger);
+	color: var(--color-error);
 	min-width: 9.25em;
 	white-space: nowrap;
 }
@@ -114,13 +108,16 @@ button {
 		transform: rotate(1turn);
 	}
 }
-button:enabled:hover,
+button:where(:enabled):hover {
+	border-color: var(--color-primary);
+	background: var(--color-base-200);
+}
 button[aria-pressed="true"] {
-	border-color: var(--accent);
-	background: var(--line);
+	border-color: var(--color-primary);
+	background: var(--color-base-300);
 }
 :focus-visible {
-	outline: 2px solid var(--accent);
+	outline: 2px solid var(--color-primary);
 	outline-offset: 2px;
 }
 main {
@@ -130,7 +127,7 @@ main {
 }
 nav {
 	padding: 7px 12px;
-	border-top: 1px solid var(--line);
+	border-top: 1px solid var(--color-base-300);
 	gap: 6px;
 	justify-content: center;
 }
@@ -158,10 +155,10 @@ footer {
 	background: var(--muted);
 }
 #status.live::before {
-	background: var(--accent);
+	background: var(--color-primary);
 }
 #status.offline::before {
-	background: var(--danger);
+	background: var(--color-error);
 }
 @media (max-width: 540px) {
 	header {

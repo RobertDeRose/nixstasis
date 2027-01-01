@@ -98,14 +98,15 @@ See [Native SSH](lite.md#native-ssh) for the optional dedicated daemon and host 
 Set these in `/etc/nixstasis/config.yaml`, or with the matching environment variable. The environment variable takes
 precedence unless it is empty.
 
-- **`api.url`** (`NIXSTASIS_API_URL`): the server's HTTPS address, such as `https://nixstasis.<base-domain>`. The default
+- **`api.url`** (`NIXSTASIS_API_URL`): the server's HTTPS address, such as `https://nixstasis.example.com`. On
+  Full, the host is the server's `PHX_HOST`. The default
   is `https://localhost:4000`. It cannot include a username or password, a query string, or a fragment, and an invalid
   URL stops registration before any request is sent.
 - **`api.allow_loopback_http`** (`NIXSTASIS_API_ALLOW_LOOPBACK_HTTP`): `false` by default. Turn it on only to test
   against a local HTTP mock. It allows plain HTTP to `localhost` (connected to as `127.0.0.1`) or a loopback IP, and
   skips any configured proxy. It never allows plain HTTP to a LAN or Compose address.
 - **`frp.server_addr`** (`NIXSTASIS_FRP_SERVER_ADDR`) sets the FRPS host for Full remote access, usually
-  `nixstasis.<base-domain>`. Set it on each Full device. The default is
+  the server's `PHX_HOST`. Set it on each Full device. The default is
   `nixstasis.example.com`. `frp.server_port` defaults to `7000`, matching the Compose `FRPS_BIND_PORT`.
 - **`identity.interface`** (`NIXSTASIS_IDENTITY_INTERFACE`): the network interface whose MAC identifies the device.
   Leave it empty to use the interface that routes to the server. Set it when that interface has no MAC, for example

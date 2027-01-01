@@ -26,6 +26,19 @@
       enable identity provider azure
       cookie domain {$BASE_DOMAIN}
 
+      ui {
+        # AuthCrunch's parser drops words such as "title" from the text, so {env.*} adds the name after parsing.
+        meta title {env.NIXSTASIS_BRAND_NAME}
+        meta author {env.NIXSTASIS_BRAND_NAME}
+        meta description "Sign in"
+        logo url /assets/images/brand.svg
+        logo description {env.NIXSTASIS_BRAND_NAME}
+        static_asset assets/images/brand.svg image/svg+xml /brand/logo.svg
+        static_asset assets/images/favicon.png image/png /brand/favicon.png
+        static_asset assets/css/brand.css text/css /brand/theme.css
+        custom css path /etc/caddy/portal.css
+      }
+
       transform user {
         match groups {$NIXSTASIS_VIEWER_GROUPS}
         action add role nixstasis/viewer
@@ -69,7 +82,7 @@ auth.{$BASE_DOMAIN} {
   authenticate with nixstasis_portal
 }
 
-nixstasis.{$BASE_DOMAIN} {
+{$PHX_HOST} {
   tls {
     issuer internal
     on_demand
@@ -174,7 +187,7 @@ frp-admin.{$BASE_DOMAIN} {
       header_up X-Nixstasis-Requested-Host {host}
     }
     header -X-Frame-Options
-    header Content-Security-Policy "frame-ancestors 'self' https://nixstasis.{$BASE_DOMAIN}"
+    header Content-Security-Policy "frame-ancestors 'self' https://{$PHX_HOST}"
     reverse_proxy frps:{$FRPS_HTTP_PORT}
   }
 }

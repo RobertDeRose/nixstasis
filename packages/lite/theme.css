@@ -1,0 +1,19 @@
+/* Coherent Current, the default daisyUI palette in server/assets/css/app.css. The layer lets the
+   deployment's /brand/theme.css replace any of these tokens, whichever file loads first. */
+@layer defaults {
+	:root {
+		--color-base-100: light-dark(#f4fbfd, #061322);
+		--color-base-200: light-dark(#e8f6f8, #0b1f2c);
+		--color-base-300: light-dark(#b6dce1, #1d4c5a);
+		--color-base-content: light-dark(#183242, #d8edf6);
+		--color-primary: light-dark(#007a81, #4bded1);
+		--color-primary-content: light-dark(#ffffff, #061322);
+		--color-success: light-dark(#14733a, #22c55e);
+		--color-success-content: light-dark(#ffffff, #052e16);
+		--color-warning: light-dark(#8d5a05, #facc15);
+		--color-warning-content: light-dark(#ffffff, #422006);
+		--color-error: light-dark(#c21d1d, #f87171);
+		--muted: color-mix(in oklab, var(--color-base-content) 75%, var(--color-base-100));
+		--field-border: color-mix(in oklab, var(--color-base-content) 40%, var(--color-base-100));
+	}
+}

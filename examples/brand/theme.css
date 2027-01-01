@@ -1,0 +1,37 @@
+/*
+ * Acme Fleet: an example theme for Full, its sign-in page and Lite.
+ *
+ * light-dark(day, night) sets both modes. Delete any line to keep the built-in colour. Keep each
+ * "-content" colour, which is text on the matching fill, at a contrast of 4.5:1 or more.
+ */
+:root {
+  /* Page, raised surfaces, borders, and text. */
+  --color-base-100: light-dark(#fffaf5, #17100c);
+  --color-base-200: light-dark(#faeee2, #241912);
+  --color-base-300: light-dark(#e6cfba, #4d3626);
+  --color-base-content: light-dark(#3a2618, #f6e7da);
+
+  /* Buttons, links, and the current page. Full's Settings page shows --palette-primary as the
+     palette's own colour while an operator uses a different highlight. */
+  --palette-primary: light-dark(#a3400f, #ffb27a);
+  --color-primary: var(--palette-primary);
+  --color-primary-content: light-dark(#ffffff, #2b1305);
+
+  /* Supporting colours. Lite and the sign-in page do not use these. */
+  --color-secondary: light-dark(#7a5312, #e6c07b);
+  --color-secondary-content: light-dark(#ffffff, #241a05);
+  --color-accent: light-dark(#8f3566, #f0a6cb);
+  --color-accent-content: light-dark(#ffffff, #33081f);
+  --color-neutral: light-dark(#75594a, #cdb3a1);
+  --color-neutral-content: light-dark(#ffffff, #241912);
+  --color-info: light-dark(#1f5f8b, #8ec8f0);
+  --color-info-content: light-dark(#ffffff, #06202f);
+
+  /* Status colours. Keep them recognizable as success, warning, and error. */
+  --color-success: light-dark(#2b6a34, #8fd49a);
+  --color-success-content: light-dark(#ffffff, #0a2a10);
+  --color-warning: light-dark(#8a5a00, #f5c451);
+  --color-warning-content: light-dark(#ffffff, #2e1d00);
+  --color-error: light-dark(#b3261e, #ff9d94);
+  --color-error-content: light-dark(#ffffff, #3b0a06);
+}

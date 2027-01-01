@@ -53,6 +53,66 @@ defmodule Nixstasis.DeploymentTest do
     refute Deployment.approved_tls_domain?("atom-aabbccddeeff.other.example.com")
   end
 
+  test "approved_tls_domain?/1 follows the configured host instead of the default name" do
+    original = Application.get_env(:nixstasis, :deployment)
+
+    on_exit(fn ->
+      if original,
+        do: Application.put_env(:nixstasis, :deployment, original),
+        else: Application.delete_env(:nixstasis, :deployment)
+    end)
+
+    Application.put_env(:nixstasis, :deployment, phoenix_host: "fleet.devices.example.com")
+
+    assert Deployment.approved_tls_domain?("Fleet.devices.example.com")
+    assert Deployment.approved_tls_domain?("auth.devices.example.com")
+    refute Deployment.approved_tls_domain?("nixstasis.devices.example.com")
+  end
+
+  test "validate_app_host!/2 accepts a direct subdomain of the base domain" do
+    assert Deployment.validate_app_host!("fleet.acme.com", "acme.com") == "fleet.acme.com"
+    assert Deployment.validate_app_host!("nixstasis.localhost", "localhost") == "nixstasis.localhost"
+
+    longest_label = String.duplicate("a", 63) <> ".acme.com"
+    assert Deployment.validate_app_host!(longest_label, "acme.com") == longest_label
+  end
+
+  test "validate_app_host!/2 rejects names that are too long for DNS" do
+    label = String.duplicate("a", 63)
+    base = Enum.map_join(1..3, ".", fn _ -> label end)
+
+    # Together with the dot, the base takes 192 of the 253 characters.
+    assert Deployment.validate_app_host!(String.duplicate("b", 61) <> "." <> base, base)
+
+    for {host, base} <- [
+          {String.duplicate("b", 62) <> "." <> base, base},
+          {label <> "a.acme.com", "acme.com"},
+          {"fleet." <> label <> "a.com", label <> "a.com"}
+        ] do
+      assert_raise ArgumentError, ~r/PHX_HOST/, fn -> Deployment.validate_app_host!(host, base) end
+    end
+  end
+
+  test "validate_app_host!/2 rejects hosts that sign-in, certificates or routing cannot serve" do
+    for host <- [
+          "acme.com",
+          "fleet.eu.acme.com",
+          "fleet.other.com",
+          "fleet.acme.com:8443",
+          "*.acme.com",
+          "Fleet.acme.com",
+          "fleet.acme.com.",
+          " fleet.acme.com",
+          "fleet-.acme.com",
+          "auth.acme.com",
+          "frp-admin.acme.com",
+          "atom-fleet.acme.com",
+          "tls-validate-fleet.acme.com"
+        ] do
+      assert_raise ArgumentError, ~r/PHX_HOST/, fn -> Deployment.validate_app_host!(host, "acme.com") end
+    end
+  end
+
   test "subdomain_for/1 normalizes case and trailing dots" do
     assert {:ok, "auth"} = Deployment.subdomain_for("AUTH.DEVICES.EXAMPLE.COM.")
     assert {:ok, "atom-aabbccddeeff"} = Deployment.subdomain_for("atom-aabbccddeeff.devices.example.com.")

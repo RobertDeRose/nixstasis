@@ -10,12 +10,13 @@ A deployment can show its own name, logo, icon and colors on every Full and Lite
 - The brand covers page titles, navigation, tab icons, Full's sign-in page and alert email, and Lite's connection and
   terminal pages.
 - Full's default palette takes the brand's name and colors. The other palettes and the highlights stay available.
-- Every Full page and the Lite dashboard show "Powered by Nixstasis", linked to the project.
+- Every page of Full's operator UI and the Lite dashboard show "Powered by Nixstasis", linked to the project.
 
 ## How it fits in
 
 - Full reads the settings when it starts, so prebuilt images need no rebuild. Lite applies them when it builds.
-- Both products publish the folder unchanged at `/brand/` and stop with an error if a required file is missing.
+- Both products publish the folder unchanged at `/brand/` and stop with an error if a required file is missing or
+  unreadable.
 - The operator address is `PHX_HOST`, which can be any direct subdomain of `BASE_DOMAIN` that is not reserved. It is no
   longer fixed as `nixstasis.<base-domain>`.
 - `LEASE_PREFIX` sets the start of the session names on Cloudflare's sign-in page for Lite devices.

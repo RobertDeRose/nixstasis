@@ -59,7 +59,7 @@ Request and response shapes are in the [OpenAPI Contracts](../reference/openapi/
   specific `:root[data-palette]` and `:root[data-highlight]` rules still apply when an operator picks another palette or
   highlight.
 - Scripts that need a color use `cssColor` in `assets/js/css_color.js`, which resolves any CSS color to hex.
-- `Layouts.attribution/1` renders the "Powered by Nixstasis" link on every page. No setting removes it.
+- `Layouts.attribution/1` renders the "Powered by Nixstasis" link on every page of the operator UI. No setting removes it.
 
 ## LiveDashboard hooks
 

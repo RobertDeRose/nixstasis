@@ -29,11 +29,11 @@ described in [Deployment](../operations/deployment.md).
 
 Phoenix and Caddy both use these. [White Labeling](../operations/white-labeling.md) explains the folder and the theme.
 
-| Variable                  | Purpose                                                                                                                                                                                                 |
-|---------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `NIXSTASIS_BRAND_NAME`    | Name shown in page titles, navigation, the sign-in page, and alert email; defaults to `Nixstasis`.                                                                                                      |
-| `NIXSTASIS_BRAND_TAGLINE` | Line under the name; defaults to `Atomic Coherence`, or to nothing when a name is set.                                                                                                                  |
-| `NIXSTASIS_BRAND_DIR`     | Absolute path of a folder with `logo.svg`, `favicon.png`, and `theme.css`, mounted read-only in both containers; defaults to `packages/server/priv/brand`. Phoenix does not start if a file is missing. |
+| Variable                  | Purpose                                                                                                                                                                                                               |
+|---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `NIXSTASIS_BRAND_NAME`    | Name shown in page titles, navigation, the sign-in page, and alert email; defaults to `Nixstasis`.                                                                                                                    |
+| `NIXSTASIS_BRAND_TAGLINE` | Line under the name; defaults to `Atomic Coherence`, or to nothing when a name is set.                                                                                                                                |
+| `NIXSTASIS_BRAND_DIR`     | Absolute path of a folder with `logo.svg`, `favicon.png`, and `theme.css`, mounted read-only in both containers; defaults to `packages/server/priv/brand`. Phoenix does not start if a file is missing or unreadable. |
 
 ## Caddy and AuthCrunch
 

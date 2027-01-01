@@ -39,8 +39,8 @@ brand on every web page. A "Powered by Nixstasis" link to the project remains.
 - The folder holds `logo.svg`, `favicon.png` and `theme.css`. All are required, and the error names a missing one.
 - The brand's theme replaces the default palette. Operators can still choose the other palettes and highlights on Full.
 - Full's public address follows `PHX_HOST`.
-- The attribution link appears on every Full page and on the Lite dashboard, at every screen size, with no setting to
-  remove it.
+- The attribution link appears on every page of Full's operator UI and on the Lite dashboard, at every screen size, with
+  no setting to remove it.
 
 ### Quality Requirements
 

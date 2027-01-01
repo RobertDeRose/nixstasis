@@ -29,7 +29,8 @@ sudo cp -R examples/brand /etc/acme-fleet/brand
 | `favicon.png` | The browser tab icon. Use a square PNG of at least 96 by 96 pixels.                                               |
 | `theme.css`   | The [colors](#choose-colors). The file can be empty.                                                              |
 
-All three files are required. Full does not start and Lite does not build when one is missing, and the error names it.
+All three files are required. Full does not start and Lite does not build when one is missing or unreadable, and the
+error names it.
 
 Everything in the folder is public, so keep other files out of it. Phoenix reads it as an unprivileged user in its
 container, so make the files world-readable. The logo and icon can be any design that you have the right to use.
@@ -51,7 +52,7 @@ modes:
 |--------------------------------------------------------------------------|--------------------------------------------------------------|------------------------|
 | `--color-base-100`                                                       | Page background.                                             | Full, sign-in and Lite |
 | `--color-base-200`                                                       | Navigation, sign-in background and hovered controls.         | Full, sign-in and Lite |
-| `--color-base-300`                                                       | Borders.                                                     | Full, sign-in and Lite |
+| `--color-base-300`                                                       | Borders, selected text, and some labels and buttons.         | Full, sign-in and Lite |
 | `--color-base-content`                                                   | Text. Muted text is a lighter mix of it.                     | Full, sign-in and Lite |
 | `--color-primary`                                                        | Buttons, links, focus outlines and the current page.         | Full, sign-in and Lite |
 | `--palette-primary`                                                      | The "Palette default" choice in Settings. Match the primary. | Full                   |
@@ -102,7 +103,8 @@ that color.
 5. Open the sign-in page, then the dashboard, in light and dark mode.
 
 After you change a file in the folder, run `docker compose --env-file .env restart caddy`. Caddy reads the files when it
-starts. Phoenix serves the new files at once.
+starts. Phoenix serves the new files at once. Browsers can keep the old logo, icon and colors of the sign-in page for up
+to two hours.
 
 ## Brand Lite
 
@@ -116,7 +118,7 @@ Lite adds the brand when it builds, so build and deploy again after every change
    NIXSTASIS_BRAND_DIR=/etc/acme-fleet/brand
    ```
 
-   Keep the brand folder outside `packages/lite/public/brand`, which every build replaces.
+   Keep the brand folder outside `packages/lite/public`, or the build stops. Each build replaces `public/brand`.
 2. Before the first deployment, set [`LEASE_PREFIX`](../reference/lite.md#worker-bindings) in `cloudflare.config.ts` to
    change the `nixstasis-lite-<id>` name that operators see when they sign in to a device. Opening the dashboard already
    creates sessions with this name. To change it later, first
@@ -128,7 +130,8 @@ Lite adds the brand when it builds, so build and deploy again after every change
 ## Keep the attribution link
 
 Every deployment must keep the "Powered by Nixstasis" link to `https://github.com/RobertDeRose/nixstasis`. Full shows it at
-the bottom of every page and Lite at the bottom of the dashboard. No setting removes it. Do not hide it with `theme.css`.
+the bottom of every page of the operator UI and Lite at the bottom of the dashboard. No setting removes it. Do not hide it
+with `theme.css`.
 
 ## What keeps the Nixstasis name
 

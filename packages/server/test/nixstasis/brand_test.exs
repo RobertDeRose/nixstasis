@@ -55,8 +55,12 @@ defmodule Nixstasis.BrandTest do
   end
 
   @tag :tmp_dir
-  test "names every file missing from the folder", %{tmp_dir: tmp_dir} do
+  test "names every file that is missing or unreadable", %{tmp_dir: tmp_dir} do
     File.write!(Path.join(tmp_dir, "logo.svg"), "<svg/>")
+    unreadable = Path.join(tmp_dir, "favicon.png")
+    File.write!(unreadable, "")
+    File.chmod!(unreadable, 0o000)
+    on_exit(fn -> File.chmod!(unreadable, 0o600) end)
     System.put_env("NIXSTASIS_BRAND_DIR", tmp_dir)
 
     error = assert_raise ArgumentError, fn -> Brand.from_env!() end

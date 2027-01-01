@@ -108,7 +108,10 @@ button {
 		transform: rotate(1turn);
 	}
 }
-button:enabled:hover,
+button:where(:enabled):hover {
+	border-color: var(--color-primary);
+	background: var(--color-base-200);
+}
 button[aria-pressed="true"] {
 	border-color: var(--color-primary);
 	background: var(--color-base-300);

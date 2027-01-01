@@ -1,6 +1,6 @@
 /** @fileoverview Exercise the brand build step without running a full Vite build. */
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -36,10 +36,12 @@ test("a build publishes only the current brand folder", (t) => {
 	assert.throws(() => readFileSync(join(publicDir, "brand/old.png")));
 });
 
-test("a build refuses its own output as the brand folder and keeps the files", (t) => {
+test("a build refuses a brand folder inside the public folder and keeps the files", (t) => {
 	const publicDir = mkdtempSync(join(tmpdir(), "lite-brand-"));
 	t.after(() => rmSync(publicDir, { recursive: true }));
-	for (const folder of [join(publicDir, "brand"), join(publicDir, "brand/acme")]) {
+	// Some disks ignore case, so "Brand" can be the folder that a build replaces.
+	for (const name of ["Brand", "brand", "brand/acme"]) {
+		const folder = join(publicDir, name);
 		cpSync(join(root, "../../examples/brand"), folder, { recursive: true });
 		const plugin = brand({ NIXSTASIS_BRAND_DIR: folder }, root);
 		assert.throws(() => plugin.configResolved({ publicDir }), /must be outside/);
@@ -47,12 +49,14 @@ test("a build refuses its own output as the brand folder and keeps the files", (
 	}
 });
 
-test("a build names every missing file", (t) => {
+test("a build names every file that is missing or unreadable", (t) => {
 	const folder = mkdtempSync(join(tmpdir(), "lite-brand-"));
 	t.after(() => rmSync(folder, { recursive: true }));
 	writeFileSync(join(folder, "logo.svg"), "<svg/>");
+	writeFileSync(join(folder, "favicon.png"), "");
+	chmodSync(join(folder, "favicon.png"), 0);
 	assert.throws(
 		() => brand({ NIXSTASIS_BRAND_DIR: folder }, root),
-		/is missing: favicon\.png, theme\.css$/,
+		/unreadable files: favicon\.png, theme\.css$/,
 	);
 });

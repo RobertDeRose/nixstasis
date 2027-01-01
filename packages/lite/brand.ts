@@ -1,5 +1,5 @@
 /** @fileoverview Build step that puts a deployment's name, logo, icon and colors on every page. */
-import { cpSync, realpathSync, rmSync, statSync } from "node:fs";
+import { cpSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type { Plugin } from "vite-plus";
 
@@ -10,8 +10,8 @@ const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;
  * Publishes the brand folder at /brand/ and fills the %BRAND_NAME% and %BRAND_TAGLINE% placeholders.
  * @param env NIXSTASIS_BRAND_* settings. Blank values count as unset.
  * @param root Lite package folder, which relative folders start from.
- * @throws When the folder lacks a required file, so a branded site never shows a Nixstasis logo or icon.
- *   The build throws when the folder is in its own output, which it replaces.
+ * @throws When a required file is missing or unreadable, so a branded site never lacks its logo, icon or colors.
+ *   The build throws when the folder is inside the public folder, where the build replaces brand/.
  */
 export function brand(env: Record<string, string | undefined>, root: string): Plugin {
 	const text: Record<string, string> = {
@@ -19,18 +19,29 @@ export function brand(env: Record<string, string | undefined>, root: string): Pl
 		TAGLINE: env.NIXSTASIS_BRAND_TAGLINE?.trim() || "",
 	};
 	const folder = resolve(root, env.NIXSTASIS_BRAND_DIR?.trim() || "../server/priv/brand");
-	const missing = files.filter(
-		(file) => !statSync(join(folder, file), { throwIfNoEntry: false })?.isFile(),
-	);
-	if (missing.length)
-		throw new Error("NIXSTASIS_BRAND_DIR (" + folder + ") is missing: " + missing.join(", "));
+	const unreadable = files.filter((file) => {
+		try {
+			readFileSync(join(folder, file));
+		} catch {
+			return true;
+		}
+	});
+	if (unreadable.length)
+		throw new Error(
+			"NIXSTASIS_BRAND_DIR (" +
+				folder +
+				") has missing or unreadable files: " +
+				unreadable.join(", "),
+		);
 	return {
 		name: "nixstasis-brand",
 		configResolved({ publicDir }) {
-			const source = realpathSync(folder);
-			const target = join(realpathSync(publicDir), "brand");
-			if ((source + sep).startsWith(target + sep))
-				throw new Error("NIXSTASIS_BRAND_DIR (" + folder + ") must be outside " + target);
+			// The native version also returns each name as the disk stores it, so letter case cannot hide a match.
+			const source = realpathSync.native(folder);
+			const output = realpathSync.native(publicDir);
+			if ((source + sep).startsWith(output + sep))
+				throw new Error("NIXSTASIS_BRAND_DIR (" + folder + ") must be outside " + output);
+			const target = join(output, "brand");
 			rmSync(target, { recursive: true, force: true });
 			cpSync(source, target, { recursive: true });
 		},

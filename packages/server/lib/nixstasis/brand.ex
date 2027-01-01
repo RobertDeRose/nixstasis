@@ -17,8 +17,8 @@ defmodule Nixstasis.Brand do
   Reads the brand from `NIXSTASIS_BRAND_NAME`, `NIXSTASIS_BRAND_TAGLINE` and
   `NIXSTASIS_BRAND_DIR`, treating blank values as unset.
 
-  Raises when the folder lacks a required file, so that a branded deployment
-  never falls back to a Nixstasis logo or icon.
+  Raises when a required file is missing or unreadable, so that a branded
+  deployment never runs without its logo, icon or colors.
   """
   def from_env! do
     [
@@ -52,9 +52,14 @@ defmodule Nixstasis.Brand do
   defp validate_dir!(nil), do: nil
 
   defp validate_dir!(dir) do
-    case Enum.reject(@files, &File.regular?(Path.join(dir, &1))) do
-      [] -> dir
-      missing -> raise ArgumentError, "NIXSTASIS_BRAND_DIR (#{dir}) is missing: #{Enum.join(missing, ", ")}"
+    case Enum.reject(@files, &readable?(Path.join(dir, &1))) do
+      [] ->
+        dir
+
+      files ->
+        raise ArgumentError, "NIXSTASIS_BRAND_DIR (#{dir}) has missing or unreadable files: #{Enum.join(files, ", ")}"
     end
   end
+
+  defp readable?(path), do: match?({:ok, _}, File.open(path, fn _file -> :ok end))
 end

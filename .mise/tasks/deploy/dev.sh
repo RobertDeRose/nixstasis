@@ -102,7 +102,7 @@ wait_for_running_services() {
 }
 
 warn_if_local_mix_postgres_running() {
-  command -v container >/dev/null 2>&1 || return
+  command -v container >/dev/null 2>&1 || return 0
 
   if container list --all --format json 2>/dev/null |
     grep -q '"id"[[:space:]]*:[[:space:]]*"nixstasis-postgres".*"status"[[:space:]]*:[[:space:]]*"running"'; then
@@ -120,7 +120,9 @@ run_migrations() {
 }
 
 trust_client_caddy_ca() {
-  [ "$1" -gt 0 ] || return
+  [ "$1" -gt 0 ] || return 0
+  # Simulators already trust public certificates, and Caddy creates a local CA only for internal ones.
+  compose exec -T caddy grep -Eq '(tls|issuer) internal' /etc/caddy/Caddyfile || return 0
 
   # Transfer only the public certificate; never mount Caddy's private CA keys.
   ca_dir=$(mktemp -d)
@@ -147,7 +149,7 @@ trust_client_caddy_ca() {
 
 seed_client_devices() {
   count="$1"
-  [ "$count" -gt 0 ] || return
+  [ "$count" -gt 0 ] || return 0
 
   client_macs=""
   actual=0

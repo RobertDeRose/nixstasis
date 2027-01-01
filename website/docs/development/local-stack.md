@@ -25,7 +25,8 @@ mise run deploy:dev -- up --clients 2
 - **Hostnames:** `BASE_DOMAIN=localhost` and `PHX_HOST=nixstasis.localhost`, so the hosts are `nixstasis.localhost`,
   `auth.localhost`, `frp-admin.localhost`, and `atom-<normalized-device-id>.localhost`.
 - **Certificates:** Caddy issues its own local certificates. The task copies only Caddy's public local CA into each
-  simulator's trust store; certificate and hostname checks stay on.
+  simulator's trust store; certificate and hostname checks stay on. It skips this step when Caddy uses public
+  certificates, which the simulators already trust.
 - **Sign-in:** `Caddyfile.dev` binds to loopback and uses Phoenix's local operator fallback instead of a live identity
   provider. `Caddyfile.laptop` tests real AuthCrunch with OIDC credentials.
 - **Cookies:** the dev image is built with `NIXSTASIS_SESSION_COOKIE_SECURE=false` for the loopback HTTP UI.
@@ -34,9 +35,13 @@ mise run deploy:dev -- up --clients 2
   FRPS, and `frpc`. Because the poll service cannot reach the system manager inside the container, `frpc` runs through
   the hidden `frp-session` command. `systemd-user-sessions.service` stays enabled so `nixstasis-support` can log in over
   SSH.
-- **Public-fidelity testing:** to exercise public ACME, set `BASE_DOMAIN` to a DuckDNS name or a domain you own, and
-  `PHX_HOST` to a direct subdomain of it, such as `nixstasis.<base-domain>`. Phoenix does not start when the two
-  do not match. Also set `CADDY_CONFIG=./caddy/Caddyfile`, because the other two Caddyfiles issue only local certificates.
+- **Public-fidelity testing:** to exercise public ACME, put the stack on the internet:
+  - Replace every password, key and token in `dev.env`, because the tracked values are public. Do not commit the new ones.
+  - Set `NIXSTASIS_LOCAL_BROWSER_AUTH_FALLBACK=false` and add real OIDC credentials, so that operators must sign in.
+  - Set `BASE_DOMAIN` to a DuckDNS name or a domain you own, and `PHX_HOST` to a direct subdomain of it, such as
+    `nixstasis.<base-domain>`. Phoenix does not start when the two do not match.
+  - Set `CADDY_CONFIG=./caddy/Caddyfile`, because the other two Caddyfiles issue only local certificates.
+  - Set `BIND_HOST=0.0.0.0`, and let the internet reach ports 80 and 443.
 
 ## Contract validation
 

@@ -93,6 +93,7 @@ async function unchanged(
 		report.icon === undefined &&
 		row.web === report.web &&
 		row.ssh_host === report.sshHost &&
+		(row.ssh_pin !== null || report.sshHost === null) &&
 		row.terminal_key === report.terminal &&
 		row.fault === report.fault &&
 		row.label === report.label &&
@@ -114,8 +115,10 @@ async function record(env: Env, { id, token, ip }: Reporter, report: Report) {
 	// SSH also requires the exact operator key and the pinned host key.
 	// An idle poll can offer a new key. A delayed lease report must never
 	// replace the next terminal's key and trigger its withdrawal.
+	// Approval vouches for the first host key. Only an administrator can replace the pin.
 	const seen = Date.now();
 	const update = env.DB.prepare(`UPDATE devices SET last_seen=?1,web=?2,ssh_host=?3,
+    ssh_pin=coalesce(ssh_pin,?3),
     active_id=(SELECT l.id FROM leases l WHERE l.id=?4 AND l.device_id=devices.id AND l.phase='waiting'
       AND ((l.kind='web' AND ?2=1) OR (l.kind='ssh' AND l.ssh_key=?5 AND devices.ssh_pin=?3))),
     fault=?6,label=?7,host=?8,network=?9,action_catalog=?12,

@@ -171,7 +171,8 @@ key is omitted.
 - `connection_status` contains boolean `active`, optional boolean `in_use` and optional string `error`.
   Report the current `remote_access_lease_id` with connector status. Set `in_use` only for traffic
   observed on that active connector. Omit it for readiness alone.
-- `ssh_host_key` reports the device key for SSH. `ssh_authorized_key` confirms the temporary key on an
+- `ssh_host_key` reports the device key for SSH. The Worker pins the first key from an approved device and blocks
+  SSH if it changes until an administrator confirms it. `ssh_authorized_key` confirms the temporary key on an
   active SSH route. Keys are canonical OpenSSH `ssh-ed25519` lines without options or comments.
 - `terminal_key` is a disposable Ed25519 public key for `browser-ssh-v1`. It requires the SSH capability
   and must differ from the host key. Changing or withdrawing it closes the associated browser lease.
@@ -390,17 +391,17 @@ deadline. An expired reservation or invalid destination ends setup.
 For pending decisions, send the `scope` from the displayed snapshot. The Worker returns HTTP 409 if the
 scope or enrollment state has changed. A rejection with pairing fields cannot revoke an approved device.
 
-| Action     | Body field                         | Preconditions and effect                                                                                                                |
-|------------|------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
-| `approve`  | `code`, `scope`                    | Administrator supplies the pending device's pairing code or enrollment key and assigns the displayed scope.                             |
-| `reject`   | `code`, `scope` if pending         | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                     |
-| `rename`   | `name`, `previous`, `nameRevision` | Any operator can change or clear the name of an approved device in their scope.                                                         |
-| `run`      | Six fields below                   | Request one advertised action on an online device in scope. Only one request can be pending per device.                                 |
-| `open`     | None                               | Reserve web access on an online device advertising web support.                                                                         |
-| `pin-ssh`  | `fingerprint`                      | Administrator supplies the reported key's `SHA256:…` fingerprint. Requires an online device, a new pin and no lease, including cleanup. |
-| `ssh`      | `publicKey`                        | SSH operator supplies a temporary Ed25519 key distinct from the online device's verified, pinned key.                                   |
-| `terminal` | None                               | SSH operator reserves the device's advertised temporary key for the browser terminal on a pinned device.                                |
-| `close`    | `lease`                            | Owner or scoped administrator stops the matching lease by UUID.                                                                         |
+| Action     | Body field                         | Preconditions and effect                                                                                                                    |
+|------------|------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
+| `approve`  | `code`, `scope`                    | Administrator supplies the pending device's pairing code or enrollment key and assigns the displayed scope.                                 |
+| `reject`   | `code`, `scope` if pending         | Administrator rejects a candidate. Send `{}` to revoke an approved device in scope.                                                         |
+| `rename`   | `name`, `previous`, `nameRevision` | Any operator can change or clear the name of an approved device in their scope.                                                             |
+| `run`      | Six fields below                   | Request one advertised action on an online device in scope. Only one request can be pending per device.                                     |
+| `open`     | None                               | Reserve web access on an online device advertising web support.                                                                             |
+| `pin-ssh`  | `fingerprint`                      | Administrator confirms a changed key with its `SHA256:…` fingerprint. Requires an online device, a new pin and no lease, including cleanup. |
+| `ssh`      | `publicKey`                        | SSH operator supplies a temporary Ed25519 key distinct from the online device's verified, pinned key.                                       |
+| `terminal` | None                               | SSH operator reserves the device's advertised temporary key for the browser terminal on a pinned device.                                    |
+| `close`    | `lease`                            | Owner or scoped administrator stops the matching lease by UUID.                                                                             |
 
 For `run`, send exactly six strings from the reviewed snapshot.
 
@@ -555,7 +556,7 @@ D1 `audit` rows contain `id`, `at`, `device_id`, `actor` (Access subject or `sys
 `lease_id`. The last field holds the lease UUID for access, the corresponding request UUID for a
 custom action, or null for enrollment, renaming and pinning.
 
-- Enrollment and pinning record `approved`, `preapproved` (the actor is the administrator who listed the device), `rejected` (including revocation) and `ssh-host-pinned`.
+- Enrollment and pinning record `approved`, `preapproved` (the actor is the administrator who listed the device), `rejected` (including revocation) and `ssh-host-pinned` (an administrator confirmed a changed key).
 - Setting or clearing a display name records `renamed`.
 - Custom actions record `action:<id>` at submission and `action-sent` at dispatch. If the requester
   loses scope before pickup, the delivery check records `action-cancelled`. The database trigger

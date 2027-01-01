@@ -11,7 +11,7 @@ The Worker decides who can connect. The agent controls which local service the t
   and the assertion expiry on leases. This lets heartbeat and cleanup handlers recheck the current
   mapping without retaining sign-in tokens.
   `src/devices.ts`, `src/identify.ts` and `src/ssh.ts`
-  handle enrollment, physical signals and host key approval.
+  handle enrollment, physical signals and host key changes.
 - `src/checkin.ts` authenticates each heartbeat, stores the report and returns the device's current work. It first
   reads the row for the approved device and credential digest. If the report matches that row, the
   device has no lease and `last_seen` is recent, it skips the write. Otherwise a single
@@ -159,7 +159,7 @@ The Worker decides who can connect. The agent controls which local service the t
 - Operator actions require a verified Access identity and an individual or group role under the
   [operator map rules](../reference/lite.md#operator-map). Actions are POST requests that require a matching origin
   and `X-Lite-Action: 1`. The only GET request that creates anything is the device list, which prepares the
-  verified operator's own spare sessions. Administrators can pin host keys. Opening SSH also requires explicit `ssh` permission.
+  verified operator's own spare sessions. Administrators confirm changed host keys. Opening SSH also requires explicit `ssh` permission.
   The Worker rechecks scope and any required SSH permission before issuing a grant. Network hints, button presses and
   visit selections confer no permissions.
 - Web and SSH share a single reservation per device. The broker verifies the operator's Entra policy before

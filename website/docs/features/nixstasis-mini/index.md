@@ -52,6 +52,10 @@ even if polling stalls.
 The design approves every device by its pairing code. An enrollment key can replace that code and allows
 approval before the device registers.
 
+The design has an administrator verify and pin every host key. The Worker pins the first key that an
+approved device reports, because approval already establishes trust in the device. An administrator
+verifies only a changed key.
+
 The dashboard extends the detail menu to device rows and offers bulk actions from Review as well
 as Devices. The implementation also makes the following failure and access rules explicit.
 

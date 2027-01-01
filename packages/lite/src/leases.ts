@@ -13,7 +13,7 @@ import {
 	type Lease,
 	type Operator,
 } from "./common.ts";
-import { fqdn, minute, onlineWindow, readyWindow, uuid } from "./constants.ts";
+import { fqdn, minute, onlineWindow, readyWindow, uuid, validLeasePrefix } from "./constants.ts";
 
 // Leave a full hour after use while coalescing D1 writes on busy tunnels.
 const idleWindow = 60 * minute;
@@ -200,11 +200,15 @@ async function confirmAccess(env: Env, row: Lease & Route, path: string) {
 		.run();
 }
 
-/** Chooses the ID, hostname and tunnel credential of a new session. */
+/**
+ * Chooses the ID, hostname and tunnel credential of a new session.
+ * @throws Problem for invalid settings. Call this before reserving, because cleanup needs the same settings.
+ */
 export async function draft(env: Env, route: "web" | "ssh" | "term", email: string) {
 	const id = crypto.randomUUID();
 	const hostname = route + "-" + id + "." + env.TUNNEL_ZONE;
 	check(fqdn.test(env.TUNNEL_ZONE) && hostname.length <= 253, 503, "Invalid tunnel zone");
+	check(validLeasePrefix(env.LEASE_PREFIX), 503, "Invalid LEASE_PREFIX");
 	return { id, email, hostname, secret: await tunnelSecret(env, id) };
 }
 
@@ -277,6 +281,7 @@ export async function open(
 		check(authorizes(user, user.scope, kind), 403, "SSH permission required");
 		check(browser || key, 400, "Enter a temporary Ed25519 public key");
 	}
+	const session = await draft(env, browser ? "term" : kind, user.email);
 	const db = env.DB;
 	const now = Date.now();
 	const record = (id: string, action: string) => audit(db, device, user.subject, action, id);
@@ -324,7 +329,6 @@ export async function open(
 		}
 	}
 
-	const session = await draft(env, browser ? "term" : kind, user.email);
 	const [result] = await db.batch([
 		db
 			.prepare(`INSERT INTO leases(id,device_id,email,subject,hostname,phase,expires,busy_until,recheck,kind,ssh_key,access_group,group_expires)

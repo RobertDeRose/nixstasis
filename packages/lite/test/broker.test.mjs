@@ -389,9 +389,10 @@ void test("rejects malformed provider identifiers before making any request", as
 	assert.equal(calls.length, 0);
 });
 
-void test("rejects a lease prefix that would not survive the Access login page", async (t) => {
+void test("rejects a lease prefix that the Access login page would alter or show in every hostname", async (t) => {
 	const { lease, calls } = fixture(t);
-	for (const LEASE_PREFIX of ["", "acme", "Acme-", "a&b-", "-acme-", "a".repeat(32) + "-"]) {
+	const altered = ["", "acme", "Acme-", "a&b-", "-acme-", "a".repeat(32) + "-"];
+	for (const LEASE_PREFIX of [...altered, "web-", "ssh-", "term-", "b-"]) {
 		await assert.rejects(provision({ ...env, LEASE_PREFIX }, lease, secret, assert.fail), {
 			message: "Invalid LEASE_PREFIX",
 		});

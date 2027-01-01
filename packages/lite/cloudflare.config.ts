@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => ({
 			ENROLL: bindings.rateLimit({ namespace: "1001", simple: { limit: 120, period: 60 } }),
 			// Start of the session name that operators see when they sign in. Cleanup finds sessions by this
 			// name, so retire every session before changing it. Lowercase letters, digits and hyphens, ending in -.
+			// Hostnames start with web-, ssh- or term-, so the prefix cannot be one of these or the end of one.
 			LEASE_PREFIX: bindings.text<string>("nixstasis-lite-"),
 			// Map approved device UUIDs to relative web UI paths rooted at /.
 			WEB_PATHS: bindings.json<Record<string, string>>({}),

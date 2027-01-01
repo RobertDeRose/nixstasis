@@ -23,12 +23,21 @@ export const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
 /** Lowercase text that starts Cloudflare resource names and needs no escaping on the Access login page. */
 const leasePrefix = /^[a-z\d][a-z\d-]{0,30}-$/;
 /**
+ * Checks that the login page shows a session's name only once its Access application exists. The page always shows
+ * the hostname, such as web-<uuid>, so the hostname must not contain the name.
+ */
+export function validLeasePrefix(prefix: string) {
+	return (
+		leasePrefix.test(prefix) && !["web-", "ssh-", "term-"].some((route) => route.endsWith(prefix))
+	);
+}
+/**
  * Stable Cloudflare resource name for provisioning, login checks and cleanup.
  * @param prefix The deployment's LEASE_PREFIX setting.
  * @throws When the prefix is invalid.
  */
 export function leaseName(prefix: string, id: string) {
-	if (!leasePrefix.test(prefix)) throw new Error("Invalid LEASE_PREFIX");
+	if (!validLeasePrefix(prefix)) throw new Error("Invalid LEASE_PREFIX");
 	return prefix + id;
 }
 /** Cloudflare account, zone and DNS record identifiers. */

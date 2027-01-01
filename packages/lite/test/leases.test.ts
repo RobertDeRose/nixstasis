@@ -18,6 +18,7 @@ import {
 } from "./fixtures.ts";
 import { accessReady } from "../src/access.ts";
 import { sweep } from "../src/leases.ts";
+import { prepare } from "../src/spares.ts";
 import { provision, retire } from "../src/broker.ts";
 
 it("reserves a single lease and shows the URL only to its owner after the matching device confirms readiness", async () => {
@@ -95,6 +96,29 @@ it("blocks invalid launch paths before provisioning", async () => {
 	config.WEB_PATHS = { [id]: "//external.example" };
 	expect((await call(path + "/open", {}, support)).status).toBe(503);
 	expect(provision).not.toHaveBeenCalled();
+});
+
+it("reserves nothing while the lease prefix is invalid", async () => {
+	const { path } = await enroll();
+	const actual = await vi.importActual<typeof import("../src/spares.ts")>("../src/spares.ts");
+	const count = () => config.DB.prepare("SELECT count(*) AS n FROM leases").first<number>("n");
+	const prefix = config.LEASE_PREFIX;
+	vi.mocked(prepare).mockImplementationOnce(actual.prepare);
+	await devices(support);
+	expect(await count()).toBe(1);
+
+	// The prepared session must not take the device either, because cleanup would fail.
+	config.LEASE_PREFIX = "Acme-";
+	expect((await call(path + "/open", {}, support)).status).toBe(503);
+	expect((await call(path + "/open", {}, admin)).status).toBe(503);
+	const log = vi.spyOn(console, "error").mockReturnValue();
+	vi.mocked(prepare).mockImplementationOnce(actual.prepare);
+	await devices(admin);
+	log.mockRestore();
+	expect(await count()).toBe(1);
+
+	config.LEASE_PREFIX = prefix;
+	expect((await call(path + "/open", {}, admin)).status).toBe(200);
 });
 
 it("does not confirm a lease withdrawn during a login check", async () => {

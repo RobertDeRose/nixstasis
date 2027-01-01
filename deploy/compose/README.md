@@ -157,6 +157,8 @@ targeting the compose `postgres` host.
   `NIXSTASIS_PROXY_AUTH_TOKEN`. Phoenix refuses `X-Token-*` operator claims
   unless that internal proxy credential matches, so direct loopback or Compose
   peers cannot manufacture an AuthCrunch identity from claim headers alone.
+- Only the device host itself and `PHX_HOST` may show a device page in a frame.
+  Caddy replaces the device's `X-Frame-Options` header with this rule.
 - Caddy forwards identity and `nixstasis/*` roles only, never device scope.
   Phoenix ignores `X-Token-Device-Ids` and its legacy aliases; device
   authorization is Phoenix-owned.

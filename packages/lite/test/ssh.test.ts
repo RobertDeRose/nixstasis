@@ -22,16 +22,38 @@ import { sweep } from "../src/leases.ts";
 import { provision, retire } from "../src/broker.ts";
 import { prepare } from "../src/spares.ts";
 
-it("separates host approval from SSH permission and validates exact public key encodings", async () => {
+it("pins only the first host key and requires an administrator to replace it", async () => {
+	const { path, beat, fingerprint } = await sshFixture();
+	const info = async () => (await devices(admin))[0].ssh;
+	const open = async () =>
+		(await call(path + "/ssh", { publicKey: ephemeral }, sshOperator)).status;
+	const pin = async (value: unknown, user = admin) =>
+		(await call(path + "/pin-ssh", { fingerprint: value }, user)).status;
+	expect(await info()).toMatchObject({ fingerprint, pinned: true, changed: false });
+
+	const rotated = { ...sshReport, ssh_host_key: edKey(3) };
+	for (const report of [rotated, present, rotated]) await call(beat, report, runtime);
+	const replacement = await info();
+	expect(replacement).toMatchObject({ pinned: false, changed: true });
+	expect(await open()).toBe(409);
+	expect(await pin(replacement?.fingerprint, sshOperator)).toBe(403);
+	for (const wrong of [fingerprint, "SHA256:incorrect"]) expect(await pin(wrong)).toBe(409);
+	expect(await pin(replacement?.fingerprint)).toBe(200);
+	expect(await info()).toMatchObject({ pinned: true, changed: false });
+	expect(await open()).toBe(200);
+});
+
+it("pins the key of a device approved earlier although its report is unchanged", async () => {
+	const { beat } = await sshFixture();
+	await config.DB.prepare("UPDATE devices SET ssh_pin=NULL").run();
+	await call(beat, sshReport, runtime);
+	expect((await devices(admin))[0].ssh).toMatchObject({ pinned: true, changed: false });
+});
+
+it("separates administration from SSH permission and validates exact public key encodings", async () => {
 	const { path, beat, fingerprint } = await sshFixture();
 	expect(fingerprint).toBe("SHA256:RXm/ruZ0eTzRXKwi1AQEDynB0VgHQ2ac9KPSFdf/YnA");
 	const open = (publicKey: unknown, user = sshOperator) => call(path + "/ssh", { publicKey }, user);
-	expect((await open(ephemeral)).status).toBe(409);
-	expect((await call(path + "/pin-ssh", { fingerprint }, sshOperator)).status).toBe(403);
-	expect((await call(path + "/pin-ssh", { fingerprint: "SHA256:incorrect" }, admin)).status).toBe(
-		409,
-	);
-	expect((await call(path + "/pin-ssh", { fingerprint }, admin)).status).toBe(200);
 	expect((await open(ephemeral, admin)).status).toBe(403);
 	expect((await open(ephemeral, support)).status).toBe(403);
 	expect((await open(host)).status).toBe(409);
@@ -52,8 +74,7 @@ it("separates host approval from SSH permission and validates exact public key e
 });
 
 it("waits for the exact SSH key and lease acknowledgment and discloses the connection to the owner only", async () => {
-	const { path, beat, fingerprint } = await sshFixture();
-	await call(path + "/pin-ssh", { fingerprint }, admin);
+	const { path, beat } = await sshFixture();
 	expect((await call(path + "/ssh", { publicKey: ephemeral }, sshOperator)).status).toBe(200);
 	expect((await call(path + "/open", {}, support)).status).toBe(409);
 	const session = async (user = sshOperator) => (await devices(user))[0].session;
@@ -124,8 +145,7 @@ it("waits for the exact SSH key and lease acknowledgment and discloses the conne
 it.each(["rotated", "disabled", "withdrawn", "swept", "expired"])(
 	"cancels SSH when %s and does not resume stale access",
 	async (reason) => {
-		const { path, beat, fingerprint } = await sshFixture();
-		await call(path + "/pin-ssh", { fingerprint }, admin);
+		const { path, beat } = await sshFixture();
 		await call(path + "/ssh", { publicKey: ephemeral }, sshOperator);
 		const saved = config.OPERATORS;
 		if (reason === "withdrawn" || reason === "swept")
@@ -160,14 +180,13 @@ it.each(["rotated", "disabled", "withdrawn", "swept", "expired"])(
 it.each(["waiting", "closing"])(
 	"rejects a device with a %s SSH lease and outstanding action",
 	async (phase) => {
-		const { id, path, beat, fingerprint } = await sshFixture();
+		const { id, path, beat } = await sshFixture();
 		const report = {
 			...sshReport,
 			actions: identifying.actions,
 			capabilities: [...sshReport.capabilities, "actions-v1"],
 		};
 		await call(beat, report, runtime);
-		expect((await call(path + "/pin-ssh", { fingerprint }, admin)).status).toBe(200);
 		expect((await call(path + "/ssh", { publicKey: ephemeral }, sshOperator)).status).toBe(200);
 		expect(
 			(await call(path + "/run", await confirmation(support, quick.action), support)).status,
@@ -193,8 +212,7 @@ it.each(["waiting", "closing"])(
 );
 
 it("waits for a new offer after stop, including when the previous heartbeat arrives late", async () => {
-	const { path, beat, fingerprint } = await sshFixture();
-	await call(path + "/pin-ssh", { fingerprint }, admin);
+	const { path, beat } = await sshFixture();
 	const offer = {
 		...sshReport,
 		capabilities: [...sshReport.capabilities, "browser-ssh-v1"],
@@ -227,10 +245,8 @@ it("waits for a new offer after stop, including when the previous heartbeat arri
 });
 
 it("keeps the browser key and the terminal ticket bound to a live owner and pin", async () => {
-	const { path, beat, fingerprint } = await sshFixture();
+	const { path, beat } = await sshFixture();
 	const openTerminal = () => call(path + "/terminal", {}, sshOperator);
-	expect((await openTerminal()).status).toBe(409);
-	await call(path + "/pin-ssh", { fingerprint }, admin);
 	expect((await openTerminal()).status).toBe(409);
 	const offer = {
 		...sshReport,
@@ -293,8 +309,7 @@ it("keeps the browser key and the terminal ticket bound to a live owner and pin"
 });
 
 it("opens a browser terminal, but not native SSH, with the prepared session", async () => {
-	const { path, beat, fingerprint } = await sshFixture();
-	await call(path + "/pin-ssh", { fingerprint }, admin);
+	const { path, beat } = await sshFixture();
 	const offer = {
 		...sshReport,
 		capabilities: [...sshReport.capabilities, "browser-ssh-v1"],
@@ -332,8 +347,7 @@ it("opens a browser terminal, but not native SSH, with the prepared session", as
 it.each(["open", "ssh", "terminal"])(
 	"checks the complete %s hostname before reserving",
 	async (action) => {
-		const { path, beat, fingerprint } = await sshFixture();
-		await call(path + "/pin-ssh", { fingerprint }, admin);
+		const { path, beat } = await sshFixture();
 		await call(
 			beat,
 			{

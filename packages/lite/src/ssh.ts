@@ -15,7 +15,7 @@ export async function fingerprint(key: string) {
 }
 
 /**
- * Pins only the observed host key the approver verified out of band.
+ * Replaces the pin after a host key change, only with the observed key the approver verified out of band.
  *
  * @param expected Fingerprint obtained independently from the device.
  * @throws Problem if the key differs or the device is unavailable, busy or outside the administrator's scope.

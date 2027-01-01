@@ -691,14 +691,22 @@ during the session persist.
 2. Set `lite.ssh_enabled: true` and run `sudo systemctl restart nixstasis-poll.service`. The device
    advertises SSH when its dedicated daemon and [key authority](../reference/contracts.md#ssh-authority-sockets)
    are available.
-3. As a scoped administrator, obtain the fingerprint from a trusted inventory or run
-   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` at a trusted device console. Wait for an
-   online device with no lease. Enter just the `SHA256:…` field on the detail page and choose **Pin host key**.
-   Reinstalling the device's operating system creates a new key unless you restore the old one.
-   Investigate any other change. After rotating the host key, restart the dedicated daemon and verify
-   the replacement independently before pinning it.
-4. Grant the technician `"ssh": true` in the [operator map](../reference/lite.md#operator-map) and publish
+   Lite pins the first host key that an approved device reports. Approving a device therefore also
+   trusts its SSH host key.
+3. Grant the technician `"ssh": true` in the [operator map](../reference/lite.md#operator-map) and publish
    the updated secrets.
+
+### Confirm a changed host key
+
+Lite blocks SSH when an approved device reports another host key, and the device page shows **Host key changed**.
+A device that enrolls and is approved again starts with a new pin, so its key needs no confirmation.
+
+1. Find out why the key changed. If you cannot explain it, do not confirm it.
+2. If you rotated the key, restart the dedicated daemon.
+3. Run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` at a trusted device console, or get the
+   fingerprint from a trusted inventory.
+4. As a scoped administrator, wait until the device is online with no lease. Enter just the `SHA256:…` field
+   on the device page and choose **Replace host key**.
 
 ### Open a browser terminal
 

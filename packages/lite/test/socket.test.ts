@@ -156,8 +156,7 @@ it("wakes the device for each change that it must apply", async () => {
 
 /** Connects a pinned device that offers a browser terminal. */
 async function connectTerminal() {
-	const { id, path, fingerprint } = await sshFixture();
-	expect((await call(path + "/pin-ssh", { fingerprint }, admin)).status).toBe(200);
+	const { id, path } = await sshFixture();
 	const offer = {
 		...sshReport,
 		capabilities: [...sshReport.capabilities, "browser-ssh-v1"],

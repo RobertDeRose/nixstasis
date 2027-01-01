@@ -5,6 +5,7 @@ defmodule Nixstasis.Deployment do
 
   @default_port 4000
   @infrastructure_subdomains ~w(auth frp-admin)
+  @dns_label "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
 
   def default_port, do: @default_port
 
@@ -71,10 +72,12 @@ defmodule Nixstasis.Deployment do
         raise ArgumentError, "PHX_HOST cannot start with tls-validate-, which is reserved for diagnostics"
 
       {:ok, _subdomain} ->
-        if Regex.match?(~r/\A[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9-]+)+\z/, host) do
+        if byte_size(host) <= 253 and Regex.match?(~r/\A#{@dns_label}(\.#{@dns_label})+\z/, host) do
           host
         else
-          raise ArgumentError, "PHX_HOST must be a lowercase host name without a port or trailing dot, got: #{host}"
+          raise ArgumentError,
+                "PHX_HOST must be a lowercase host name without a port or trailing dot, " <>
+                  "with at most 63 characters between dots and 253 in total, got: #{host}"
         end
 
       :error ->

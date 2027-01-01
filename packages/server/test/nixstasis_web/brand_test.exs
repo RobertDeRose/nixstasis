@@ -40,6 +40,25 @@ defmodule NixstasisWeb.BrandTest do
       end
     end
 
+    @tag :tmp_dir
+    test "serves a changed file even if its size and time stay the same", %{conn: conn, tmp_dir: tmp_dir} do
+      Application.put_env(:nixstasis, :brand, dir: tmp_dir)
+      theme = Path.join(tmp_dir, "theme.css")
+
+      load = fn color, etag ->
+        File.write!(theme, color)
+        File.touch!(theme, 0)
+        conn |> put_req_header("if-none-match", etag) |> get("/brand/theme.css")
+      end
+
+      first = load.("#112233", "")
+      assert response(first, 200) == "#112233"
+      [etag] = get_resp_header(first, "etag")
+
+      assert response(load.("#112233", etag), 304)
+      assert response(load.("#445566", etag), 200) == "#445566"
+    end
+
     test "sends alert email under the brand name" do
       :ok = Email.send_alert_email("", %{})
       {:ok, _} = Email.send_alert_email("ops@example.com", %{type: :offline, message: "Device offline"})

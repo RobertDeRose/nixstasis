@@ -55,7 +55,7 @@ defmodule Nixstasis.BrandTest do
   end
 
   @tag :tmp_dir
-  test "names every file that is missing or unreadable", %{tmp_dir: tmp_dir} do
+  test "names every file that is missing, unreadable or not a regular file", %{tmp_dir: tmp_dir} do
     File.write!(Path.join(tmp_dir, "logo.svg"), "<svg/>")
     unreadable = Path.join(tmp_dir, "favicon.png")
     File.write!(unreadable, "")
@@ -66,5 +66,11 @@ defmodule Nixstasis.BrandTest do
     error = assert_raise ArgumentError, fn -> Brand.from_env!() end
     assert error.message =~ "favicon.png, theme.css"
     refute error.message =~ "logo.svg"
+
+    # Opening a named pipe would wait for a writer.
+    pipe = Path.join(tmp_dir, "theme.css")
+    {_, 0} = System.cmd("mkfifo", [pipe])
+    on_exit(fn -> File.rm!(pipe) end)
+    assert_raise ArgumentError, ~r/favicon\.png, theme\.css/, fn -> Brand.from_env!() end
   end
 end

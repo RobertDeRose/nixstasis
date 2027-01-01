@@ -1,5 +1,6 @@
 /** @fileoverview Exercise the brand build step without running a full Vite build. */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,14 +50,15 @@ test("a build refuses a brand folder inside the public folder and keeps the file
 	}
 });
 
-test("a build names every file that is missing or unreadable", (t) => {
+test("a build names every file that is missing, unreadable or not a regular file", (t) => {
 	const folder = mkdtempSync(join(tmpdir(), "lite-brand-"));
 	t.after(() => rmSync(folder, { recursive: true }));
+	const env = { NIXSTASIS_BRAND_DIR: folder };
 	writeFileSync(join(folder, "logo.svg"), "<svg/>");
 	writeFileSync(join(folder, "favicon.png"), "");
 	chmodSync(join(folder, "favicon.png"), 0);
-	assert.throws(
-		() => brand({ NIXSTASIS_BRAND_DIR: folder }, root),
-		/unreadable files: favicon\.png, theme\.css$/,
-	);
+	assert.throws(() => brand(env, root), /unreadable files: favicon\.png, theme\.css$/);
+	// Reading a named pipe would wait for a writer.
+	execFileSync("mkfifo", [join(folder, "theme.css")]);
+	assert.throws(() => brand(env, root), /unreadable files: favicon\.png, theme\.css$/);
 });

@@ -41,7 +41,8 @@ defmodule NixstasisWeb.Endpoint do
   plug(Plug.Static,
     at: "/brand",
     from: {Nixstasis.Brand, :dir, []},
-    cache_control_for_etags: "no-cache"
+    cache_control_for_etags: "no-cache",
+    etag_generation: {Nixstasis.Brand, :etag, []}
   )
 
   # Code reloading can be explicitly enabled under the

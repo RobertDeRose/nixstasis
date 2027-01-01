@@ -72,6 +72,25 @@ defmodule Nixstasis.DeploymentTest do
   test "validate_app_host!/2 accepts a direct subdomain of the base domain" do
     assert Deployment.validate_app_host!("fleet.acme.com", "acme.com") == "fleet.acme.com"
     assert Deployment.validate_app_host!("nixstasis.localhost", "localhost") == "nixstasis.localhost"
+
+    longest_label = String.duplicate("a", 63) <> ".acme.com"
+    assert Deployment.validate_app_host!(longest_label, "acme.com") == longest_label
+  end
+
+  test "validate_app_host!/2 rejects names that are too long for DNS" do
+    label = String.duplicate("a", 63)
+    base = Enum.map_join(1..3, ".", fn _ -> label end)
+
+    # Together with the dot, the base takes 192 of the 253 characters.
+    assert Deployment.validate_app_host!(String.duplicate("b", 61) <> "." <> base, base)
+
+    for {host, base} <- [
+          {String.duplicate("b", 62) <> "." <> base, base},
+          {label <> "a.acme.com", "acme.com"},
+          {"fleet." <> label <> "a.com", label <> "a.com"}
+        ] do
+      assert_raise ArgumentError, ~r/PHX_HOST/, fn -> Deployment.validate_app_host!(host, base) end
+    end
   end
 
   test "validate_app_host!/2 rejects hosts that sign-in, certificates or routing cannot serve" do

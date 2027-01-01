@@ -40,6 +40,12 @@ defmodule Nixstasis.Brand do
   @doc "Returns the folder that holds the logo, icon and theme."
   def dir, do: get(:dir) || Application.app_dir(:nixstasis, "priv/brand")
 
+  @doc """
+  Returns the ETag of a brand file from its contents. `Plug.Static` uses the
+  size and time by default, which copies and archives can keep in a new brand.
+  """
+  def etag(path), do: ~s("#{:sha256 |> :crypto.hash(File.read!(path)) |> Base.encode16(case: :lower)}")
+
   defp get(key), do: :nixstasis |> Application.get_env(:brand, []) |> Keyword.get(key)
 
   defp env(variable) do
@@ -61,5 +67,6 @@ defmodule Nixstasis.Brand do
     end
   end
 
-  defp readable?(path), do: match?({:ok, _}, File.open(path, fn _file -> :ok end))
+  # Opening a named pipe would wait for a writer.
+  defp readable?(path), do: File.regular?(path) and match?({:ok, _}, File.open(path, fn _file -> :ok end))
 end

@@ -1,5 +1,5 @@
 /** @fileoverview Build step that puts a deployment's name, logo, icon and colors on every page. */
-import { cpSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type { Plugin } from "vite-plus";
 
@@ -20,8 +20,11 @@ export function brand(env: Record<string, string | undefined>, root: string): Pl
 	};
 	const folder = resolve(root, env.NIXSTASIS_BRAND_DIR?.trim() || "../server/priv/brand");
 	const unreadable = files.filter((file) => {
+		const path = join(folder, file);
 		try {
-			readFileSync(join(folder, file));
+			// Reading a named pipe would wait for a writer.
+			if (!statSync(path).isFile()) return true;
+			readFileSync(path);
 		} catch {
 			return true;
 		}

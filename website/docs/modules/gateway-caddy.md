@@ -68,5 +68,8 @@ device has an unexpired remote-access lease.
   `nixstasis/admin`, so Phoenix stays independent of the identity provider.
 - **Device hosts:** wildcard traffic deletes client claims, authenticates the operator, then asks Phoenix's internal FRP
   access endpoint whether that operator may reach the device named in the hostname.
+- **Device pages in frames:** the operator UI shows Cockpit in a frame, which Cockpit's `X-Frame-Options` header would
+  block. Caddy replaces that header with a `frame-ancestors` policy that allows only the device host itself and
+  `PHX_HOST`. The device's own `Content-Security-Policy` still applies.
 - `deploy/compose/scripts/check_proxy_claims.py` checks these rules against both the production and laptop
   configurations; see [Local Stack](../development/local-stack.md#contract-validation).

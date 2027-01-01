@@ -54,6 +54,9 @@ FORGED_HEADERS = {
     "X-Token-Future-Claim": "untrusted",
     "X-Nixstasis-Proxy-Token": "attacker-proxy-token",
 }
+# Cockpit sends both: a frame rule that blocks the operator UI, and a policy that must survive the proxy.
+DEVICE_POLICY = "default-src 'self'"
+DEVICE_HEADERS = {"X-Frame-Options": "sameorigin", "Content-Security-Policy": DEVICE_POLICY}
 
 
 class EchoHandler(BaseHTTPRequestHandler):
@@ -77,6 +80,8 @@ class EchoHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
+        for name, value in DEVICE_HEADERS.items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(payload)
 
@@ -257,8 +262,13 @@ class ProxyClaimsTest(unittest.TestCase):
                         process.kill()
                         process.wait()
 
-    def request(self, port, method, path, authenticated=False, extra_headers=(),
-                scoped=False, host=APP_HOST, role="nixstasis/viewer"):
+    def request(self, *args, **kwargs):
+        """Send a request as send does, and return only its status and body bytes."""
+        response, body = self.send(*args, **kwargs)
+        return response.status, body
+
+    def send(self, port, method, path, authenticated=False, extra_headers=(),
+             scoped=False, host=APP_HOST, role="nixstasis/viewer"):
         """Send a local proxy test request and close its connection.
 
         Args:
@@ -272,7 +282,7 @@ class ProxyClaimsTest(unittest.TestCase):
             role: Role assigned to the test identity.
 
         Returns:
-            A pair containing the HTTP status and response body bytes.
+            A pair containing the HTTP response and its body bytes.
         """
         headers = dict(FORGED_HEADERS)
         headers["Host"] = host
@@ -288,7 +298,7 @@ class ProxyClaimsTest(unittest.TestCase):
             connection.putheader("Content-Length", str(len(body)))
             connection.endheaders(body)
             response = connection.getresponse()
-            return response.status, response.read()
+            return response, response.read()
         finally:
             connection.close()
 
@@ -353,14 +363,19 @@ class ProxyClaimsTest(unittest.TestCase):
         The Phoenix access check must be called once with only AuthCrunch-verified
         claims, never forged client claims or device scope, plus the proxy-owned
         token and the requested tunnel host. Anonymous requests must be rejected
-        before either the access check or FRPS is reached.
+        before either the access check or FRPS is reached. Only the device host and
+        the operator UI may show the page in a frame, and the device's own policy
+        must still apply.
         """
         tunnel_host = f"atom-{DEVICE_ID.replace('-', '')}.proxy.test"
 
         drain_requests(backend)
-        status, body = self.request(port, "GET", "/", authenticated=True, scoped=scoped,
-                                    host=tunnel_host)
-        self.assertEqual(status, 200, body)
+        response, body = self.send(port, "GET", "/", authenticated=True, scoped=scoped,
+                                   host=tunnel_host)
+        self.assertEqual(response.status, 200, body)
+        self.assertIsNone(response.getheader("X-Frame-Options"))
+        self.assertCountEqual(response.headers.get_all("Content-Security-Policy"),
+                              [DEVICE_POLICY, f"frame-ancestors 'self' https://{APP_HOST}"])
         checks = [headers for _method, path, headers in drain_requests(backend)
                   if path == "/internal/frp/access"]
         self.assertEqual(len(checks), 1, "Phoenix access check was not called once")

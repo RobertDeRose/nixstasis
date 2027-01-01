@@ -20,7 +20,8 @@ trusts `X-Token-*` claims only together with the `NIXSTASIS_PROXY_AUTH_TOKEN` cr
 
 ## Start a production stack
 
-1. Copy `deploy/compose/.env.example` to `.env` and fill every required value. Generate `NIXSTASIS_PROXY_AUTH_TOKEN`
+1. Check out the whole repository on the server, because the default brand folder is outside `deploy/compose`. In
+   `deploy/compose`, copy `.env.example` to `.env` and fill every required value. Generate `NIXSTASIS_PROXY_AUTH_TOKEN`
    with `openssl rand -hex 32`; quotes around the value do not count toward its 32-character minimum.
 2. Set `BIND_HOST=0.0.0.0`, keep `PHOENIX_BIND_HOST=127.0.0.1`, and set `CADDY_CONFIG=./caddy/Caddyfile`.
 3. Set the `NIXSTASIS_*_IMAGE_REF` values to digest-pinned GHCR references.

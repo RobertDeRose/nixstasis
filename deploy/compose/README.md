@@ -94,8 +94,10 @@ mise run deploy:dev -- exec nixstasis /bin/bash
 
 ## Production
 
-1. Copy `.env.example` to `.env` and fill every required value, including
-   `DATABASE_URL`, `BASE_DOMAIN`, `AUTHORIZED_ROLES`, `AUTHORIZED_GROUPS`, the
+1. Check out the whole repository on the server, because the default brand
+   folder is outside `deploy/compose`. Copy `.env.example` to `.env` and fill
+   every required value, including `DATABASE_URL`, `BASE_DOMAIN`, `PHX_HOST`,
+   `AUTHORIZED_ROLES`, `AUTHORIZED_GROUPS`, the
    `NIXSTASIS_*_GROUPS` group-to-role mapping values, and a fresh
    `NIXSTASIS_PROXY_AUTH_TOKEN` generated with `openssl rand -hex 32`.
    Matching single or double quotes around this value do not count toward its

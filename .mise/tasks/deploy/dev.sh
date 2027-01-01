@@ -261,12 +261,13 @@ up() {
   wait_for_server
   trust_client_caddy_ca "$clients"
   seed_client_devices "$clients"
+  app_host=$(compose exec -T nixstasis printenv PHX_HOST)
 
   cat <<EOF
 dev lab is ready
 
 UI:      http://127.0.0.1:4000
-HTTPS:   https://nixstasis.localhost
+HTTPS:   https://$app_host
 Clients: $clients client container(s)
 
 Stop it with:
